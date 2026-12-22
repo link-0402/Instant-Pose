@@ -31,6 +31,7 @@ internal static class ChangelogCatalog
             Highlight("Undo and redo for lights, props, the world and effects: use the buttons next to their name, or Ctrl+Z while one is picked."),
             Highlight("Slappy window: link actors with Slappy & Grabby, line them up, play animations on them in step and change each actor's settings. Scenes save it too."),
             Entry("Keep out of bodies: a dragged leg or arm swings its knee or elbow around a body, and dragged hips do the same for both knees. It's in the IK row."),
+            Entry("Keep out of bodies also works for characters that Customize+ scales, moves or turns. If it can't work for a drag, it says why below the box."),
             Entry("Place on body has a list of places too, like a shoulder, the waist or a thigh. Pick one and the hand goes there."),
             Entry("Take a photo without the UI: the camera button in the main window, or a hotkey you set."),
             Highlight("Redraw an actor from its right-click menu or a hotkey. Actors now stay in place and keep their pose when anything redraws them, Penumbra and Glamourer included."),

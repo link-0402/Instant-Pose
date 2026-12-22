@@ -1716,6 +1716,8 @@ internal sealed class PosingWindow : ToolWindow
                 editor.KeepOut = keepOut;
         }
         Ui.Tooltip("Knees and elbows swing aside instead of sinking into a body while you drag.");
+        if (editor.Ik && editor.KeepOutProblem is { } problem)
+            Ui.HintWrapped(problem);
         if (choice.Ik && !editor.MotionFrozen)
             Ui.HintWrapped("Motion is running, so IK works from the pose at the drag's start. Use Freeze actor for a still pose.");
         if (editor.PrimarySkeleton is not { } skeleton || editor.PrimaryBone is not { } bone)

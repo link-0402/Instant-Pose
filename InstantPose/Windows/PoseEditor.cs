@@ -73,8 +73,9 @@ internal sealed partial class PoseEditor(PoseSession session, Configuration conf
     private bool armOneShot;
     private float armOffset;
     // The Keep out of bodies box: the hands and feet whose limbs a gizmo drag keeps out (none with the box off where it begins), what keeps them
-    // out, made once the build lands, and whether the last send ran with it.
+    // out, made once the build lands, and whether the last send ran with it; and the pose as drawn where the drag began, null when it wasn't.
     private ImmutableArray<int> guardEnds = [];
+    private MotionTransform[]? guardDrawn;
     private Task<LimbGuard>? limbGuard;
     private bool guardSent;
     // Turns the dragged limbs' elbows and knees to a new side over a few frames; null for a drag that keeps out of nothing.
@@ -1397,7 +1398,7 @@ internal sealed partial class PoseEditor(PoseSession session, Configuration conf
 
     /// <summary>
     /// What the last whole-arm drag kept its arm out of and why: "surface", or "capsules: " and the reason (the bodies being read, a body gaze, the
-    /// drawn hand's offset); null before the first.
+    /// drawn hand's offset); null before the first. The last two are told in the window too (<see cref="KeepOutProblem"/>).
     /// </summary>
     public string? ArmObstacleState { get; private set; }
 
@@ -1416,9 +1417,15 @@ internal sealed partial class PoseEditor(PoseSession session, Configuration conf
         if (armOneShot)
             return Capsules("a one-step move");
         if (drag.BackGazed)
+        {
+            KeepOutProblem = "Whole arm keeps out of bodies only roughly while a body gaze turns the chest.";
             return Capsules("a body gaze turns the chest");
+        }
         if (armOffset > MaxArmOffset)
+        {
+            KeepOutProblem = "Whole arm keeps out of bodies only roughly here, because Customize+ moves this arm off its bones.";
             return Capsules($"the hand is drawn {armOffset * 100:0.#} cm from its bones (Customize+)");
+        }
         if (armSurface == null)
         {
             if (ContactBase() is not { } bodies)
@@ -1454,10 +1461,13 @@ internal sealed partial class PoseEditor(PoseSession session, Configuration conf
     // ---- Limbs kept out of bodies ----
 
     /// <summary>
-    /// What the last drag of a leg or an arm kept its limbs out of: "surface", or "off: " and why nothing yet (the bodies being read); null before
-    /// the first.
+    /// What the last drag of a leg or an arm kept its limbs out of: "surface", or "off: " and why nothing (yet, while the bodies are read); null
+    /// before the first, for a drag that has no limb to keep out, and with the box off.
     /// </summary>
-    public string? GuardState { get; private set; }
+    public string? GuardState { get => KeepOut ? field : null; private set; }
+
+    /// <summary>Why the box couldn't do its work in the last drag, for the window; null when it did, when it only waited for the bodies, and with the box off.</summary>
+    public string? KeepOutProblem { get => KeepOut ? field : null; private set; }
 
     /// <summary>How far each kept-out limb swung in the last send, degrees; empty when none was kept out.</summary>
     public IReadOnlyList<float> LastSwings { get; private set; } = [];
@@ -1473,24 +1483,29 @@ internal sealed partial class PoseEditor(PoseSession session, Configuration conf
         if (limbGuard == null)
         {
             if (ContactBase() is not { } bodies)
-                return Unguarded(contactBuild == null ? "no bodies read" : contactBuild.IsCompleted ? "the bodies couldn't be read" : "reading the bodies");
+                return contactBuild is { IsCompleted: false }
+                    ? Unguarded("reading the bodies")
+                    : Unguarded(contactBuild == null ? "no bodies read" : "the bodies couldn't be read", "The last drag wasn't kept out of bodies, because they couldn't be read.");
             if (bodies.Surface.TriangleCount == 0)
-                return Unguarded("no body surface near the limb");
-            var (start, twin, ends, actor, bones) = (began.Start.ToArray(), twinDrag, guardEnds, ActorIndex, BodyBones(bodies, skeleton));
+                return Unguarded("no body surface near the limb", "The last drag wasn't kept out of bodies, because none was found near it.");
+            var (start, drawn, twin, ends, actor, bones) = (began.Start.ToArray(), guardDrawn, twinDrag, guardEnds, ActorIndex, BodyBones(bodies, skeleton));
             var person = contactBuild!.Result.Bodies.FirstOrDefault(body => body.Actor == actor)?.Person;
-            limbGuard = Task.Run(() => new LimbGuard(bodies, skeleton, start, drag, twin, ends, actor, name => bones.GetValueOrDefault(name, -1), person?.Shape()));
+            limbGuard = Task.Run(() => new LimbGuard(bodies, skeleton, start, drag, twin, ends, actor, name => bones.GetValueOrDefault(name, -1), person?.Shape(), drawn));
         }
         if (limbGuard.IsFaulted && GuardState != "off: the surface couldn't be cut into parts")
             session.Log.Debug(limbGuard.Exception, "A limb couldn't cut the body surface into parts.");
         if (!limbGuard.IsCompletedSuccessfully)
-            return Unguarded(limbGuard.IsCompleted ? "the surface couldn't be cut into parts" : "fitting the surface to the bones");
-        GuardState = "surface";
+            return limbGuard.IsCompleted
+                ? Unguarded("the surface couldn't be cut into parts", "The last drag wasn't kept out of bodies, because they couldn't be measured.")
+                : Unguarded("fitting the surface to the bones");
+        (GuardState, KeepOutProblem) = ("surface", null);
         return limbGuard.Result;
     }
 
-    private LimbGuard? Unguarded(string why)
+    /// <param name="problem">What the window says; null while there is only something to wait for.</param>
+    private LimbGuard? Unguarded(string why, string? problem = null)
     {
-        GuardState = $"off: {why}";
+        (GuardState, KeepOutProblem) = ($"off: {why}", problem);
         return null;
     }
 
@@ -1502,31 +1517,21 @@ internal sealed partial class PoseEditor(PoseSession session, Configuration conf
     }
 
     /// <summary>
-    /// The hands and feet the drag that began keeps out (<see cref="LimbGuard.Ends"/>): none with the box off, and none for the reasons a whole arm
-    /// keeps its capsules (<see cref="ArmObstacle"/>), an arm under a body gaze and a limb drawn off its built bones.
+    /// The hands and feet the drag that began keeps out (<see cref="LimbGuard.Ends"/>), none with the box off; and the pose as drawn now, while it is
+    /// the start's, by which a limb drawn off its built bones (Customize+, a body gaze) is kept out where it is seen.
     /// </summary>
     private ImmutableArray<int> GuardEnds()
     {
-        if (!KeepOut || Slot != SkeletonSlot.Body || ikDrag is not { } drag || gesture is not { Key.Partial: 0 } began || began.Partial.Description is not { } skeleton ||
-            Live() is not { } shown || shown.Partial(0) is not { } drawn)
+        if (!KeepOut || Slot != SkeletonSlot.Body || ikDrag is not { } drag || gesture is not { Key.Partial: 0 } began || began.Partial.Description is not { } skeleton)
             return [];
         var ends = LimbGuard.Ends(skeleton, drag, twinDrag, LockedIn(Slot, 0, skeleton));
-        if (drag.BackGazed && drag.Moves == IkMove.Reach && skeleton.Bones[primaryIndex].Name is PinChains.HandL or PinChains.HandR)
+        if (ends.IsEmpty)
         {
-            GuardState = "off: a body gaze turns the chest";
+            if (!drag.Guarded.IsEmpty)
+                Unguarded("the wrist's helper bone is locked", "The last drag wasn't kept out of bodies, because the wrist bone is locked.");
             return [];
         }
-        var scale = MathF.Max(MathF.Abs(shown.Scale.X), MathF.Max(MathF.Abs(shown.Scale.Y), MathF.Abs(shown.Scale.Z)));
-        foreach (var end in ends)
-        {
-            var limb = PinSolver.Limb(skeleton, skeleton.Bones[end].Name).Chain;
-            foreach (var bone in new[] { limb.Root, limb.Mid, limb.End })
-                if (bone >= drawn.Length || Vector3.Distance(drawn[bone].Position, began.Start[bone].Position) * scale > MaxArmOffset)
-                {
-                    GuardState = "off: the limb is drawn off its bones (Customize+)";
-                    return [];
-                }
-        }
+        guardDrawn = Live()?.Partial(0)?.ToArray();
         return ends;
     }
 
@@ -1722,6 +1727,7 @@ internal sealed partial class PoseEditor(PoseSession session, Configuration conf
         armOffset = 0;
         armOneShot = false;
         guardEnds = [];
+        guardDrawn = null;
         limbGuard = null;
         guardSent = false;
         limbEase = null;
@@ -1760,6 +1766,7 @@ internal sealed partial class PoseEditor(PoseSession session, Configuration conf
         armOffset = gesture != null ? ArmDrawnOffset(gesture.Start) : 0;
         armOneShot = !contact;
         LastSwings = [];
+        (GuardState, KeepOutProblem) = (null, null);
         guardEnds = contact ? GuardEnds() : [];
         var eased = !guardEnds.IsEmpty ? guardEnds : contact && ikDrag is { Arm: { } arm } ? [arm.Hand] : [];
         limbEase = !eased.IsEmpty && gesture is { Partial.Description: { } skeleton } begun ? new LimbEase(skeleton, begun.Start.ToArray(), eased) : null;

@@ -11,7 +11,8 @@ namespace InstantPose.Tests;
 /// The Keep out of bodies box (<see cref="LimbGuard"/>) on the hand contact tests' body: a dragged foot, a hip drag's held feet and a plain hand
 /// drag swing the knee or elbow out of a partner, the dragged end and the held feet staying put; the actor's own leg never counts against itself,
 /// nothing changes away from bodies, and which drags it applies to. Hips dragged sideways take the actor's own body with them, with the hands held
-/// or not, and a joint that has to go to another side is shown on its way there (<see cref="LimbEase"/>).
+/// or not, and a joint that has to go to another side is shown on its way there (<see cref="LimbEase"/>). A limb that Customize+ or a body gaze
+/// draws off its bones is kept out where it is drawn.
 /// </summary>
 internal static class KeepOutScenarios
 {
@@ -32,13 +33,14 @@ internal static class KeepOutScenarios
         Scenarios.Run(AGuardReadyInTheMiddleEasesIn);
         Scenarios.Run(AnElbowChangingSidesIsEased);
         Scenarios.Run(APlainDragIsNeverEased);
+        Scenarios.Run(ALimbDrawnOffItsBonesSwingsOut);
     }
 
     static IkDrag Drag(Rig rig, string bone, DragHolds? holds = null, Func<int, bool>? locked = null) =>
         new(rig.Skeleton, rig.At(bone), [rig.At(bone)], [bone], holds ?? new DragHolds(), true, false, locked);
 
-    static LimbGuard Guard(Rig rig, BodySurface surface, IkDrag drag, IkDrag? twin = null) =>
-        new(new ContactSurface(surface, Matrix4x4.Identity), rig.Skeleton, rig.Pose, drag, twin, LimbGuard.Ends(rig.Skeleton, drag, twin, null), 200);
+    static LimbGuard Guard(Rig rig, BodySurface surface, IkDrag drag, IkDrag? twin = null, MotionTransform[]? drawn = null) =>
+        new(new ContactSurface(surface, Matrix4x4.Identity), rig.Skeleton, rig.Pose, drag, twin, LimbGuard.Ends(rig.Skeleton, drag, twin, null), 200, drawn: drawn);
 
     /// <summary>How deep a joint lies inside the surface, metres; negative outside.</summary>
     static float Inside(BodySurface surface, Vector3 joint) => -new ContactSurface(surface, Matrix4x4.Identity).Signed(joint, 0.3f, out _);
@@ -77,6 +79,50 @@ internal static class KeepOutScenarios
         SwungOut(rig, surface, solved, kept, ("j_asi_b_l", "j_asi_d_l"));
         Assertions.Check(solved.SequenceEqual(copy), "the drag's solve isn't written to");
         Assertions.Check(guard.Swings.Single() is var swing && MathF.Abs(swing) > 1, $"and the swing is told ({guard.Swings.Single():F1} degrees)");
+    }
+
+    /// <summary>
+    /// <paramref name="pose"/> with <paramref name="bone"/> and all below it drawn elsewhere: scaled along the character's axes, shifted along the
+    /// bone's and turned about it, as Customize+ hands a change on and as a body gaze turns the chest.
+    /// </summary>
+    static MotionTransform[] Drawn(Rig rig, MotionTransform[] pose, string bone, float scale, Vector3 shift, Vector3 axis, float degrees)
+    {
+        var (at, drawn) = (rig.At(bone), pose.ToArray());
+        var from = Quaternion.Normalize(pose[at].Rotation);
+        var rotation = Quaternion.Normalize(from * Quaternion.CreateFromAxisAngle(axis, degrees * MathF.PI / 180));
+        var (by, place) = (Quaternion.Normalize(rotation * Quaternion.Inverse(from)), pose[at].Position + Vector3.Transform(shift, rotation));
+        for (var b = at; b < pose.Length; b++)
+            if (b == at || PinChains.IsBelow(rig.Skeleton, b, at))
+                drawn[b] = new(place + scale * Vector3.Transform(pose[b].Position - pose[at].Position, by), Quaternion.Normalize(by * pose[b].Rotation), pose[b].Scale * scale);
+        return drawn;
+    }
+
+    static void ALimbDrawnOffItsBonesSwingsOut()
+    {
+        foreach (var (what, dragged, joint, move, from, scale, shift, degrees) in new[]
+        {
+            ("a thigh scaled by 1.3", "j_asi_d_l", "j_asi_b_l", new Vector3(0, 0.3f, 0.1f), "j_asi_a_l", 1.3f, default(Vector3), 0f),
+            ("a thigh moved by 5 cm", "j_asi_d_l", "j_asi_b_l", new Vector3(0, 0.3f, 0.1f), "j_asi_a_l", 1, new Vector3(0, .03f, .04f), 0),
+            ("an arm turned with the chest by 20 degrees", PinChains.HandL, "j_ude_b_l", new Vector3(-0.1f, 0.1f, 0.15f), "j_sebo_c", 1, default, 20),
+        })
+        {
+            var rig = HandContactScenarios.Build();
+            MotionTransform[] Shown(MotionTransform[] pose) => Drawn(rig, pose, from, scale, shift, Vector3.UnitY, degrees);
+            var (drag, end, at) = (Drag(rig, dragged), rig.At(dragged), rig.At(joint));
+            var solved = drag.Move(rig.Pose, move, 0);
+            var ball = BallAt(Shown(solved)[at].Position);
+            var surface = HandContactScenarios.Surface((ball, 1));
+            float Deep(MotionTransform[] pose) => Inside(surface, Shown(pose)[at].Position);
+            var (kept, built) = (Guard(rig, surface, drag, drawn: Shown(rig.Pose)).Apply(solved), Guard(rig, surface, drag).Apply(solved));
+            Assertions.Check(Deep(solved) > .02f && Deep(kept) < -.01f,
+                $"{what}: the joint as drawn comes out ({Deep(solved) * 100:F1} cm deep, then {Deep(kept) * 100:F1}; {Deep(built) * 100:F1} by the built bones)");
+            Assertions.Check(Vector3.Distance(solved[end].Position, kept[end].Position) < 1e-4f, $"{what}: the end stays where the drag has it");
+        }
+        var plain = HandContactScenarios.Build();
+        var foot = Drag(plain, "j_asi_d_l");
+        var same = foot.Move(plain.Pose, new Vector3(0, 0.3f, 0.1f), 0);
+        var near = HandContactScenarios.Surface((BallAt(same[plain.At("j_asi_b_l")].Position), 1));
+        Assertions.Check(Guard(plain, near, foot).Apply(same).SequenceEqual(Guard(plain, near, foot, drawn: [.. plain.Pose]).Apply(same)), "a character drawn as it is built is kept out as before, to the bit");
     }
 
     static void AHipDragsKneesSwingOut()
