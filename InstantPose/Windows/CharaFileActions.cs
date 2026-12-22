@@ -1,6 +1,7 @@
 using System.Numerics;
 using System.Text;
 using InstantPose.Game;
+using InstantPose.Posing;
 
 namespace InstantPose.Windows;
 
@@ -157,7 +158,7 @@ internal sealed class CharaFileActions(PoseSession session, ActorRoster roster, 
             return $"Not saved: the file wouldn't load back correctly. {unreadable}";
         try
         {
-            File.WriteAllText(path, text, new UTF8Encoding(false));
+            PoseFiles.Save(path, new UTF8Encoding(false).GetBytes(text));
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
         {
