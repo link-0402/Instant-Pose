@@ -43,8 +43,8 @@ namespace InstantPose.Game;
 /// the setter loads in the background and never lets an old texture go, so <see cref="SetTexture"/> refuses a light still holding one and
 /// <see cref="ClearTexture"/> lets go of both handles (ClientStructs' <c>Scene.Light.ProjectedTexture</c> remark). Framework thread only.
 /// </summary>
-internal sealed unsafe partial class LightGame(Func<bool> gposing, Func<bool> unloading, Func<FreePose?> cameraPose, Func<string, bool> fileExists,
-    HookFactory hooks, IPluginLog log) : ILightGame
+internal sealed unsafe partial class LightGame(Func<bool> gposing, Func<bool> unloading, Func<FreePose?> cameraPose, Func<Vector3?> subject,
+    Func<string, bool> fileExists, HookFactory hooks, IPluginLog log) : ILightGame
 {
     /// <summary>The camera light pointers' place in <c>EventGPoseController</c>: three, eight bytes apart.</summary>
     public const int CameraSlotsOffset = 0xE0;
@@ -100,6 +100,8 @@ internal sealed unsafe partial class LightGame(Func<bool> gposing, Func<bool> un
     public bool Unloading => unloading();
 
     public FreePose? CameraPose => cameraPose();
+
+    public Vector3? Subject => subject();
 
     /// <summary>The light virtual table, learned from the first light this game made or a world walk; 0 until then.</summary>
     public nint VirtualTable { get; private set; }

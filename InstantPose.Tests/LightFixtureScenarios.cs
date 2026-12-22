@@ -20,6 +20,7 @@ internal static class LightFixtureScenarios
         Scenarios.Run(CatalogValues);
         Scenarios.Run(CustomOnEdit);
         Scenarios.Run(ListKeepsFixture);
+        Scenarios.Run(StartsForSubjectDistance);
         Scenarios.Run(FalloffRescale);
         Scenarios.Run(KelvinEnds);
         Scenarios.Run(KelvinReadBack);
@@ -152,6 +153,43 @@ internal static class LightFixtureScenarios
         game.InGPose = true;
         game.CameraPose = null;
         Assertions.Check(lights.Add(Named("Softbox")).Problem == LightList.NoCamera, "no camera: refused");
+        Assertions.Check(game.Violations.Count == 0, "nothing but a light touched");
+    }
+
+    static void StartsForSubjectDistance()
+    {
+        var softbox = Named("Softbox");
+        Assertions.Check(Near(softbox.StartAt(LightFixtures.SpawnDistance), softbox.Intensity) && Near(softbox.StartAt(0.7f), LightFixtures.KeyAt(LightFixtures.Quadratic, 0.7f)),
+            "a studio fixture: its intensity at 2 m, a normal key at 0.7 m");
+        Assertions.Check(Near(softbox.StartAt(0.01f), LightFixtures.KeyAt(LightFixtures.Quadratic, LightFixtures.NearestSubject)) &&
+                         Near(softbox.StartAt(500f), LightFixtures.KeyAt(LightFixtures.Quadratic, LightFixtures.FarthestSubject)) &&
+                         Near(softbox.StartAt(float.NaN), softbox.Intensity), "held to 0.3 to 10 m; not finite: the spawn distance");
+        var window = Named("Window");
+        Assertions.Check(Near(window.StartAt(1f), LightFixtures.KeyAt(LightFixtures.Linear, 1f)), "a linear fixture moves along its own curve");
+        Assertions.Check(Named("Candle").StartAt(0.5f) == Named("Candle").Intensity && Named("Practical lamp").StartAt(5f) == Named("Practical lamp").Intensity &&
+                         !Named("Bare bulb").Practical, "a practical keeps its intensity; the bare bulb isn't one");
+
+        var game = new LightScenarios.FakeGame();
+        var lights = new LightList(game);
+        var pose = game.CameraPose!.Value;
+        var none = lights.Add((uint)LightShapeId.PointLight).Light!;
+        Assertions.Check(Near(game.Live[none.Address].Intensity, LightFixtures.KeyAt(LightFixtures.Quadratic, LightFixtures.SpawnDistance)),
+            "no subject: a shape starts at the 2 m key, not Brio's saturating 1");
+        game.Subject = pose.Position + new Vector3(0.7f, 0, 0);
+        var near = lights.Add((uint)LightShapeId.SpotLight).Light!;
+        Assertions.Check(Near(game.Live[near.Address].Intensity, LightFixtures.KeyAt(LightFixtures.Quadratic, 0.7f)) && game.Live[near.Address].Intensity < 0.05f,
+            $"a subject 0.7 m away: a shape starts near 0.03 ({game.Live[near.Address].Intensity})");
+        var dish = lights.Add(Named("Beauty dish")).Light!;
+        Assertions.Check(Near(game.Live[dish.Address].Intensity, Named("Beauty dish").StartAt(0.7f)), "a fixture made at the camera: for the subject's distance");
+        var lamp = lights.Add(Named("Practical lamp")).Light!;
+        Assertions.Check(game.Live[lamp.Address].Intensity == Named("Practical lamp").Intensity, "a practical made at the camera: as it is");
+
+        var at = game.Live[near.Address];
+        lights.Set(near.Id, at with { Position = game.Subject.Value + new Vector3(0, 3, 0), Intensity = 9 }, LightFields.Position | LightFields.Intensity);
+        Assertions.Check(lights.Reset(near.Id, LightFields.Intensity) == null && Near(game.Live[near.Address].Intensity, LightFixtures.KeyAt(LightFixtures.Quadratic, 3f)),
+            "a reset intensity: the key for the light's own distance");
+        Assertions.Check(lights.SetFixture(near.Id, Named("Softbox")) == null && Near(game.Live[near.Address].Intensity, Named("Softbox").StartAt(3f)),
+            "a fixture picked: its intensity for the light's own distance");
         Assertions.Check(game.Violations.Count == 0, "nothing but a light touched");
     }
 

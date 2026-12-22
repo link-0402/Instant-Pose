@@ -288,6 +288,12 @@ internal interface ILightGame
     /// <summary>Where the camera is and which way it looks: the free camera's pose while one flies, else the view's eye and direction; null when it can't be read.</summary>
     FreePose? CameraPose { get; }
 
+    /// <summary>
+    /// Where the subject a new light is for stands: the focus actor's eye (the first picked actor, else the posed one, else the GPose target,
+    /// else your GPose actor); null when there is none, and then a new light's intensity is set for a subject <see cref="LightFixtures.SpawnDistance"/> away.
+    /// </summary>
+    Vector3? Subject => null;
+
     /// <summary>Makes a light with <paramref name="fields"/> of <paramref name="values"/> (shape 1 to 4); its address, or 0 with why not. A failure part way leaves nothing.</summary>
     (nint Address, string? Problem) Create(LightValues values, LightFields fields);
 
@@ -695,8 +701,9 @@ internal sealed class LightList(ILightGame game, Action<string>? warn = null, Fu
             baselines[index]?.Touched ?? LightFields.None))];
 
     /// <summary>
-    /// Makes a light of the shape at the camera, looking where it looks, with Brio's values for the shape (<see cref="LightDefaults"/>). The
-    /// light, or null with why not.
+    /// Makes a light of the shape at the camera, looking where it looks, with Brio's values for the shape (<see cref="LightDefaults"/>) but the
+    /// intensity of a normal key for the subject as far away as the camera is (<see cref="LightFixtures.KeyAt"/>; Brio's 1 saturates a face
+    /// 2 m away). The light, or null with why not.
     /// </summary>
     public (LightView? Light, string? Problem) Add(uint shape)
     {
@@ -706,10 +713,14 @@ internal sealed class LightList(ILightGame game, Action<string>? warn = null, Fu
             return (null, LightDefaults.ShapeRefused(shape));
         if (game.CameraPose is not { } pose || !FreeCameraMotion.Finite(pose))
             return (null, NoCamera);
-        return Make(values with { Position = pose.Position, Rotation = LightAim.From(pose) }, LightDefaults.FieldsFor(shape));
+        var intensity = LightFixtures.KeyAt(values.FalloffType, LightFixtures.Held(SubjectDistance(pose.Position)));
+        return Make(values with { Intensity = intensity, Position = pose.Position, Rotation = LightAim.From(pose) }, LightDefaults.FieldsFor(shape));
     }
 
-    /// <summary>Makes a light of the fixture at the camera, looking where it looks, with the fixture's values (<see cref="LightFixture.Values"/>). The light, or null with why not.</summary>
+    /// <summary>
+    /// Makes a light of the fixture at the camera, looking where it looks, with the fixture's values (<see cref="LightFixture.Values"/>), its
+    /// intensity for the subject as far away as the camera is (<see cref="LightFixture.StartAt"/>). The light, or null with why not.
+    /// </summary>
     public (LightView? Light, string? Problem) Add(LightFixture fixture)
     {
         if (!game.InGPose)
@@ -718,7 +729,8 @@ internal sealed class LightList(ILightGame game, Action<string>? warn = null, Fu
             return (null, LightDefaults.ShapeRefused(fixture.Shape));
         if (game.CameraPose is not { } pose || !FreeCameraMotion.Finite(pose))
             return (null, NoCamera);
-        var (made, problem) = Make(fixture.Values() with { Position = pose.Position, Rotation = LightAim.From(pose) }, LightDefaults.FieldsFor(fixture.Shape));
+        var values = fixture.Values() with { Intensity = fixture.StartAt(SubjectDistance(pose.Position)), Position = pose.Position, Rotation = LightAim.From(pose) };
+        var (made, problem) = Make(values, LightDefaults.FieldsFor(fixture.Shape));
         if (made == null)
             return (null, problem);
         Get(made.Id)!.Fixture = fixture.Name;
@@ -728,12 +740,13 @@ internal sealed class LightList(ILightGame game, Action<string>? warn = null, Fu
     /// <summary>
     /// Gives the light the fixture's fields (<see cref="FixtureFields"/>: its shape, switches, colour, intensity, falloff type and factor, angles,
     /// range, skew and scale; never its position or rotation) and remembers the fixture. The falloff factor is the shape's new value, the one the
-    /// fixture's starting intensity (<see cref="LightFixtures.KeyAt"/>) assumes, so an imported world light given a fixture matches a new one. Why
-    /// not, or null.
+    /// fixture's starting intensity (<see cref="LightFixtures.KeyAt"/>) assumes, so an imported world light given a fixture matches a new one.
+    /// The intensity is for the subject as far from the light as it stands (<see cref="LightFixture.StartAt"/>). Why not, or null.
     /// </summary>
     public string? SetFixture(int id, LightFixture fixture)
     {
-        if (Set(id, fixture.Values(), FixtureFields) is { } problem)
+        var distance = Read(id) is { } read ? SubjectDistance(read.Values.Position) : LightFixtures.SpawnDistance;
+        if (Set(id, fixture.Values() with { Intensity = fixture.StartAt(distance) }, FixtureFields) is { } problem)
             return problem;
         Get(id)!.Fixture = fixture.Name;
         return null;
@@ -845,8 +858,9 @@ internal sealed class LightList(ILightGame game, Action<string>? warn = null, Fu
     }
 
     /// <summary>
-    /// Puts the fields of the light back to its shape's new values (<see cref="LightDefaults"/>); its shape, place and turn have none, nor a
-    /// world light its range, so those are left. Why not, or null.
+    /// Puts the fields of the light back to its shape's new values (<see cref="LightDefaults"/>), the intensity as <see cref="Add(uint)"/> sets
+    /// it for the subject as far from the light as it stands; its shape, place and turn have none, nor a world light its range, so those are
+    /// left. Why not, or null.
     /// </summary>
     public string? Reset(int id, LightFields fields)
     {
@@ -862,8 +876,13 @@ internal sealed class LightList(ILightGame game, Action<string>? warn = null, Fu
         var reset = fields & LightDefaults.Resettable(shape);
         if (reset == LightFields.None)
             return "Nothing to reset: shape, position and rotation have no default, nor does a world light's range.";
-        return Set(id, defaults, reset);
+        var intensity = LightFixtures.KeyAt(defaults.FalloffType, LightFixtures.Held(SubjectDistance(read.Values.Position)));
+        return Set(id, defaults with { Intensity = intensity }, reset);
     }
+
+    /// <summary>How far the point is from the subject (<see cref="ILightGame.Subject"/>); <see cref="LightFixtures.SpawnDistance"/> with no subject or no finite distance.</summary>
+    private float SubjectDistance(Vector3 from) =>
+        game.Subject is { } subject && Vector3.Distance(from, subject) is var distance && float.IsFinite(distance) ? distance : LightFixtures.SpawnDistance;
 
     /// <summary>Puts the light under the camera, looking where it looks (<see cref="LightAim"/>), as a new light is made. Why not, or null.</summary>
     public string? MoveToCamera(int id)

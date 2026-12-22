@@ -7,12 +7,22 @@ namespace InstantPose.Game;
 /// is. <paramref name="Kelvin"/> is the colour's temperature (null: the shape's neutral white), <paramref name="Range"/> its range in metres (0:
 /// the shape's; a flat light's beam depth), <paramref name="Skew"/> and <paramref name="Scale"/> a flat light's. The falloff factor is the shape's. <paramref name="Intensity"/> is the starting intensity for a
 /// subject about <see cref="LightFixtures.SpawnDistance"/> from the camera: a quarter of the white 20 at 2 m that saturates (vault, Environment
-/// Time Weather and Lights), by the falloff type's curve; the short-range practicals are set for a subject beside them instead. Every value is a
-/// starting point, tuned in game later.
+/// Time Weather and Lights), by the falloff type's curve; a light made at the camera starts at it for the subject's real distance
+/// (<see cref="StartAt"/>). The short-range <paramref name="Practical"/>s are set for a subject beside them instead, wherever they are made. Every
+/// value is a starting point, tuned in game later.
 /// </summary>
 internal sealed record LightFixture(string Name, string Help, uint Shape, uint Flags, float? Kelvin, float Intensity, uint FalloffType, float SpotAngle,
-    float AngularFalloff, float Range, Vector2 Skew, Vector2 Scale)
+    float AngularFalloff, float Range, Vector2 Skew, Vector2 Scale, bool Practical = false)
 {
+    /// <summary>
+    /// The starting intensity for a subject <paramref name="distance"/> from the light: <see cref="Intensity"/> moved along the falloff type's
+    /// curve from <see cref="LightFixtures.SpawnDistance"/> (d^(n+1), the distance held to <see cref="LightFixtures.Held"/>), so the subject
+    /// reads as bright as at the spawn distance. A practical's intensity as it is.
+    /// </summary>
+    public float StartAt(float distance) => Practical || FalloffType > LightFixtures.Cubic
+        ? Intensity
+        : Intensity * MathF.Pow(LightFixtures.Held(distance) / LightFixtures.SpawnDistance, FalloffType + 1f);
+
     /// <summary>The values a new light of the fixture gets at the origin, unturned: the shape's new values (<see cref="LightDefaults"/>) with the fixture's.</summary>
     public LightValues Values()
     {
@@ -67,6 +77,12 @@ internal static class LightFixtures
     /// <summary>How far from the camera the starting intensities expect the subject, in metres.</summary>
     public const float SpawnDistance = 2f;
 
+    /// <summary>The subject distances a starting intensity is set for, in metres: a camera inside the face, or one across the zone, is held to these.</summary>
+    public const float NearestSubject = 0.3f, FarthestSubject = 10f;
+
+    /// <summary>The distance held to <see cref="NearestSubject"/> to <see cref="FarthestSubject"/>; <see cref="SpawnDistance"/> for one that isn't finite.</summary>
+    public static float Held(float distance) => float.IsFinite(distance) ? Math.Clamp(distance, NearestSubject, FarthestSubject) : SpawnDistance;
+
     /// <summary><c>Render.LightFlags</c> as the lighting setups use them: reflections only, or reflections with dynamic and character shadows.</summary>
     public const uint NoShadows = LightDefaults.SpecularHighlights, Shadows = LightDefaults.SpecularHighlights | 2 | 4;
 
@@ -99,11 +115,11 @@ internal static class LightFixtures
         new("Window", "Daylight through a window, slanting down like the sun.", Flat, Shadows, null, KeyAt(Linear, SpawnDistance), Linear, 45f, 5f, 5f,
             new Vector2(0.35f, 0f), new Vector2(1f, 1.4f)),
         new("Practical lamp", "A warm table lamp that lights only what's close to it.", Point, NoShadows, 2700f, KeyAt(Cubic, 0.7f, 0.5f), Cubic, 45f, 0.5f, 1f,
-            Vector2.Zero, Vector2.One),
+            Vector2.Zero, Vector2.One, Practical: true),
         new("Bare bulb", "An unshaded bulb that lights all around.", Point, NoShadows, null, KeyAt(Quadratic, SpawnDistance), Quadratic, 45f, 0.5f, 0f,
             Vector2.Zero, Vector2.One),
         new("Candle", "A small, very warm flame that fades quickly.", Point, NoShadows, 1900f, KeyAt(Cubic, 0.4f, 0.25f), Cubic, 45f, 0.5f, 0.6f,
-            Vector2.Zero, Vector2.One),
+            Vector2.Zero, Vector2.One, Practical: true),
     ];
 
     /// <summary>The fixture of the name (case ignored), or null.</summary>

@@ -118,8 +118,9 @@ internal sealed class PoseSession : IDisposable
             CameraControl = new CameraControl(CameraState, CameraBaseline, CameraHooks, boneGame);
             Cameras = new CameraList(CameraControl, cameraUndoSize);
             Cutscene = new CutscenePlayer(CameraControl);
-            // A light is made where the camera is: the free camera's pose while one flies, else the view's eye and direction.
-            LightGame = new LightGame(() => GPose.IsGPosing, () => framework.IsFrameworkUnloading, () => CameraControl.ViewPose, data.FileExists, hooks, log);
+            // A light is made where the camera is: the free camera's pose while one flies, else the view's eye and direction. Its intensity is set
+            // for the focus actor's eye as far away as the camera is.
+            LightGame = new LightGame(() => GPose.IsGPosing, () => framework.IsFrameworkUnloading, () => CameraControl.ViewPose, () => ResolveFocusEyeWorld(null), data.FileExists, hooks, log);
             Lights = new LightList(LightGame, message => log.Warning(message));
             // The studio sets go around your GPose character's grounded spot, facing its way; their files are shipped beside the plugin.
             StudioGame = new StudioSetGame(pluginInterface, Collections, Switches, () => GPose.IsGPosing, () => framework.IsFrameworkUnloading, () => Frame, log);

@@ -88,6 +88,9 @@ internal static class LightScenarios
     /// A game holding lights by address, ours and GPose's camera lights in three slots; every call in order, and any touch of an address that
     /// isn't a light. The stage's tests use it too.
     /// </summary>
+    /// <summary>A new light's intensity with no subject: a normal key 2 m away on the quadratic curve.</summary>
+    private static readonly float NewKey = LightFixtures.KeyAt(LightFixtures.Quadratic, LightFixtures.SpawnDistance);
+
     internal sealed class FakeGame : ILightGame
     {
         public readonly Dictionary<nint, LightValues> Live = [];
@@ -99,6 +102,7 @@ internal static class LightScenarios
         public bool InGPose { get; set; } = true;
         public bool Unloading { get; set; }
         public FreePose? CameraPose { get; set; } = Pose;
+        public Vector3? Subject { get; set; }
         public bool FailCreate, ThrowCreate, ThrowDestroy, ThrowWrite, ThrowWalk, FailWorldVisible;
         public readonly List<nint> WorldTree = [];
         public int Walks;
@@ -309,7 +313,8 @@ internal static class LightScenarios
         var made = f.Game.Live[light!.Address];
         Assertions.Check(made.Position == Pose.Position, "at the camera");
         Assertions.Check(made.Rotation == LightAim.From(Pose), "looking where the camera looks");
-        Assertions.Check(made with { Position = default, Rotation = Quaternion.Identity } == LightDefaults.For(3), "with the spot light's defaults");
+        Assertions.Check(made with { Position = default, Rotation = Quaternion.Identity } == LightDefaults.For(3)!.Value with { Intensity = NewKey },
+            "with the spot light's defaults, the intensity a normal key for a subject 2 m away");
         Assertions.Check(f.Game.CreatedFields == LightFields.All, "every field written");
         var world = f.Add((uint)LightShapeId.WorldLight);
         Assertions.Check(world.Id == 2 && world.Label == "Light 2", "the second is Light 2");
@@ -780,7 +785,7 @@ internal static class LightScenarios
         var f = new Fixture();
         var spot = f.Add((uint)LightShapeId.SpotLight);
         f.Lights.Set(spot.Id, Source, LightFields.All);
-        var fresh = LightDefaults.For(3)!.Value;
+        var fresh = LightDefaults.For(3)!.Value with { Intensity = NewKey };
         Assertions.Check(f.Lights.Reset(spot.Id, LightFields.Intensity) == null, "the intensity reset");
         Assertions.Check(f.Game.Calls[^1] == $"write 0x{spot.Address:X} {LightFields.Intensity}", "that field alone written");
         Assertions.Check(f.Game.Live[spot.Address] == Source with { Intensity = fresh.Intensity }, "to a new spot light's; the rest kept");
