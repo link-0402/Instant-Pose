@@ -787,7 +787,7 @@ internal static class GazeScenarios
     /// </summary>
     static void WholeArmUnderGazedBack()
     {
-        (float Shown, float Solved, string Solver, bool Turns) Reach(bool backGazed)
+        (float Shown, float Solved, string Solver, bool Turns, float Told, float Built) Reach(bool backGazed)
         {
             var writer = new Writer();
             var aim = writer.Aim(70, 0, GazeParts.Body);
@@ -801,10 +801,16 @@ internal static class GazeScenarios
             var move = new Vector3(-.15f, .2f, .6f);
             var framed = new PoseChange(Quaternion.Identity, move, Vector3.One)
                 .OutOfGaze(GazeView.Of(writer.Partial, writer.Captures.Latest(PoseFixture.Key)!, writer.Gestures.Active!.StartOffsets), hand, PoseChange.Carried(ik.Moves));
-            Assertions.Require(writer.Gestures.Update(pose => ik.Move(pose, framed.Move, 0)), "the drag updates");
+            // Where the arm is drawn, told from the drag's start alone, as the bodies' surface is asked about it.
+            var start = writer.Gestures.Active!;
+            var drawn = LinkIk.Posing.DrawnPose.For(writer.Partial.Description!, start.Start, capture.Final, GazeView.Of(writer.Partial, capture, start.StartOffsets)!.Shown)!;
+            MotionTransform[] solved = [];
+            Assertions.Require(writer.Gestures.Update(pose => solved = ik.Move(pose, framed.Move, 0)), "the drag updates");
             writer.Gestures.End();
             var final = writer.Frame(aim).Final;
-            return (Vector3.Distance(final[hand].Position, shown + move), ik.Last!.Miss, ik.Last.Solver, turns);
+            var told = drawn.Of(solved);
+            float Off(MotionTransform[] pose) => new[] { "j_sako_l", "j_ude_a_l", "j_ude_b_l", "j_te_l" }.Max(bone => Vector3.Distance(final[writer.At(bone)].Position, pose[writer.At(bone)].Position));
+            return (Vector3.Distance(final[hand].Position, shown + move), ik.Last!.Miss, ik.Last.Solver, turns, Off(told), Off(solved));
         }
 
         var free = Reach(false);
@@ -813,6 +819,7 @@ internal static class GazeScenarios
                           $"{held.Shown * 1000:F1} mm against {held.Solved * 1000:F1} mm ({held.Solver}) with the chest alone");
         Assertions.Check(free.Turns && held.Turns, "a body gaze turns the chest (GazeView.TurnsBack)");
         Assertions.Check(held.Solver == "whole arm: back", $"the aim needs the back ({held.Solver})");
+        Assertions.Check(held.Told < 1e-3f && held.Built > .02f, $"the arm is drawn where it is told to be ({held.Told * 1000:F2} mm off, {held.Built * 1000:F0} mm from its bones as built)");
         Assertions.Check(MathF.Abs(held.Shown - held.Solved) < 2e-3f, $"leaning the chest alone, the hand as shown is where the solve put it ({held.Shown * 1000:F1} against {held.Solved * 1000:F1} mm)");
         var still = new Writer();
         var unturned = !GazeView.TurnsBack(still.Partial, still.Frame(null));
