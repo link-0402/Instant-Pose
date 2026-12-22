@@ -161,7 +161,7 @@ internal static class DirectoryMessages
                 _ => null,
             };
         }
-        catch (JsonException)
+        catch (Exception error) when (TogetherCodec.Unreadable(error))
         {
             return null;
         }

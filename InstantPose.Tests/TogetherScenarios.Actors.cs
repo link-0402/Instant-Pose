@@ -430,7 +430,7 @@ internal static partial class TogetherScenarios
         var newcomer = new SceneSync(new ActorScene(), new FakeStates(), () => now);
         newcomer.Start(2, 1, true, "lobby");
         foreach (var part in parts)
-            newcomer.Receive((SnapPayload)part.Payload, [1, 2]);
+            newcomer.Receive((SnapPayload)part.Payload, SnapSeq, [1, 2]);
         Assertions.Check(parts.Count > 1 && largest < RelayFrames.MaxFrameBytes && newcomer.Count(SceneKind.Actor) == 60 && newcomer.Owners(SceneKind.Actor).Values.All(owner => owner == 1),
             $"60 actors' snapshot: {parts.Count} chunks of at most {SceneSync.MaxSnapBytes} bytes, the largest frame {largest} bytes; all 60 read back, owner kept");
     }

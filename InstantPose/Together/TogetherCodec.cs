@@ -17,6 +17,7 @@ internal abstract record TogetherPayload
 
 /// <summary>
 /// <c>hello</c>: the sender's Instant Pose version, its character (name and home world id, which map players to actors) and the payload protocol.
+/// A name that is blank or over <see cref="ActorNames.MaxLength"/> characters is no character's and isn't read.
 /// </summary>
 internal sealed record HelloPayload(string Plugin, string Name, uint World, int Protocol = TogetherCodec.Protocol) : TogetherPayload
 {
@@ -370,6 +371,31 @@ internal static class TogetherCodec
 
     // ---- Reading ----
 
+    /// <summary>
+    /// Whether the error is one that reading JSON from another player or the relay throws for what it holds: text that doesn't parse, or, only
+    /// once it is read, a string that isn't Unicode, a key twice in an object, or a value past its type.
+    /// </summary>
+    public static bool Unreadable(Exception error) => error is JsonException or InvalidOperationException or ArgumentException or FormatException;
+
+    // What is kept goes on in snapshots, a few levels further down: well under the 64 levels JSON is read to.
+    private static readonly JsonDocumentOptions Kept = new() { AllowDuplicateProperties = false, MaxDepth = 32 };
+
+    /// <summary>
+    /// The object as a node of its own, or null when some of it, a member no reader looks at too, can't be read or written again: a record or
+    /// state is kept whole and handed on to newcomers.
+    /// </summary>
+    public static JsonObject? Own(JsonObject node)
+    {
+        try
+        {
+            return JsonNode.Parse(node.ToJsonString(), documentOptions: Kept) as JsonObject;
+        }
+        catch (Exception error) when (Unreadable(error))
+        {
+            return null;
+        }
+    }
+
     /// <summary>The payload in <paramref name="utf8"/>, or null when it isn't a version 1 payload or a known kind lacks what it needs.</summary>
     public static TogetherPayload? Decode(ReadOnlySpan<byte> utf8)
     {
@@ -383,8 +409,8 @@ internal static class TogetherCodec
                 return null;
             return kind switch
             {
-                "hello" => Text(root, "plugin") is { } plugin && Text(root, "name") is { } name && Number(root, "world") is { } world and >= 0 and <= uint.MaxValue
-                           && Number(root, "protocol") is { } protocol
+                "hello" => Text(root, "plugin") is { } plugin && Text(root, "name") is { Length: <= ActorNames.MaxLength } name && !string.IsNullOrWhiteSpace(name) &&
+                           Number(root, "world") is { } world and >= 0 and <= uint.MaxValue && Number(root, "protocol") is { } protocol
                     ? new HelloPayload(plugin, name, (uint)world, (int)protocol)
                     : null,
                 "pose" => Id(root) is { } actor ? new PosePayload(actor, Flag(root, "full"), Bones(root), Flag(root, "end"), Flag(root, "more")) : null,
@@ -420,7 +446,7 @@ internal static class TogetherCodec
                 _ => new OtherPayload(kind),
             };
         }
-        catch (JsonException)
+        catch (Exception error) when (Unreadable(error))
         {
             return null;
         }
@@ -462,9 +488,9 @@ internal static class TogetherCodec
         };
     }
 
-    /// <summary>The JSON object under the key, as a node of its own; null when it isn't an object.</summary>
+    /// <summary>The JSON object under the key, as a node of its own (<see cref="Own"/>); null when it isn't an object.</summary>
     private static JsonObject? Node(JsonElement root, string name) =>
-        root.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.Object ? JsonNode.Parse(value.GetRawText()) as JsonObject : null;
+        root.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.Object && JsonNode.Parse(value.GetRawText()) is JsonObject node ? Own(node) : null;
 
     private static Dictionary<string, MotionTransform> Bones(JsonElement root)
     {

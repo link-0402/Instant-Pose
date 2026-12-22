@@ -178,8 +178,8 @@ internal sealed class SceneSync(ISceneGame game, ISceneStates states, Func<long>
     private readonly Func<long> clock = clockMilliseconds ?? (() => Environment.TickCount64);
     private readonly Dictionary<Guid, Entry> entries = [];
     private readonly Dictionary<string, State> stateTable = SceneKinds.States.ToDictionary(kind => kind, _ => new State(), StringComparer.Ordinal);
-    // The snapshot being read: its id and its chunks so far.
-    private (Guid Id, string?[] Parts)? reading;
+    // The snapshot being read: its id, its chunks so far, and the lowest relay seq of theirs.
+    private (Guid Id, string?[] Parts, long Seq)? reading;
     private readonly Dictionary<int, long> answered = [];
     private readonly List<Outgoing> waiting = [];
     private bool snapshotDue;
@@ -758,21 +758,25 @@ internal sealed class SceneSync(ISceneGame game, ISceneStates states, Func<long>
     /// <summary>
     /// A chunk of the controller's snapshot; once every chunk of it is here its values are offered as one batch. Taken only while a snapshot is
     /// owed (the controller's second answer to one asked again is not), and one at a time: another's chunk drops what came of the one before.
+    /// <paramref name="seq"/> is the chunk's own: the snapshot was made before the first of them went through the relay, so none of its values
+    /// is newer than that one.
     /// </summary>
-    public void Receive(SnapPayload payload, ICollection<int> members)
+    public void Receive(SnapPayload payload, long seq, ICollection<int> members)
     {
         if (!snapshotDue)
             return;
         waitingSince = clock();
-        if (reading is not var (id, parts) || id != payload.Id)
-            reading = (payload.Id, parts = new string?[payload.Count]);
+        if (reading is not var (id, parts, first) || id != payload.Id)
+            (parts, first) = (new string?[payload.Count], seq);
+        first = Math.Min(first, seq);
+        reading = (payload.Id, parts, first);
         if (parts.Length != payload.Count || payload.Index >= parts.Length)
             return;
         parts[payload.Index] = payload.Data;
         if (parts.Any(part => part == null))
             return;
         reading = null;
-        ApplySnapshot(string.Concat(parts), members);
+        ApplySnapshot(string.Concat(parts), first, members);
     }
 
     /// <summary>A snapshot for <paramref name="member"/> (newly joined, or asking): none when one went to them within <see cref="SnapAgain"/>.</summary>
@@ -1195,20 +1199,25 @@ internal sealed class SceneSync(ISceneGame game, ISceneStates states, Func<long>
     /// <summary>
     /// The snapshot's objects (values and deletes) and states offered as one batch, each with its seq: what is newer here already stays, your own
     /// objects too. What was kept from your last time in the lobby is settled: the lobby's newer value replaces what you changed meanwhile, and one
-    /// the lobby doesn't have goes out again under its id.
+    /// the lobby doesn't have goes out again under its id. An entry that can't be read is skipped; one whose seq is past <paramref name="newest"/>
+    /// counts as that one.
     /// </summary>
-    private void ApplySnapshot(string text, ICollection<int> members)
+    private void ApplySnapshot(string text, long newest, ICollection<int> members)
     {
-        JsonNode? root;
+        JsonArray? objects;
+        JsonObject? held;
         try
         {
-            root = JsonNode.Parse(text);
+            var root = JsonNode.Parse(text);
+            objects = root?["objects"] as JsonArray;
+            held = root?["states"] as JsonObject;
         }
-        catch (JsonException)
+        catch (Exception error) when (TogetherCodec.Unreadable(error))
         {
-            root = null;
+            objects = null;
+            held = null;
         }
-        if (root?["objects"] is not JsonArray objects || root["states"] is not JsonObject held)
+        if (objects == null || held == null)
         {
             Problem = "The lobby's scene couldn't be read: its snapshot is damaged.";
             return;
@@ -1218,14 +1227,9 @@ internal sealed class SceneSync(ISceneGame game, ISceneStates states, Func<long>
         var theirs = entries.Values.Where(entry => entry.Theirs && Live(entry)).CountBy(entry => entry.Kind).ToDictionary();
         foreach (var item in objects.OfType<JsonObject>())
         {
-            if (item["k"]?.GetValueKind() != JsonValueKind.String || SceneKinds.Of(item["k"]!.GetValue<string>()) is not { } kind ||
-                item["id"]?.GetValueKind() != JsonValueKind.String || !Guid.TryParse(item["id"]!.GetValue<string>(), out var id) || Seq(item) is not { } seq)
+            if (SnapObject(item, newest) is not var (kind, id, owner, seq, record))
                 continue;
-            var deleted = item["del"]?.GetValueKind() == JsonValueKind.True;
-            var record = item["rec"] as JsonObject;
-            if (!deleted && (record == null || !TogetherCodec.Valid(kind, record)))
-                continue;
-            var owner = item["owner"]?.GetValueKind() == JsonValueKind.Number && item["owner"]!.GetValue<double>() is var number && number == (int)number ? (int)number : 0;
+            var deleted = record == null;
             // A spawn of yours the lobby still holds though this client doesn't (its id lost with a reload): deleted everywhere, never made here.
             if (kind == SceneKind.Actor && !deleted && self is { } mine && ActorRecords.MakerOf(record)?.Character == mine &&
                 !(entries.TryGetValue(id, out var known) && (known.Own || known.Kind != kind)))
@@ -1253,7 +1257,7 @@ internal sealed class SceneSync(ISceneGame game, ISceneStates states, Func<long>
             // Another member's spawn held over a lost connection: the lobby still has it (a delete of it goes as any delete).
             entry.Held = entry.Expired = false;
             var before = Live(entry);
-            Offer(entry, deleted ? null : (JsonObject)record!.DeepClone(), seq);
+            Offer(entry, record, seq);
             if (entry.Theirs && Live(entry) != before)
                 theirs[kind] = theirs.GetValueOrDefault(kind) + (before ? -1 : 1);
         }
@@ -1272,12 +1276,49 @@ internal sealed class SceneSync(ISceneGame game, ISceneStates states, Func<long>
                 entry.Key = Compare(now);
         }
         foreach (var kind in SceneKinds.States)
-            if (held[kind] is JsonObject entry && entry["s"] is JsonObject state && TogetherCodec.ValidState(kind, state) && Seq(entry) is { } seq)
-                Offer(stateTable[kind], (JsonObject)state.DeepClone(), seq);
+            if (SnapState(held, kind, newest) is var (state, seq))
+                Offer(stateTable[kind], state, seq);
         ForgetOldest();
         snapshotDue = false;
         Snapshots++;
         Settled(clock());
+    }
+
+    /// <summary>An object of a snapshot (no record: deleted), its seq at most <paramref name="newest"/>; null for one that can't be read.</summary>
+    private static (SceneKind Kind, Guid Id, int Owner, long Seq, JsonObject? Record)? SnapObject(JsonObject item, long newest)
+    {
+        try
+        {
+            if (item["k"]?.GetValueKind() != JsonValueKind.String || SceneKinds.Of(item["k"]!.GetValue<string>()) is not { } kind ||
+                item["id"]?.GetValueKind() != JsonValueKind.String || !Guid.TryParse(item["id"]!.GetValue<string>(), out var id) || Seq(item) is not { } seq)
+                return null;
+            JsonObject? record = null;
+            if (item["del"]?.GetValueKind() != JsonValueKind.True &&
+                (item["rec"] is not JsonObject given || (record = TogetherCodec.Own(given)) == null || !TogetherCodec.Valid(kind, record)))
+                return null;
+            var owner = item["owner"]?.GetValueKind() == JsonValueKind.Number && item["owner"]!.GetValue<double>() is var number && number == (int)number ? (int)number : 0;
+            return (kind, id, owner, Math.Min(seq, newest), record);
+        }
+        catch (Exception error) when (TogetherCodec.Unreadable(error))
+        {
+            return null;
+        }
+    }
+
+    /// <summary>A snapshot's state of the kind, its seq at most <paramref name="newest"/>; null when it holds none, or one that can't be read.</summary>
+    private static (JsonObject State, long Seq)? SnapState(JsonObject held, string kind, long newest)
+    {
+        try
+        {
+            return held[kind] is JsonObject entry && entry["s"] is JsonObject given && TogetherCodec.Own(given) is { } state && TogetherCodec.ValidState(kind, state) &&
+                   Seq(entry) is { } seq
+                ? (state, Math.Min(seq, newest))
+                : null;
+        }
+        catch (Exception error) when (TogetherCodec.Unreadable(error))
+        {
+            return null;
+        }
     }
 
     /// <summary>

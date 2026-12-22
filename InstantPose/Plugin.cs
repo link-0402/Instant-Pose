@@ -583,9 +583,9 @@ public sealed class Plugin : IAsyncDalamudPlugin
         session.Tracker.ActorRemoved += together.ActorRemoved;
     }
 
-    /// <summary>Who you are in a lobby: Instant Pose's version and your character; null before login.</summary>
+    /// <summary>Who you are in a lobby: Instant Pose's version and your character (its content id stays here); null before login.</summary>
     private Together.TogetherIdentity? TogetherIdentity() => objects.LocalPlayer is { } player
-        ? new Together.TogetherIdentity(typeof(Plugin).Assembly.GetName().Version?.ToString() ?? "0", player.Name.TextValue, player.HomeWorld.RowId)
+        ? new Together.TogetherIdentity(typeof(Plugin).Assembly.GetName().Version?.ToString() ?? "0", player.Name.TextValue, player.HomeWorld.RowId, playerState.ContentId)
         : null;
 
     private void TogetherTick(IFramework _)
@@ -612,6 +612,9 @@ public sealed class Plugin : IAsyncDalamudPlugin
         }
         try
         {
+            // Another character logged in: out of the first one's lobby before anything of this one's is sent (a ghost lobby ends with it).
+            if (together.LoggedInAs(objects.LocalPlayer != null ? playerState.ContentId : 0))
+                togetherDev?.EndGhost();
             together.Tick();
             togetherDev?.Tick();
         }

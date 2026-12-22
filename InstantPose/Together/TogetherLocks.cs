@@ -88,7 +88,7 @@ internal sealed class TogetherLocks(Func<TogetherSession?> session, Func<bool> h
     {
         if (text == null || !hideNames() || session() is not { } lobby)
             return text;
-        foreach (var ((name, world), member) in lobby.Named.OrderByDescending(entry => entry.Key.Name.Length))
+        foreach (var ((name, world), member) in lobby.Named.Where(entry => entry.Key.Name.Length > 0).OrderByDescending(entry => entry.Key.Name.Length))
             text = text.Replace(lobby.Who(name, world), $"Member {member}", StringComparison.Ordinal).Replace(name, $"Member {member}", StringComparison.Ordinal);
         return text;
     }

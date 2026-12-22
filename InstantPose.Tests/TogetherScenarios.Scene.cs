@@ -59,6 +59,11 @@ internal static partial class TogetherScenarios
         Scenarios.Run(SceneTheirsBounded);
         Scenarios.Run(SceneDeletesBounded);
         Scenarios.Run(SceneStatePastFloat);
+        Scenarios.Run(CraftedPayloadsRefused);
+        Scenarios.Run(CraftedFrameKeepsTheTick);
+        Scenarios.Run(CraftedRecordKeepsSnapshots);
+        Scenarios.Run(CraftedSnapshotEntries);
+        Scenarios.Run(SnapshotSeqsBounded);
     }
 
     /// <summary>A game holding lights by address.</summary>
@@ -583,7 +588,7 @@ internal static partial class TogetherScenarios
         var newcomer = new SceneSync(new StubScene(), newStates, () => now);
         newcomer.Start(2, 1, true);
         foreach (var chunk in chunks)
-            newcomer.Receive((SnapPayload)chunk.Payload, [1, 2]);
+            newcomer.Receive((SnapPayload)chunk.Payload, SnapSeq, [1, 2]);
         newcomer.Tick(1);
         Assertions.Check(newStates.ShaderLights is { Enabled: true, DebugView: ShaderLightDebugView.LightingOnly, Lights.Length: ShaderLightsSettings.MaxLights } &&
                          newcomer.Latest("fxlights")!.ToJsonString() == state.ToJsonString() && newcomer.Pending == 0,
@@ -776,7 +781,7 @@ internal static partial class TogetherScenarios
         foreach (var first in StatesOut(holder, 1))
             first.Sent!(50);
         foreach (var chunk in holder.Snapshot(3))
-            newcomer.Receive((SnapPayload)chunk.Payload, [1, 3]);
+            newcomer.Receive((SnapPayload)chunk.Payload, SnapSeq, [1, 3]);
         now += 200;
         var settled = StatesOut(newcomer, 1);
         newcomer.Tick(1);

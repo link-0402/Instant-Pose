@@ -103,6 +103,8 @@ internal static partial class TogetherDirectoryScenarios
                          DirectoryMessages.Decode("""{"v":1,"k":"code","code":"nope"}"""u8) == null && DirectoryMessages.Decode("""{"v":1,"k":"no","why":"bored"}"""u8) == null &&
                          DirectoryMessages.Decode("not json"u8) == null,
             "refused: version 2, an unknown kind, a code that isn't a lobby code, an unknown reason, not JSON");
+        Assertions.Check(DirectoryMessages.Decode("""{"v":1,"k":"\ud800"}"""u8) == null && DirectoryMessages.Decode("""{"v":1,"k":"knock","from":"\ud800"}"""u8) == null,
+            "and text that isn't Unicode");
         using var a = new PresenceKeys();
         using var b = new PresenceKeys();
         using var c = new PresenceKeys();
@@ -136,6 +138,10 @@ internal static partial class TogetherDirectoryScenarios
                          DirectoryFrames.Read("""{"t":"error","code":"not-mutual","message":"m"}""") is { Kind: DirectoryFrameKind.Error, Code: "not-mutual" } &&
                          DirectoryFrames.Read("""{"t":"later"}""") == null && DirectoryFrames.Read("pong") == null,
             "a message and an error read; an unknown type and a bare pong don't");
+        const string Craft = """{"t":"\ud800"}""";
+        Assertions.Check(DirectoryFrames.Read(Craft) == null && DirectoryFrames.ReadClient(Craft) == null && DirectoryFrames.Type(Craft) == null &&
+                         DirectoryFrames.Read("""{"t":"peers","list":[{"tag":"\ud800","key":"k"}]}""") == null,
+            "nor does text that isn't Unicode, on either side");
         Assertions.Check(WebSocketTransport.PresenceUri("wss://relay.example.workers.dev")?.ToString() == "wss://relay.example.workers.dev/v1/presence" &&
                          WebSocketTransport.PresenceUri("http://localhost:8787/")?.ToString() == "ws://localhost:8787/v1/presence" &&
                          WebSocketTransport.PresenceUri("ws://relay.example.net") == null &&

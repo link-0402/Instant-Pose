@@ -25,8 +25,11 @@ internal enum TogetherState
     Closed,
 }
 
-/// <summary>Who you are in a lobby: Instant Pose's version and your character's name and home world id.</summary>
-internal sealed record TogetherIdentity(string Plugin, string Name, uint World);
+/// <summary>
+/// Who you are in a lobby: Instant Pose's version, your character's name and home world id, and its content id (0 when unknown), never sent: by it
+/// another character logged in is told apart (<see cref="TogetherSession.LoggedInAs"/>).
+/// </summary>
+internal sealed record TogetherIdentity(string Plugin, string Name, uint World, ulong ContentId = 0);
 
 /// <summary>A lobby member: the relay's id and join order, their hello once it came, and whether their version was refused here.</summary>
 internal sealed class TogetherMember(int id, long order)
@@ -324,6 +327,19 @@ internal sealed partial class TogetherSession(Func<string, ITransport> connect, 
         Problem = Note = null;
         // Left for good: your spawns get new ids on the next join (a lost connection keeps them for a join of the same lobby).
         ids.ForgetSpawns();
+    }
+
+    /// <summary>
+    /// The character logged in now by its content id, 0 while there is none (the title screen, loading). One other than the lobby was opened as
+    /// leaves it, said in <see cref="Note"/>: its changes would go out as the first one's. Whether it was left.
+    /// </summary>
+    public bool LoggedInAs(ulong contentId)
+    {
+        if (State is TogetherState.Idle or TogetherState.Closed || contentId == 0 || me is not { ContentId: not 0 } opened || opened.ContentId == contentId)
+            return false;
+        Leave();
+        Note = "You left the lobby because you switched characters.";
+        return true;
     }
 
     /// <summary>
@@ -971,7 +987,7 @@ internal sealed partial class TogetherSession(Func<string, ITransport> connect, 
                 scene.Receive(state, seq);
                 break;
             case SnapPayload snap when scene != null:
-                scene.Receive(snap, members.Keys);
+                scene.Receive(snap, seq, members.Keys);
                 break;
             case SnapRequestPayload when scene != null:
                 // Asked of the controller alone; one asked again within a second isn't sent twice.

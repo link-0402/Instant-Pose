@@ -61,7 +61,7 @@ internal static partial class DirectoryFrames
             using var document = JsonDocument.Parse(text);
             return document.RootElement.ValueKind == JsonValueKind.Object ? Text(document.RootElement, "t") ?? "" : null;
         }
-        catch (JsonException)
+        catch (Exception error) when (TogetherCodec.Unreadable(error))
         {
             return null;
         }
@@ -126,7 +126,7 @@ internal static partial class DirectoryFrames
                     return null;
             }
         }
-        catch (JsonException)
+        catch (Exception error) when (TogetherCodec.Unreadable(error))
         {
             return null;
         }
@@ -194,7 +194,7 @@ internal static partial class DirectoryFrames
                     return null;
             }
         }
-        catch (JsonException)
+        catch (Exception error) when (TogetherCodec.Unreadable(error))
         {
             return null;
         }

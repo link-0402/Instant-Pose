@@ -10,11 +10,15 @@ namespace InstantPose.Tests;
 /// <summary>
 /// What the scene sync takes from a member who sends too much or what no game holds: snapshot chunks nobody asked for or of ever new snapshots,
 /// lights without end (each naming you as its owner, deleted and brought back, or in a snapshot), deletes of what was never there, and a stage or
-/// studio place past a float's range, whose state can't be written back.
+/// studio place past a float's range, whose state can't be written back; payloads, records and snapshots that are JSON yet can't be read or
+/// handed on; and seqs in a snapshot past any the relay gave.
 /// </summary>
 internal static partial class TogetherScenarios
 {
     static JsonObject StubLight(int range = 3) => new() { ["Name"] = "Key", ["Range"] = range };
+
+    /// <summary>The relay seq of a snapshot's chunks handed to a sync directly, past every value's in it.</summary>
+    const long SnapSeq = 1_000_000;
 
     static void SceneSnapshotOneAtATime()
     {
@@ -28,20 +32,20 @@ internal static partial class TogetherScenarios
         var settled = new SceneSync(new StubScene(), new FakeStates(), () => 1000);
         settled.Start(2, 1, false);
         var (one, two) = (Guid.NewGuid(), Guid.NewGuid());
-        settled.Receive(Part(one, 0), [1, 2]);
-        settled.Receive(Part(one, 1), [1, 2]);
+        settled.Receive(Part(one, 0), SnapSeq, [1, 2]);
+        settled.Receive(Part(one, 1), SnapSeq, [1, 2]);
         Assertions.Check(settled.Snapshots == 0 && settled.Latest("void") == null, "a snapshot nobody asked for isn't read");
 
         var newcomer = new SceneSync(new StubScene(), new FakeStates(), () => 1000);
         newcomer.Start(2, 1, true);
-        newcomer.Receive(Part(one, 0), [1, 2]);
-        newcomer.Receive(Part(two, 0), [1, 2]);
-        newcomer.Receive(Part(one, 1), [1, 2]);
+        newcomer.Receive(Part(one, 0), SnapSeq, [1, 2]);
+        newcomer.Receive(Part(two, 0), SnapSeq, [1, 2]);
+        newcomer.Receive(Part(one, 1), SnapSeq, [1, 2]);
         Assertions.Check(newcomer.Snapshots == 0 && newcomer.AwaitingSnapshot, "one at a time: another snapshot's chunk drops what came of the one before");
-        newcomer.Receive(Part(one, 0), [1, 2]);
+        newcomer.Receive(Part(one, 0), SnapSeq, [1, 2]);
         Assertions.Check(newcomer.Snapshots == 1 && !newcomer.AwaitingSnapshot && newcomer.Latest("void") != null, "a snapshot whole is read, its chunks in any order");
-        newcomer.Receive(Part(two, 0), [1, 2]);
-        newcomer.Receive(Part(two, 1), [1, 2]);
+        newcomer.Receive(Part(two, 0), SnapSeq, [1, 2]);
+        newcomer.Receive(Part(two, 1), SnapSeq, [1, 2]);
         Assertions.Check(newcomer.Snapshots == 1, "and a second answer after it isn't");
     }
 
@@ -105,7 +109,7 @@ internal static partial class TogetherScenarios
             text = text.Replace($"\"rec\":{StubLight(i).ToJsonString()}", $"\"rec\":{record}", StringComparison.Ordinal);
         var newcomer = new SceneSync(new StubScene(), new FakeStates(), () => now);
         newcomer.Start(2, 1, true);
-        newcomer.Receive(new SnapPayload(Guid.NewGuid(), 0, 1, text), [1, 2]);
+        newcomer.Receive(new SnapPayload(Guid.NewGuid(), 0, 1, text), SnapSeq, [1, 2]);
         Assertions.Check(newcomer.Snapshots == 1 && newcomer.Count(SceneKind.Light) == SceneSync.MaxTheirs && newcomer.Problem != null,
             $"a snapshot with 250 lights: 200 taken, said ({newcomer.Count(SceneKind.Light)})");
     }
@@ -164,5 +168,188 @@ internal static partial class TogetherScenarios
         follower.Receive(new StatePayload("stage", endless), 60);
         follower.Tick(1);
         Assertions.Check(follower.Pending == 0, "and one applied that can't be read back is applied all the same");
+    }
+
+    /// <summary>A member whose payloads go out exactly as given (<see cref="Say(string)"/>), whatever they hold.</summary>
+    sealed class Crafted(LoopbackRelay relay, string code)
+    {
+        private readonly Raw raw = new(relay, LobbyCode.Keys(LobbyCode.Parse(code)!).LobbyId);
+        private readonly PayloadCrypto crypto = new(LobbyCode.Keys(LobbyCode.Parse(code)!).PayloadKey);
+
+        public int Member => raw.Frames[0].Id;
+
+        public void Say(string json) => Say(Encoding.UTF8.GetBytes(json));
+
+        public void Say(byte[] utf8) => raw.Transport.SendData(crypto.Seal(utf8));
+
+        public void Send(TogetherPayload payload) => Say(TogetherCodec.Encode(payload));
+    }
+
+    /// <summary>
+    /// What JSON takes and nobody can read or hand on: text that isn't Unicode, as a value and as a key, a key twice, and lists so deep that a
+    /// snapshot holding them is past the depth JSON is read to.
+    /// </summary>
+    static readonly string[] Crafts = ["\"\\ud800\"", "{\"\\ud800\":1}", "{\"A\":1,\"A\":2}", new string('[', 61) + new string(']', 61)];
+
+    /// <summary>A light's record as the lists write it, with a member no reader looks at when <paramref name="extra"/> gives its JSON.</summary>
+    static string LightJson(string? extra = null, float range = 3)
+    {
+        var rig = new SceneRig(new SyncIds(new Resolver()), () => 0, _ => { });
+        var light = rig.AddLight();
+        rig.SetRange(light, range);
+        var record = rig.Objects.Read(SceneKind.Light, light)!.ToJsonString();
+        return extra == null ? record : record[..^1] + ",\"Extra\":" + extra + "}";
+    }
+
+    static string SetLight(Guid id, string record) => $$"""{"v":1,"k":"light","id":"{{id:D}}","op":"set","owner":1,"rec":{{record}}}""";
+
+    static void CraftedPayloadsRefused()
+    {
+        void Refused(string what, byte[] utf8)
+        {
+            string result;
+            try
+            {
+                result = TogetherCodec.Decode(utf8) is { } read ? $"read as {read.Kind}" : "refused";
+            }
+            catch (Exception error)
+            {
+                result = $"threw {error.GetType().Name}";
+            }
+            Assertions.Check(result == "refused", $"{what}: {result}");
+        }
+
+        var id = Guid.NewGuid();
+        Refused("a lock on half a surrogate pair", """{"v":1,"k":"lock","obj":"\ud800","on":true}"""u8.ToArray());
+        Refused("a lock on a byte that isn't UTF-8", Encoding.Latin1.GetBytes("""{"v":1,"k":"lock","obj":"ÿ","on":true}"""));
+        Refused("a pose of a bone named by half a surrogate pair",
+            """{"v":1,"k":"pose","a":"00000000-0000-0000-0000-000000000001","b":{"0/0/\ud800":[0,0,0,0,0,0,1,1,1,1]}}"""u8.ToArray());
+        Refused("a state with a key twice", """{"v":1,"k":"void","s":{"On":true,"On":true}}"""u8.ToArray());
+        Assertions.Check(TogetherCodec.Decode(Encoding.UTF8.GetBytes(SetLight(id, LightJson("[1,{\"A\":\"\\ud83d\\ude00\"}]")))) is ScenePayload { Record: { } kept } &&
+                         kept.ContainsKey("Extra"), "a light with a member this version doesn't know: read, the member kept");
+        foreach (var craft in Crafts)
+            Refused($"a light with one that is {craft[..Math.Min(craft.Length, 20)]}", Encoding.UTF8.GetBytes(SetLight(id, LightJson(craft))));
+    }
+
+    static void CraftedFrameKeepsTheTick()
+    {
+        var relay = new LoopbackRelay(() => Epoch);
+        var a = new Player(relay, "Ada", 1);
+        a.Session.Create(a.Me);
+        Tick([a], 1);
+        var eve = new Crafted(relay, a.Session.Code!);
+        eve.Send(new HelloPayload(a.Me.Plugin, "Eve", 40));
+        eve.Say("""{"v":1,"k":"lock","obj":"\ud800","on":true}""");
+        eve.Say("""{"v":1,"k":"env","s":{"A":1,"A":2}}""");
+        eve.Send(new LockPayload("env", true));
+        Tick([a], 1);
+        Assertions.Check(a.Session.LockOwner("env") == eve.Member && a.Session.Dropped(DropReason.Unreadable) == 2,
+            "two payloads that can't be read: dropped, and the one behind them taken in the same tick");
+        a.Session.Dispose();
+    }
+
+    static void CraftedRecordKeepsSnapshots()
+    {
+        var relay = new LoopbackRelay(() => Epoch);
+        var a = new Player(relay, "Ada", 1, scene: true);
+        a.Session.Create(a.Me);
+        Tick([a], 1);
+        var eve = new Crafted(relay, a.Session.Code!);
+        eve.Send(new HelloPayload(a.Me.Plugin, "Eve", 40));
+        eve.Say(SetLight(Guid.NewGuid(), LightJson()));
+        foreach (var craft in Crafts)
+            eve.Say(SetLight(Guid.NewGuid(), LightJson(craft)));
+        Tick([a], 3);
+        Assertions.Check(a.Rig().Sync.Count(SceneKind.Light) == 1 && a.Session.Dropped(DropReason.Unreadable) == Crafts.Length,
+            $"a light is made, those that can't be handed on aren't ({a.Rig().Sync.Count(SceneKind.Light)} here, {a.Session.Dropped(DropReason.Unreadable)} dropped)");
+        var c = new Player(relay, "Cid", 3, scene: true);
+        c.Session.Join(a.Session.Code!, c.Me);
+        Tick([a, c], 10);
+        Assertions.Check(c.Rig().Sync is { Snapshots: 1, AwaitingSnapshot: false, Problem: null } && c.Rig().Sync.Count(SceneKind.Light) == 1,
+            $"and the next newcomer gets the scene ({c.Rig().Sync.Count(SceneKind.Light)} lights, {c.Rig().Sync.Problem})");
+        a.Session.Dispose();
+        c.Session.Dispose();
+    }
+
+    /// <summary>A newcomer in a lobby whose controller is made up: its hello said, the newcomer's snapshot owed.</summary>
+    static (Crafted Controller, Player Newcomer) CraftedLobby()
+    {
+        var relay = new LoopbackRelay(() => Epoch);
+        var code = LobbyCode.Display(LobbyCode.New());
+        var eve = new Crafted(relay, code);
+        var b = new Player(relay, "Bea", 2, scene: true);
+        b.Session.Join(code, b.Me);
+        Tick([b], 1);
+        eve.Send(new HelloPayload(b.Me.Plugin, "Eve", 40));
+        Tick([b], 1);
+        Assertions.Require(b.Session.Controller == eve.Member && b.Rig().Sync.AwaitingSnapshot, "the newcomer waits for the controller's snapshot");
+        return (eve, b);
+    }
+
+    static void CraftedSnapshotEntries()
+    {
+        var (eve, b) = CraftedLobby();
+        var (good, second) = (Guid.NewGuid(), Guid.NewGuid());
+        string Entry(Guid id, string record) => $$"""{"k":"light","id":"{{id:D}}","owner":1,"seq":5,"rec":{{record}}}""";
+        // All but the deep one, which no snapshot holding it can be read with.
+        string[] objects =
+        [
+            Entry(good, LightJson()), .. Crafts[..^1].Select(craft => Entry(Guid.NewGuid(), LightJson(craft))), """{"k":"\ud800","id":"x","seq":5,"rec":{}}""",
+            """{"k":"light","k":"light"}""", "5", Entry(second, LightJson()),
+        ];
+        eve.Send(new SnapPayload(Guid.NewGuid(), 0, 1, """{"objects":[""" + string.Join(",", objects) +
+                                                       """],"states":{"stage":{"seq":5,"seq":5},"fog":{"seq":5,"s":{"A":1,"A":1}},"void":{"seq":5,"s":{"On":true}}}}"""));
+        Tick([b], 2);
+        var sync = b.Rig().Sync;
+        Assertions.Check(sync is { Snapshots: 1, AwaitingSnapshot: false, Problem: null } && sync.Count(SceneKind.Light) == 2 && sync.LocalOf(good) != null && sync.LocalOf(second) != null,
+            $"a snapshot with entries that can't be read: the lights around them are taken ({sync.Count(SceneKind.Light)}, {sync.Problem})");
+        Assertions.Check(SceneStates.ReadVoid(b.Rig().States.Now["void"]) is { On: true } && sync.Latest("fog") == null && sync.Latest("stage") == null,
+            "and the state beside two that can't be");
+        b.Session.Dispose();
+
+        foreach (var whole in new[] { "[]", """{"objects":[],"objects":[],"states":{}}""" })
+        {
+            (eve, b) = CraftedLobby();
+            eve.Send(new SnapPayload(Guid.NewGuid(), 0, 1, whole));
+            Tick([b], 1);
+            Assertions.Check(b.Rig().Sync is { Snapshots: 0, Problem: "The lobby's scene couldn't be read: its snapshot is damaged." },
+                $"a snapshot that is {whole}: damaged, said ({b.Rig().Sync.Problem})");
+            b.Session.Dispose();
+        }
+    }
+
+    /// <summary>
+    /// A snapshot's values are no newer than its first chunk to go through the relay: a seq past it counts as that one, so what comes after still
+    /// lands, a change sent between two chunks too; one below it stays as it is.
+    /// </summary>
+    static void SnapshotSeqsBounded()
+    {
+        var (eve, b) = CraftedLobby();
+        const long Ahead = 9_000_000_000_000_000_000;
+        Guid[] ids = [Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid()];
+        var (honest, ahead, crossed, deleted) = (ids[0], ids[1], ids[2], ids[3]);
+        string Entry(Guid id, long seq) => $$"""{"k":"light","id":"{{id:D}}","owner":1,"seq":{{seq}},"rec":{{LightJson()}}}""";
+        void Change(Guid id, float range) => eve.Say(SetLight(id, LightJson(range: range)));
+        var text = """{"objects":[""" + string.Join(",", Entry(honest, 7), Entry(ahead, Ahead), Entry(crossed, Ahead)) +
+                   $$""",{"k":"light","id":"{{deleted:D}}","owner":1,"seq":{{Ahead}},"del":true}],"states":{"void":{"seq":{{Ahead}},"s":{"On":true}""" + "}}}";
+        var snap = Guid.NewGuid();
+        // The chunks out of order: whichever went first bounds them.
+        eve.Send(new SnapPayload(snap, 1, 2, text[50..]));
+        Change(crossed, 11);
+        eve.Send(new SnapPayload(snap, 0, 2, text[..50]));
+        Tick([b], 2);
+        var rig = b.Rig();
+        Assertions.Require(rig.Sync.Snapshots == 1 && rig.Sync.Count(SceneKind.Light) == 3 && SceneStates.ReadVoid(rig.States.Now["void"]) is { On: true },
+            $"the snapshot is taken, seqs ahead and all ({rig.Sync.Problem})");
+        Assertions.Check(rig.Sync.SeqOf(honest) == 7 && rig.Range(rig.LightOf(ahead)) == 3, "a value keeps its own seq below the snapshot's");
+        Assertions.Check(rig.Range(rig.LightOf(crossed)) == 11, $"a change sent between two chunks wins ({rig.Range(rig.LightOf(crossed))})");
+        foreach (var id in ids)
+            Change(id, 33);
+        eve.Send(new StatePayload("void", SceneStates.Write(new VoidState(false))));
+        Tick([b], 2);
+        var ranges = ids.Select(id => rig.Sync.LocalOf(id) is { } local ? rig.Range(local) : 0).ToArray();
+        Assertions.Check(ranges.All(range => range == 33), $"every later change lands, on the deleted one too ({string.Join(", ", ranges)})");
+        Assertions.Check(SceneStates.ReadVoid(rig.States.Now["void"]) is { On: false }, "and the state's");
+        b.Session.Dispose();
     }
 }

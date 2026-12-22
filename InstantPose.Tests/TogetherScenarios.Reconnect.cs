@@ -20,6 +20,7 @@ internal static partial class TogetherScenarios
         Scenarios.Run(ReconnectGivesUp);
         Scenarios.Run(ReconnectTerminalCodes);
         Scenarios.Run(ReconnectLeaveForgetsCode);
+        Scenarios.Run(OtherCharacterLeaves);
         Scenarios.Run(SupersedeCarriesStandIn);
         Scenarios.Run(LeftAndBackCarriesStandIn);
         Scenarios.Run(LockBeatAndExpiry);
@@ -323,6 +324,37 @@ internal static partial class TogetherScenarios
             $"and the lobby's problem and note with it ({b.Session.Problem}; {b.Session.Note})");
         Tick(players, 60);
         Assertions.Check(b.Session.State == TogetherState.Idle && a.Session.Members.Count == 1, "no try after it");
+        a.Session.Dispose();
+        b.Session.Dispose();
+    }
+
+    /// <summary>Another character logged in leaves the lobby and says so; the same one back, or none there yet (the title screen, loading), keeps it.</summary>
+    static void OtherCharacterLeaves()
+    {
+        const ulong First = 0x004000001234ABCD, Alt = 0x0040000087654321;
+        const string Said = "You left the lobby because you switched characters.";
+        var relay = new LoopbackRelay(() => Epoch);
+        var (a, b) = (new Player(relay, "Ada", 1), new Player(relay, "Bea", 2));
+        Player[] players = [a, b];
+        var code = a.Session.Create(a.Me);
+        Tick(players, 1);
+        var me = b.Me with { ContentId = First };
+        Assertions.Check(!b.Session.LoggedInAs(First) && b.Session.Note == null, "in no lobby: nothing to leave");
+        b.Session.Join(code, me);
+        Tick(players);
+        Assertions.Check(!b.Session.LoggedInAs(First) && !b.Session.LoggedInAs(0) && !b.Session.LoggedInAs(First) && b.Session.State == TogetherState.Joined,
+            "out to the title screen and back as the same character: still in the lobby");
+        Assertions.Check(b.Session.LoggedInAs(Alt) && b.Session.State == TogetherState.Idle && b.Session.Note == Said && b.Session.Problem == null,
+            $"in as another character: the lobby left, said ({b.Session.Note})");
+        Tick(players);
+        Assertions.Check(a.Session.Members.Count == 1 && !b.Session.LoggedInAs(Alt) && b.Session.Note == Said, "the others see the first one leave; the note stays, nothing left twice");
+
+        b.Session.Join(code, me);
+        Tick(players);
+        DropWire(relay, b);
+        Tick([b], 1);
+        Assertions.Check(b.Session.State == TogetherState.Reconnecting && b.Session.Note == null && b.Session.LoggedInAs(Alt) && b.Session.State == TogetherState.Idle && b.Session.Note == Said,
+            "switched while the connection is made again: no more tries, said too");
         a.Session.Dispose();
         b.Session.Dispose();
     }

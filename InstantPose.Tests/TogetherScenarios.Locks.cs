@@ -1,3 +1,4 @@
+using InstantPose.Game;
 using InstantPose.Tests.Support;
 using InstantPose.Together;
 
@@ -22,6 +23,36 @@ internal static partial class TogetherScenarios
         Scenarios.Run(MaskedWithoutTheWindow);
         Scenarios.Run(SceneRefusalRules);
         Scenarios.Run(ControlAskedAgain);
+        Scenarios.Run(HelloNames);
+    }
+
+    /// <summary>
+    /// A hello whose name is empty, blank or longer than any character's is unreadable, so no line of the window's is masked by it under Hide
+    /// player names.
+    /// </summary>
+    static void HelloNames()
+    {
+        TogetherPayload? Hello(string name) => TogetherCodec.Decode(TogetherCodec.Encode(new HelloPayload("0.1.0.0", name, 40)));
+        Assertions.Check(Hello("") == null && Hello("   ") == null && Hello(new string('x', ActorNames.MaxLength + 1)) == null,
+            "a hello with an empty, a blank or an overlong name: refused");
+        Assertions.Check(Hello("Abcdefghijklmno Pqrst") is HelloPayload { Name: "Abcdefghijklmno Pqrst" } && Hello("Y'shtola Rhul") is HelloPayload &&
+                         Hello(new string('x', ActorNames.MaxLength)) is HelloPayload, "a character's longest name: read");
+
+        var relay = new LoopbackRelay(() => Epoch);
+        var a = new Player(relay, "Ada", 1);
+        a.Session.Create(a.Me);
+        Tick([a], 1);
+        var view = new TogetherLocks(() => a.Session, () => true);
+        foreach (var name in new[] { "  ", "" })
+        {
+            var nameless = new Crafted(relay, a.Session.Code!);
+            nameless.Send(new HelloPayload("0.0.9.0", name, 40));
+            Tick([a], 1);
+            Assertions.Check(a.Session.Problem == null && a.Session.Named.Count == 0 && a.Session.Member(nameless.Member) is { Hello: null, Refused: false },
+                $"another version joining as \"{name}\": its hello dropped, still joining ({a.Session.Problem})");
+            Assertions.Check(view.Shown("Ada declined your request.") == "Ada declined your request.", "and the window's lines show as they are");
+        }
+        a.Session.Dispose();
     }
 
     /// <summary>Two grabs of one light crossing in flight: the one the relay took first wins on both sides, so only one of them is refused.</summary>

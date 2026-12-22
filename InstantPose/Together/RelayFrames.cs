@@ -129,7 +129,7 @@ internal static partial class RelayFrames
                     return null;
             }
         }
-        catch (JsonException)
+        catch (Exception error) when (TogetherCodec.Unreadable(error))
         {
             return null;
         }
@@ -147,7 +147,7 @@ internal static partial class RelayFrames
             var root = document.RootElement;
             return root.ValueKind == JsonValueKind.Object && Text(root, "t") == "data" && DataRef(root) is { } reference ? reference : 0;
         }
-        catch (JsonException)
+        catch (Exception error) when (TogetherCodec.Unreadable(error))
         {
             return 0;
         }
@@ -285,7 +285,7 @@ internal static partial class RelayFrames
                     return null;
             }
         }
-        catch (JsonException)
+        catch (Exception error) when (TogetherCodec.Unreadable(error))
         {
             return null;
         }

@@ -334,6 +334,9 @@ internal static partial class TogetherScenarios
             "a to of 0, below 0 or null: bad-frame, as lobby.ts's isId");
         Assertions.Check(RelayFrames.ReadClient("""{"t":"control","op":"request","to":"x","accept":"yes","extra":[1]}""") is { Op: ControlOp.Request, To: null },
             "a request reads nothing but its op: extra fields, a bad to, ignored");
+        foreach (var craft in new[] { """{"t":"\ud800","seq":1}""", """{"t":"data","from":1,"p":"\ud800","seq":1}""", """{"t":"error","code":"\ud800","seq":1}""" })
+            Assertions.Check(RelayFrames.Read(craft) == null && RelayFrames.ReadClient(craft) == null && RelayFrames.DataRef(craft) == 0,
+                $"text that isn't Unicode: {craft} read on neither side");
         members[0].Transport.SendData("ok");
         Assertions.Check(RelayFrames.Read("""{"t":"welcome","you":1,"members":[{"id":1,"order":1}],"controller":1,"seq":1800000000000000}""") is { Seq: 1_800_000_000_000_000 } &&
                          RelayFrames.Read("""{"t":"future","seq":1}""") == null && RelayFrames.Read("pong") == null, "a client reads a seq of 1.8e15; an unknown frame type is skipped");
