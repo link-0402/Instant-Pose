@@ -91,6 +91,9 @@ internal sealed partial class ActorSpawns
                     spawn.Grounded = false;
                     spawn.Frames = 0;
                     spawn.PickedDesign = null;
+                    // The next pick keeps the file's look for its "back to before".
+                    spawn.DesignKept = false;
+                    spawn.DesignBefore = null;
                 }
                 else
                     left.Add($"Glamourer couldn't apply the file's look ({Describe(outcome, "Glamourer")}).");
@@ -113,6 +116,8 @@ internal sealed partial class ActorSpawns
                     spawn.Temporary = temporary;
                     spawn.Profile = profile;
                     spawn.PickedProfile = null;
+                    spawn.ProfileKept = false;
+                    spawn.ProfileBefore = null;
                     // Customize+ replaced the one before; removed by its id all the same.
                     if (old is { } before && before != temporary &&
                         profiles.Remove(before) is { Status: not (LinkStatus.Done or LinkStatus.Nothing or LinkStatus.NotLoaded) } removed)

@@ -54,6 +54,8 @@ internal sealed partial class AppearancePanel
         else if (PluginPicker("##appearance-collection", "Search collections", spawn.Collection, penumbraOn, "Penumbra", collectionList, ref collectionSearch,
                      out var collection))
             problem = links.SetCollection(index, collection);
+        if (spawn is { Mcdf: not null })
+            Ui.HintWrapped("The MCDF's files stay on until this actor is deleted, so another collection won't show.");
 
         var plugged = spawn != null || identity != null;
         Ui.SectionHeader("Glamourer design");

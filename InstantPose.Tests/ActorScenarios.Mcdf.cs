@@ -19,6 +19,7 @@ internal static partial class ActorScenarios
         Scenarios.Run(McdfFailures);
         Scenarios.Run(McdfReplaced);
         Scenarios.Run(McdfWithoutProfile);
+        Scenarios.Run(McdfAfterPicks);
     }
 
     /// <summary>Penumbra's temporary collections: made as c1, c2...; every call logged with the collection's label.</summary>
@@ -258,6 +259,55 @@ internal static partial class ActorScenarios
         Assertions.Check(!order.Any(call => call.StartsWith("profile", StringComparison.Ordinal)) && !order.Any(call => call.Contains("MCDF meta")) &&
                          spawns.Views[0].CustomizePlus,
             "mcdf without a profile: the spawn's own profile stays, no meta mod" + Detail(order));
+        McdfCleanUp();
+    }
+
+    /// <summary>
+    /// A file over a picked design and profile: the look and profile before the picks are forgotten, so the next pick's way back is the file's.
+    /// What the file didn't put on (no profile in it, a look refused) keeps the way back it had.
+    /// </summary>
+    static void McdfAfterPicks()
+    {
+        ActorSpawns Picked()
+        {
+            var (made, _, _, _) = MakeMcdf();
+            looks.States[202] = "OLD";
+            profiles.ById = "PX";
+            made.Clone(201, true);
+            Settle(made);
+            Assertions.Require(made.SetDesign(202, DesignLink) == null && made.SetProfile(202, ProfileLink) == null, "mcdf after picks: a design and a profile picked");
+            Settle(made);
+            return made;
+        }
+
+        var spawns = Picked();
+        spawns.ApplyMcdf(202, McdfLoadOf());
+        Settle(spawns);
+        order.Clear();
+        Assertions.Check(spawns.SetDesign(202, null) != null && spawns.SetProfile(202, null) != null && order.Count == 0,
+            "mcdf after picks: back to before right after the file has nothing to go back to" + Detail(order));
+        spawns.SetDesign(202, DesignLink);
+        spawns.SetProfile(202, ProfileLink);
+        Settle(spawns);
+        order.Clear();
+        Assertions.Check(spawns.SetDesign(202, null) == null && order.SequenceEqual(["glamourer apply 202 GM"]),
+            "mcdf after picks: back to before on a design picked since gives the file's look" + Detail(order));
+        Settle(spawns);
+        order.Clear();
+        Assertions.Check(spawns.SetProfile(202, null) == null && order.FirstOrDefault() == "profile apply 202 CP",
+            "mcdf after picks: and the file's profile" + Detail(order));
+        McdfCleanUp();
+
+        spawns = Picked();
+        looks.ApplyAnswer = new LinkOutcome(LinkStatus.Missing);
+        spawns.ApplyMcdf(202, McdfLoadOf(profile: null));
+        looks.ApplyAnswer = new LinkOutcome(LinkStatus.Done);
+        Settle(spawns);
+        order.Clear();
+        Assertions.Check(spawns.SetDesign(202, null) == null && order.SequenceEqual(["glamourer apply 202 OLD"]),
+            "mcdf look refused: the design's way back stays" + Detail(order));
+        Settle(spawns);
+        Assertions.Check(spawns.SetProfile(202, null) == null, "mcdf without a profile: the profile's way back stays");
         McdfCleanUp();
     }
 }
