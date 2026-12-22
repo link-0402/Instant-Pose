@@ -327,7 +327,7 @@ internal sealed class SceneSync(ISceneGame game, ISceneStates states, Func<long>
             if (value && !follow)
                 foreach (var state in stateTable.Values)
                     if (state.Latest != null)
-                        Owe(state);
+                        OweAgain(state);
             follow = value;
         }
     }
@@ -345,6 +345,17 @@ internal sealed class SceneSync(ISceneGame game, ISceneStates states, Func<long>
         state.Applied = false;
         state.Refusals = 0;
     }
+
+    // The state held is to be applied again: it may be one read here.
+    private static void OweAgain(State state)
+    {
+        state.Latest = AsSent(state.Latest!);
+        Owe(state);
+    }
+
+    // A value as the other members get it. One read here keeps the C# type each number was written with, and System.Text.Json reads such a number
+    // back as that type only: the readers of a prop's ids, a sky texture's and a stage's layers ask for another and refused what was read here.
+    private static JsonObject AsSent(JsonObject value) => (JsonObject)JsonNode.Parse(value.ToJsonString())!;
 
     // Not deleted, or deleted with another player's value of it waiting to be made.
     private static bool Live(Entry entry) => !entry.Gone || entry is { HasPending: true, PendingDelete: false };
@@ -645,7 +656,7 @@ internal sealed class SceneSync(ISceneGame game, ISceneStates states, Func<long>
                 foreach (var (kind, state) in stateTable)
                     if (state is { Applied: true, Latest: not null } && ReadState(kind) is { } own && own.Text != state.Sent)
                     {
-                        Owe(state);
+                        OweAgain(state);
                         Reverted++;
                     }
             return due;
@@ -1101,11 +1112,12 @@ internal sealed class SceneSync(ISceneGame game, ISceneStates states, Func<long>
                     continue;
                 }
                 entry.Local = null;
+                entry.Record = entry.Record is { } record ? AsSent(record) : null;
                 entry.Remake = entry.Record != null;
             }
             foreach (var state in stateTable.Values)
                 if (state.Latest != null)
-                    Owe(state);
+                    OweAgain(state);
         }
         wasInGPose = inGPose;
     }

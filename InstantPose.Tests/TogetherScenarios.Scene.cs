@@ -49,6 +49,7 @@ internal static partial class TogetherScenarios
         Scenarios.Run(SceneEarlyPayloadsBounded);
         Scenarios.Run(SceneRejoinKeepsIds);
         Scenarios.Run(SceneRejoinAfterGPose);
+        Scenarios.Run(OwnSceneAfterGPose);
         Scenarios.Run(SceneStartSeesGPoseEnd);
         Scenarios.Run(SceneOtherLobbyFresh);
         Scenarios.Run(SceneControllerFollowOff);
@@ -1477,6 +1478,42 @@ internal static partial class TogetherScenarios
             a.Session.Dispose();
             b.Session.Dispose();
         }
+    }
+
+    /// <summary>
+    /// GPose left and entered again by the one who made the scene: their own objects and settings, held as they were read here and never as text from
+    /// another member, are made again and can be read.
+    /// </summary>
+    static void OwnSceneAfterGPose()
+    {
+        var relay = new LoopbackRelay(() => Epoch);
+        var (a, b) = (new Player(relay, "Ada", 1, scene: true), new Player(relay, "Bea", 2, scene: true));
+        Lobby(relay, a, b);
+        a.Rig().AddLight();
+        a.Rig().AddProp();
+        a.Rig().AddCamera();
+        var env = EnvironmentRecords.Write(new EnvironmentRecord(new EnvironmentTime(600, 4), 2, [new EnvironmentSection(WorldParts.Sky, [new EnvironmentField("skyId", [5])])], false));
+        var stage = SceneStates.Write(new StageState("tt1", 30, true, [3, 7], new Vector3(1, 0, 2)));
+        Assertions.Require(EnvironmentRecords.Read(JsonNode.Parse(env.ToJsonString()), out _) != null && SceneStates.ReadStage((JsonObject)JsonNode.Parse(stage.ToJsonString())!) != null,
+            "the settings are sound");
+        var states = a.Rig().States.Now;
+        (states["env"], states["stage"]) = (env, stage);
+        Tick([a, b], 20);
+        Assertions.Require(b.Rig().Props.Views.Count == 1 && b.Rig().States.Text("env") == env.ToJsonString() && b.Rig().States.Text("stage") == stage.ToJsonString(), "both hold the scene");
+        a.Rig().EndGPose();
+        states["env"] = EnvironmentRecords.Write(new EnvironmentRecord(null, null, [], false));
+        states["stage"] = SceneStates.Write(new StageState(null, 30, false, null));
+        Tick([a, b], 5);
+        a.Rig().StartGPose();
+        Tick([a, b], 40);
+        Assertions.Check(a.Rig().Lights.Views.Count == 1 && a.Rig().Props.Views.Count == 1 && a.Rig().Sync.Count(SceneKind.Camera) == 1 && a.Rig().Sync.Pending == 0 &&
+                         a.Rig().Sync.Failed == 0 && b.Rig().Lights.Views.Count == 1 && b.Rig().Props.Views.Count == 1,
+            $"your own light, prop and camera made again (lights {a.Rig().Lights.Views.Count}, props {a.Rig().Props.Views.Count}, waiting {a.Rig().Sync.Pending}, {a.Rig().Sync.Problem})");
+        Assertions.Check(EnvironmentRecords.Read(states["env"], out var why) is { HoldsAnything: true } && SceneStates.ReadStage(states["stage"]) is { Layers: [3, 7] } &&
+                         b.Rig().States.Text("env") == env.ToJsonString() && b.Rig().States.Text("stage") == stage.ToJsonString(),
+            $"your own sky and stage given back as they can be read, the lobby's unchanged ({why})");
+        a.Session.Dispose();
+        b.Session.Dispose();
     }
 
     /// <summary>GPose ended with no tick before the join: the start sees it, so the first read back in GPose deletes nothing; a light deleted while away in GPose stays deleted.</summary>

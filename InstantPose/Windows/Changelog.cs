@@ -53,6 +53,8 @@ internal static class ChangelogCatalog
             Entry("Fixed resized lighting setups changing brightness."),
             Entry("Fixed the Slappy & Grabby section offering child characters: only adults can be paired."),
             Entry("Fixed objects being deleted for everyone when you rejoined a GPose Together lobby after leaving GPose."),
+            Entry("Fixed your own props, sky and stage not coming back in GPose Together when you leave GPose and enter it again."),
+            Entry("Fixed GPose ending when you hide the zone in an inn room or another place with a built floor."),
             Entry("Fixed presets saved in one game client getting lost when a second one saved its own."),
             Entry("Fixed scenes saved while an actor was loading missing that actor. Saving over a scene now warns you first."),
             Entry("Fixed spawned actors losing hair and other colours set in Glamourer's advanced customization when a scene is loaded."),
