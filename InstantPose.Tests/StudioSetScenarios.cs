@@ -320,10 +320,10 @@ internal static class StudioSetScenarios
         public readonly StudioSets Sets;
         public (Vector3, float)? Subject = (new Vector3(10, 0, 5), 0);
 
-        public Fixture()
+        public Fixture(JsonObject? catalog = null)
         {
             Sets = new StudioSets(Game, Lights, () => Subject, Warnings.Add);
-            Sets.Use(StudioCatalogs.Parse(Catalog()) with { FilesFolder = Path.Combine(Path.GetTempPath(), "studio", "files"), Missing = [] });
+            Sets.Use(StudioCatalogs.Parse(catalog ?? Catalog()) with { FilesFolder = Path.Combine(Path.GetTempPath(), "studio", "files"), Missing = [] });
         }
 
         public string Calls => string.Join(", ", Game.Log);
@@ -482,14 +482,18 @@ internal static class StudioSetScenarios
         f.Sets.SetChoice("Lights", null);
         Assertions.Check(f.Lights.Lights.Count == 1, "lights: as in the set (lit), the light back");
 
-        // A light deleted from outside is forgotten, not made again on its own.
+        // A light deleted from outside is forgotten, not made again on its own; with none left the checkbox goes off.
         f.Lights.Lights.Clear();
         f.Sets.Step(StudioSets.CheckSeconds);
         f.Sets.Step(StudioSets.CheckSeconds);
         Assertions.Check(f.Sets.Lights.Count == 0 && f.Lights.Lights.Count == 0 && f.Sets.Pieces.Count == 3, "lights: one deleted from outside is forgotten, the pieces kept");
-        // After a scene load's exit took every light: dropped, the checkbox off.
-        f.Sets.SetMatchingLights(false);
+        Assertions.Check(!f.Sets.MatchingLights, "lights: the last one deleted from outside switches them off");
+        f.Sets.SetChoice("Lights", "unlit");
+        f.Sets.SetChoice("Lights", "lit");
+        Assertions.Check(f.Lights.Lights.Count == 0, "lights: once off, a variant change doesn't bring the deleted light back");
         f.Sets.SetMatchingLights(true);
+        Assertions.Check(f.Lights.Lights.Count == 1 && f.Sets.Lights.Count == 1, "lights: switched on again, made again at once");
+        // After a scene load's exit took every light: dropped, the checkbox off.
         f.Lights.Lights.Clear();
         f.Sets.LightsGone();
         Assertions.Check(f.Sets.Lights.Count == 0 && !f.Sets.MatchingLights && f.Sets.Pieces.Count == 3, "lights: gone with a scene load's exit, dropped and switched off");
@@ -501,6 +505,30 @@ internal static class StudioSetScenarios
         f.Sets.Step(StudioSets.CheckSeconds);
         Assertions.Check(f.Game.Forgot.SequenceEqual([fresnel]) && f.Lights.Lights.Count == 0 && f.Sets.Lights.Count == 0 && f.Sets.Pieces.Count == 2,
             "lights: a piece gone by itself is forgotten by the game, its light deleted");
+        Assertions.Check(f.Sets.MatchingLights, "lights: a light that went with its piece leaves them switched on");
+
+        // On with every lamp unlit: no light there to lose, so a check leaves the checkbox on.
+        var u = new Fixture();
+        u.Sets.Place("Low-key");
+        u.Sets.SetChoice("Lights", "unlit");
+        u.Sets.SetMatchingLights(true);
+        u.Sets.Step(StudioSets.CheckSeconds);
+        Assertions.Check(u.Sets.MatchingLights && u.Sets.Lights.Count == 0, "lights: on with every lamp unlit, a check leaves them on");
+
+        // One of two deleted from outside: the other still shows, so they stay on until it goes too.
+        var two = Catalog();
+        var items = two["Layouts"]![0]!["Items"]!.AsArray();
+        items.Add(items[1]!.DeepClone());
+        var t = new Fixture(two);
+        t.Sets.SetMatchingLights(true);
+        t.Sets.Place("Low-key");
+        Assertions.Require(t.Sets.Lights.Count == 2, "lights: two lit pieces, two lights");
+        t.Lights.Lights.Remove(t.Sets.Lights[0]);
+        t.Sets.Step(StudioSets.CheckSeconds);
+        Assertions.Check(t.Sets.MatchingLights && t.Sets.Lights.Count == 1, "lights: one of two deleted from outside leaves them switched on");
+        t.Lights.Lights.Clear();
+        t.Sets.Step(StudioSets.CheckSeconds);
+        Assertions.Check(!t.Sets.MatchingLights && t.Sets.Lights.Count == 0, "lights: the second deleted too, switched off");
 
         // A piece that can't be made again at its new variant goes, its light with it.
         var h = new Fixture();

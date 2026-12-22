@@ -488,8 +488,8 @@ internal sealed record StudioPieceView(int Item, string Piece, string Variant, s
 /// The matching lights belong to the set: with "Matching lights" on, each piece with an emitter that shows lit (<see cref="LitVariant"/>, or
 /// one with no such variant) has a spot light there, made and deleted as the piece's variant changes, and deleted with the piece. Only pieces
 /// in this list are touched, each only while the game still holds it unchanged; one gone by itself is forgotten (its light deleted), and a
-/// light deleted from outside (a scene load, the user) is forgotten, made again only by the next change that wants it. Remove (and Place again)
-/// destroys every piece first, then its lights, then takes the mod off. While placed, every <see cref="CheckSeconds"/> the Base collection is
+/// light deleted from outside (a scene load, the user) is forgotten, made again only by the next change that wants it, and Matching lights goes
+/// off with the last one. Remove (and Place again) destroys every piece first, then its lights, then takes the mod off. While placed, every <see cref="CheckSeconds"/> the Base collection is
 /// read again: the mod moves to a new Base collection and is added again after Penumbra restarts. Everything goes when GPose ends (also on the
 /// first step outside GPose), on a zone change and logout (the guard decides which pieces are still ours to destroy), and on unload, but for a
 /// game shutting down, when the pieces and lights are only forgotten. No game access: the offline tests compile this file. Framework thread only.
@@ -722,8 +722,8 @@ internal sealed class StudioSets(IStudioGame game, IStudioLights lights, Func<(V
 
     /// <summary>
     /// Each frame. Out of GPose, removes a set left (GPose's end may have missed it). In GPose while placed, every <see cref="CheckSeconds"/>:
-    /// pieces gone by themselves are forgotten (their lights deleted), lights deleted from outside are forgotten, and the files are served again
-    /// when the Base collection changed or Penumbra restarted.
+    /// pieces gone by themselves are forgotten (their lights deleted), lights deleted from outside are forgotten (Matching lights off once none is
+    /// left), and the files are served again when the Base collection changed or Penumbra restarted.
     /// </summary>
     public void Step(double seconds)
     {
@@ -738,11 +738,15 @@ internal sealed class StudioSets(IStudioGame game, IStudioLights lights, Func<(V
         if (sinceCheck < CheckSeconds)
             return;
         sinceCheck = 0;
+        var deleted = false;
         for (var i = placed.Count - 1; i >= 0; i--)
         {
             var piece = placed[i];
             if (piece.Light is { } id && !lights.Exists(id))
+            {
                 piece.Light = null;
+                deleted = true;
+            }
             if (game.Alive(piece.Address))
                 continue;
             warn?.Invoke($"Studio piece {piece.Source.Piece} went by itself.");
@@ -750,6 +754,9 @@ internal sealed class StudioSets(IStudioGame game, IStudioLights lights, Func<(V
             game.Forget(piece.Address);
             DeleteLight(piece);
         }
+        // Only for a light that was there: on with every lamp unlit there is none either.
+        if (deleted && placed.All(piece => piece.Light == null))
+            MatchingLights = false;
         // A restart seen while Penumbra doesn't answer (or is switched off) stays marked until the files can be served again.
         if (game.PenumbraProblem != null)
             return;
