@@ -137,17 +137,20 @@ internal static class EditScenarios
         byte[] nopsAt = [0x90, 0x90, 0x90, 0x90];
         byte[] nopsBefore = [0x90, 0x90, 0x90];
         Assertions.Check(PhysicsSite.Classify(originalAt, originalBefore) == PhysicsSiteBytes.Original, "the game's bytes are original");
-        Assertions.Check(PhysicsSite.Classify(nopsAt, nopsBefore) == PhysicsSiteBytes.Frozen, "NOPs at both places are frozen");
+        Assertions.Check(PhysicsSite.Classify(nopsAt, nopsBefore) == PhysicsSiteBytes.Frozen, "single-byte NOPs at both places are another plugin's");
+        Assertions.Check(PhysicsSite.Classify(PhysicsSite.NopAtMatch, PhysicsSite.NopBefore) == PhysicsSiteBytes.Ours, "our long NOPs are ours");
+        Assertions.Check(PhysicsSite.Classify(PhysicsSite.NopAtMatch, nopsBefore) == PhysicsSiteBytes.Unknown, "half ours is unknown");
         Assertions.Check(PhysicsSite.Classify(nopsAt, originalBefore) == PhysicsSiteBytes.Unknown, "half frozen is unknown");
         Assertions.Check(PhysicsSite.Classify([0x0F, 0x11, 0x48, 0x18], originalBefore) == PhysicsSiteBytes.Unknown, "changed code is unknown");
         Assertions.Check(PhysicsSite.Classify([0x90, 0x90], nopsBefore) == PhysicsSiteBytes.Unknown, "a short read is unknown");
         Assertions.Check(PhysicsSite.CanFreeze(PhysicsSiteBytes.Original) && !PhysicsSite.CanFreeze(PhysicsSiteBytes.Frozen)
             && !PhysicsSite.CanFreeze(PhysicsSiteBytes.Unknown), "patch only the game's bytes; another plugin's NOPs are left alone");
-        Assertions.Check(PhysicsSite.CanRevert(true, PhysicsSiteBytes.Frozen), "our NOPs still there: restore");
-        Assertions.Check(!PhysicsSite.CanRevert(false, PhysicsSiteBytes.Frozen), "someone else's NOPs: don't restore");
-        Assertions.Check(!PhysicsSite.CanRevert(true, PhysicsSiteBytes.Original) && !PhysicsSite.CanRevert(true, PhysicsSiteBytes.Unknown),
+        Assertions.Check(PhysicsSite.CanRevert(PhysicsSiteBytes.Ours), "our NOPs still there: restore");
+        Assertions.Check(!PhysicsSite.CanRevert(PhysicsSiteBytes.Frozen), "someone else's NOPs: don't restore");
+        Assertions.Check(!PhysicsSite.CanRevert(PhysicsSiteBytes.Original) && !PhysicsSite.CanRevert(PhysicsSiteBytes.Unknown),
             "ours replaced by someone else: don't write");
         Assertions.Check(PhysicsSite.OriginalAtMatch.Length == 4 && PhysicsSite.OriginalBefore.Length == 3 && PhysicsSite.SecondOffset == -9, "patch sizes and offset");
+        Assertions.Check(PhysicsSite.NopAtMatch.Length == 4 && PhysicsSite.NopBefore.Length == 3, "our NOPs are as long as what they replace");
     }
 
     static void Ring()

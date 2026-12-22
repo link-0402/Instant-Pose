@@ -49,7 +49,7 @@ internal sealed class PoseSession : IDisposable
             Tracker = new ActorTracker(objects, hooks, log);
             Writer = new PoseWriter(Tracker, Edits, Captures);
             Skeletons = new SkeletonHooks(hooks, log, AfterBonePhysics);
-            Physics = new PhysicsFreeze(scanner, log);
+            Physics = new PhysicsFreeze(PhysicsCode.Find(scanner), message => log.Information(message), message => log.Warning(message));
             Models = new ModelTransformService(Tracker, objects, Transforms, () => GPose.IsGPosing, hooks, log);
             Spawner = new ActorSpawner(Tracker, objects, () => GPose.IsGPosing, () => YourCopy.Index, hooks, log);
             Collections = new PenumbraCollections(pluginInterface, log);

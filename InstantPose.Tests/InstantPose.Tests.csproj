@@ -159,6 +159,7 @@
     <Compile Include="..\InstantPose\Posing\EditStore.cs" Link="Plugin\EditStore.cs" />
     <Compile Include="..\InstantPose\Posing\BoneMoved.cs" Link="Plugin\BoneMoved.cs" />
     <Compile Include="..\InstantPose\Posing\PhysicsSite.cs" Link="Plugin\PhysicsSite.cs" />
+    <Compile Include="..\InstantPose\Game\PhysicsFreeze.cs" Link="Plugin\PhysicsFreeze.cs" />
     <Compile Include="..\InstantPose\Posing\SampleRing.cs" Link="Plugin\SampleRing.cs" />
     <Compile Include="..\InstantPose\Posing\MotionTransform.cs" Link="Plugin\MotionTransform.cs" />
     <Compile Include="..\InstantPose\Posing\MotionMath.cs" Link="Plugin\MotionMath.cs" />

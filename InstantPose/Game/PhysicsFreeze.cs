@@ -1,5 +1,3 @@
-using Dalamud.Memory;
-using Dalamud.Plugin.Services;
 using InstantPose.Posing;
 
 namespace InstantPose.Game;
@@ -11,41 +9,39 @@ internal enum FreezeState
 
     Off,
 
-    /// <summary>Frozen by us.</summary>
+    /// <summary>Frozen by us, whether another plugin froze it over ours or not.</summary>
     On,
 
-    /// <summary>NOPs we didn't write: another plugin (Brio) froze physics. We neither patch nor restore.</summary>
+    /// <summary>Another plugin (Brio) froze physics and we don't. We neither patch nor restore.</summary>
     FrozenByOther,
 }
 
 /// <summary>
 /// Freezes hair and cloth physics by replacing two stores with NOPs, as Brio's <c>PhysicsService</c> does with the
-/// signature it credits to Anamnesis (<c>AddressService.cs</c>, "SkeletonFreezePhysics"). The address comes from the
-/// signature on every load, never a stored offset. Bytes are checked before each change (<see cref="PhysicsSite"/>):
-/// only the game's exact bytes are patched and only our own NOPs are restored. Turned off when GPose ends and on
-/// dispose. Framework thread only.
+/// signature it credits to Anamnesis (<c>AddressService.cs</c>, "SkeletonFreezePhysics"). Bytes are checked before each
+/// change (<see cref="PhysicsSite"/>): only the game's exact bytes are patched and only our own NOPs are restored. Those
+/// are restored whenever they show up while we don't freeze, too: Brio, frozen over ours, puts them back as it unfreezes.
+/// Turned off when GPose ends and on dispose. No Dalamud types: the offline tests compile this file. Framework thread only.
 /// </summary>
-internal sealed unsafe class PhysicsFreeze : IDisposable
+internal sealed class PhysicsFreeze : IDisposable
 {
-    private static readonly byte[] NopsAtMatch = [PhysicsSite.Nop, PhysicsSite.Nop, PhysicsSite.Nop, PhysicsSite.Nop];
-    private static readonly byte[] NopsBefore = [PhysicsSite.Nop, PhysicsSite.Nop, PhysicsSite.Nop];
+    private readonly IPhysicsCode? code;
+    private readonly Action<string> info;
+    private readonly Action<string> warn;
 
-    private readonly IPluginLog log;
-    private readonly nint address;
-    private readonly nint offset;
-
-    public PhysicsFreeze(ISigScanner scanner, IPluginLog log)
+    /// <param name="code">The code to patch, or null when it wasn't found.</param>
+    public PhysicsFreeze(IPhysicsCode? code, Action<string> info, Action<string> warn)
     {
-        this.log = log;
-        if (!scanner.TryScanText(PhysicsSite.Signature, out address))
+        this.code = code;
+        this.info = info;
+        this.warn = warn;
+        if (code == null)
         {
-            address = 0;
             State = FreezeState.Unavailable;
             Detail = "signature not found";
-            log.Warning("Physics freeze: signature not found; the toggle is off.");
+            warn("Physics freeze: signature not found; the toggle is off.");
             return;
         }
-        offset = address - scanner.Module.BaseAddress;
         Refresh();
     }
 
@@ -55,12 +51,12 @@ internal sealed unsafe class PhysicsFreeze : IDisposable
     public string Detail { get; private set; } = string.Empty;
 
     /// <summary>The match relative to the game module, for comparing with a scan.</summary>
-    public nint Offset => offset;
+    public nint Offset => code?.Offset ?? 0;
 
     /// <summary>Freezes physics. Returns what happened.</summary>
     public string Enable(bool gposing)
     {
-        if (address == 0)
+        if (code == null)
             return Detail;
         if (!gposing)
             return "Enter GPose to freeze physics.";
@@ -69,38 +65,41 @@ internal sealed unsafe class PhysicsFreeze : IDisposable
             return "Already frozen.";
         if (State != FreezeState.Off)
             return Detail;
-        Write(NopsAtMatch, NopsBefore);
+        code.Write(PhysicsSite.NopAtMatch, PhysicsSite.NopBefore);
         State = FreezeState.On;
         Detail = "frozen";
-        log.Information($"Physics freeze on (+0x{offset:X}).");
+        info($"Physics freeze on (+0x{Offset:X}).");
         return "Physics frozen.";
     }
 
     /// <summary>Unfreezes, restoring only our own NOPs. Returns what happened.</summary>
     public string Disable(string reason)
     {
-        if (State != FreezeState.On)
+        if (code == null || State != FreezeState.On)
             return "Physics wasn't frozen here.";
-        var site = Read();
-        if (PhysicsSite.CanRevert(true, site))
+        var site = code.Read();
+        if (PhysicsSite.CanRevert(site))
         {
-            Write(PhysicsSite.OriginalAtMatch.ToArray(), PhysicsSite.OriginalBefore.ToArray());
-            log.Information($"Physics freeze off ({reason}).");
+            code.Write(PhysicsSite.OriginalAtMatch, PhysicsSite.OriginalBefore);
+            info($"Physics freeze off ({reason}).");
+        }
+        else if (site == PhysicsSiteBytes.Frozen)
+        {
+            // Writing the game's code now would unfreeze under that plugin, which then puts our NOPs back. Refresh removes them once it does.
+            info($"Physics freeze off ({reason}); another plugin froze physics too and still does.");
         }
         else
         {
-            log.Warning($"Physics freeze off ({reason}); the bytes had changed ({site}), so nothing was written back.");
+            warn($"Physics freeze off ({reason}); the bytes had changed ({site}), so nothing was written back.");
         }
         State = FreezeState.Off;
         Refresh();
-        return "Physics unfrozen.";
+        return State == FreezeState.FrozenByOther ? "Another plugin froze physics too. Turn it off there." : "Physics unfrozen.";
     }
 
     /// <summary>Called every framework tick: follows the bytes and turns the freeze off outside GPose.</summary>
     public void Tick(bool gposing)
     {
-        if (address == 0)
-            return;
         if (State == FreezeState.On && !gposing)
         {
             Disable("GPose ended");
@@ -109,17 +108,26 @@ internal sealed unsafe class PhysicsFreeze : IDisposable
         Refresh();
     }
 
-    /// <summary>Reads the bytes again and updates the state; while ours is on, notices someone else undoing it.</summary>
+    /// <summary>
+    /// Reads the bytes again and updates the state; while ours is on, notices someone else undoing it, and while it isn't, removes NOPs of
+    /// ours another plugin put back.
+    /// </summary>
     private void Refresh()
     {
-        if (address == 0)
+        if (code == null)
             return;
-        var site = Read();
+        var site = code.Read();
         if (State == FreezeState.On)
         {
-            if (site == PhysicsSiteBytes.Frozen)
+            if (site is PhysicsSiteBytes.Ours or PhysicsSiteBytes.Frozen)
                 return;
-            log.Warning($"Physics freeze: the NOPs were replaced by someone else ({site}).");
+            warn($"Physics freeze: the NOPs were replaced by someone else ({site}).");
+        }
+        else if (PhysicsSite.CanRevert(site))
+        {
+            code.Write(PhysicsSite.OriginalAtMatch, PhysicsSite.OriginalBefore);
+            info("Physics freeze: another plugin put our NOPs back; removed them.");
+            site = code.Read();
         }
         (State, Detail) = site switch
         {
@@ -127,24 +135,6 @@ internal sealed unsafe class PhysicsFreeze : IDisposable
             PhysicsSiteBytes.Frozen => (FreezeState.FrozenByOther, "already frozen by another plugin"),
             _ => (FreezeState.Unavailable, "unexpected bytes at the patch site"),
         };
-    }
-
-    private PhysicsSiteBytes Read() =>
-        PhysicsSite.Classify(new ReadOnlySpan<byte>((byte*)address, NopsAtMatch.Length),
-            new ReadOnlySpan<byte>((byte*)(address + PhysicsSite.SecondOffset), NopsBefore.Length));
-
-    // From Brio's ReplaceRaw (itself from SimpleTweaks): make the code writable, write, restore the protection.
-    private void Write(byte[] atMatch, byte[] before)
-    {
-        WriteRaw(address, atMatch);
-        WriteRaw(address + PhysicsSite.SecondOffset, before);
-    }
-
-    private static void WriteRaw(nint target, byte[] data)
-    {
-        var old = MemoryHelper.ChangePermission(target, data.Length, MemoryProtection.ExecuteReadWrite);
-        MemoryHelper.WriteRaw(target, data);
-        MemoryHelper.ChangePermission(target, data.Length, old);
     }
 
     public void Dispose()

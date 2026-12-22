@@ -31,7 +31,8 @@ dependencies, unmodified; see [Packages](#packages) at the end. Pose from image 
   right, scale added) and edits keyed by bone name, partial and slot, in `InstantPose/Posing/BoneOffset.cs` and
   `InstantPose/Posing/EditStore.cs`.
 - `Game/Posing/PhysicsService.cs`: the physics freeze (four bytes at the match and three bytes nine before it made
-  NOPs, turned off when GPose ends), in `InstantPose/Game/PhysicsFreeze.cs` and `InstantPose/Posing/PhysicsSite.cs`.
+  NOPs, turned off when GPose ends), in `InstantPose/Game/PhysicsFreeze.cs`, `InstantPose/Game/PhysicsCode.cs` and
+  `InstantPose/Posing/PhysicsSite.cs`.
   Its byte writer credits [SimpleTweaks](https://github.com/Caraxi/SimpleTweaksPlugin) by Caraxi (`Tweaks/HighResScreenshots.cs`).
 - `Capabilities/Posing/SkeletonPosingCapability.cs` and `Game/Actor/Extensions/CharacterExtensions.cs`: an actor's
   skeleton slots (body, main hand, off hand, prop, ornament), where each comes from, and the tail, IVCS and
