@@ -44,6 +44,7 @@ internal static class ChangelogCatalog
             Entry("Scenes also save frozen actors, hat, visor, weapon and ear toggles, tints and wetness."),
             Entry("GPose Together asks you the first time a friend or party member wants to join."),
             Entry("Autosave also saves changes to lights, props, the world and effects, and tells you when it fails."),
+            Entry("Old autosaves go to the Recycle Bin instead of being deleted."),
             Entry("ReShade depth works on versions newer than 6.8.0."),
             Entry("Camera fixes: an offset turns with the camera, a locked camera holds its view and flying keeps the roll."),
             Entry("Fixed resized lighting setups changing brightness."),

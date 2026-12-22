@@ -51,10 +51,10 @@ internal sealed class PoseAutoSaver(PoseSession session, ImportPreview import, C
     public SceneLoader? SceneLoader { get; set; }
 
     /// <summary>
-    /// Whether a Bridge test runs (it holds the settings): the timed autosaves then go to <see cref="TestRoot"/> as the Bridge tool's do,
-    /// so a test's poses never prune the user's autosaves.
+    /// Whether a test drove this GPose visit: its timed autosaves then go to <see cref="TestRoot"/> as the Bridge tool's do, so a test's poses
+    /// never prune the user's autosaves. Save now still goes to <see cref="Root"/>, pruning nothing.
     /// </summary>
-    public Func<bool>? Testing { get; set; }
+    public AutoSaveTesting? Testing { get; set; }
 
     /// <summary>Where the autosaves go.</summary>
     public string Root => root;
@@ -104,7 +104,7 @@ internal sealed class PoseAutoSaver(PoseSession session, ImportPreview import, C
         save();
     }
 
-    /// <summary>The Settings window's Save now: every edited actor, pruned as a timed autosave is; why not in <see cref="Message"/>.</summary>
+    /// <summary>The Settings window's Save now: every edited actor, pruned as a timed autosave is, but not in a GPose visit a test drove; why not in <see cref="Message"/>.</summary>
     public void SaveNow()
     {
         if (Start(true) is { } why)
@@ -141,8 +141,10 @@ internal sealed class PoseAutoSaver(PoseSession session, ImportPreview import, C
                 sceneSaved = session.SceneHistory.Edits;
                 Failure = null;
                 last = DateTime.UtcNow;
+                Testing?.Ended();
                 return;
             }
+            Testing?.Watch(Environment.TickCount64);
             if (capturing != null)
                 Capture();
             // A drag open: the autosave waits for it to end. An import's open preview doesn't hold it back.
@@ -150,7 +152,7 @@ internal sealed class PoseAutoSaver(PoseSession session, ImportPreview import, C
                      session.Gestures.Active == null && session.Gestures.Group is not { Yields: false })
             {
                 last = DateTime.UtcNow;
-                Start(false, Testing?.Invoke() == true);
+                Start(false, Testing?.Read() == true);
             }
         }
         catch (Exception error)
@@ -282,8 +284,7 @@ internal sealed class PoseAutoSaver(PoseSession session, ImportPreview import, C
             Message = "Autosave found nothing to save. It tries again next time.";
             return;
         }
-        var keep = test ? (int?)null : Keep;
-        var folder = test ? TestRoot : root;
+        var (folder, keep) = PoseAutoSaves.Target(root, Keep, test, Testing?.Read() == true);
         var time = DateTime.Now;
         writingCount = poses.Count;
         writingTest = test;
@@ -291,10 +292,14 @@ internal sealed class PoseAutoSaver(PoseSession session, ImportPreview import, C
         writingEdits = startSceneEdits;
         writing = Task.Run(() =>
         {
-            var written = PoseAutoSaves.Write(folder, time, poses, keep, scene, out var sceneProblem);
+            var written = PoseAutoSaves.Write(folder, time, poses, keep, Discard, scene, out var sceneProblem);
             return (written, sceneProblem);
         });
     }
+
+    /// <summary>Moves an old autosave to the Recycle Bin (<see cref="PoseAutoSaves.Discard"/>). On the write's task.</summary>
+    private void Discard(string folder) => PoseAutoSaves.Discard(folder, RecycleBin.MoveFolder,
+        error => log.Warning(error, "Could not move the old autosave {Folder} to the Recycle Bin, so it was deleted.", Path.GetFileName(folder)));
 
     /// <summary>Takes the result of a write that ended.</summary>
     private void Finish()

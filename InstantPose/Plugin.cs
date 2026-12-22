@@ -5,8 +5,11 @@ using Dalamud.Interface;
 using Dalamud.Interface.ImGuiNotification;
 using Dalamud.Interface.Windowing;
 using Dalamud.Plugin;
+using Dalamud.Plugin.Ipc;
+using Dalamud.Plugin.Ipc.Exceptions;
 using Dalamud.Plugin.Services;
 using InstantPose.Game;
+using InstantPose.Posing;
 using InstantPose.Resize;
 using InstantPose.Testing;
 using InstantPose.Windows;
@@ -369,6 +372,13 @@ public sealed class Plugin : IAsyncDalamudPlugin
         }
     }
 
+    /// <summary>XIV Bridge's answer; false when it isn't loaded, or is a version without this IPC.</summary>
+    private static bool Driven(ICallGateSubscriber<bool> bridge)
+    {
+        try { return bridge.InvokeFunc(); }
+        catch (IpcNotReadyError) { return false; }
+    }
+
     private void Start()
     {
         if (disposed)
@@ -391,7 +401,11 @@ public sealed class Plugin : IAsyncDalamudPlugin
             // After the session's own handler: an actor that went leaves no index-keyed state behind for the next one at its index.
             session.Tracker.ActorRemoved += editor.ActorRemoved;
             session.Tracker.ActorRemoved += import.ActorRemoved;
-            autoSaver = new PoseAutoSaver(session, import, configuration, settings.Save, browserWindow.Library.AutoSaveRoot, log) { Testing = () => settings.Held };
+            // A test that holds the settings, or any XIV Bridge client driving the game without holding them.
+            var bridgeDriven = pluginInterface.GetIpcSubscriber<bool>("XivBridge.Driven");
+            var testing = new AutoSaveTesting(() => settings.Held, () => Driven(bridgeDriven),
+                error => log.Warning(error, "Could not ask XIV Bridge whether a test drives the game; the autosaves go to your own folder."));
+            autoSaver = new PoseAutoSaver(session, import, configuration, settings.Save, browserWindow.Library.AutoSaveRoot, log) { Testing = testing };
             framework.Update += autoSaver.Tick;
             session.Tracker.ActorRemoved += autoSaver.ActorRemoved;
             // Make thumbnails, after the import's tick; it stops while a GPose Together lobby is joined (read on each call: the session starts later).

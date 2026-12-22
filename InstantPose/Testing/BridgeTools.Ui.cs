@@ -467,7 +467,7 @@ internal sealed partial class BridgeTools
                 return editor.Redo() ? "Redone." : "Nothing to redo, or a gesture is under way.";
             case "hold_settings":
                 // Taken before this runs, as for every changing action (TakesHold).
-                return settings.Held ? "Settings held: nothing is saved, and the timed autosaves go to the test folder." : "The settings couldn't be held.";
+                return settings.Held ? "Settings held: nothing is saved, and the timed autosaves go to the test folder until GPose ends." : "The settings couldn't be held.";
             case "release_settings":
             {
                 // The settings first: the importer's options worked out again below are the user's.

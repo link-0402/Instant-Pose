@@ -425,7 +425,8 @@ internal sealed unsafe class SlappyWindow : ToolWindow
 
     private void DrawPresets(SlappySetup setup)
     {
-        Ui.HintWrapped("Slappy & Grabby's own presets. Loading one finds the actors by name.");
+        Ui.HintWrapped("Slappy & Grabby's own presets. Loading one finds the actors by name. " +
+                       "They keep the DPS links only, not carries, hand holds, leashes or balloons.");
         var enter = ImGui.InputTextWithHint("##slappy-preset-name", "Preset name", ref presetName, 64, ImGuiInputTextFlags.EnterReturnsTrue);
         ImGui.SameLine();
         if ((Ui.PrimaryButton("Save", enabled: presetName.Trim().Length > 0) || enter && presetName.Trim().Length > 0) && setup.SavePreset(presetName))

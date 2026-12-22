@@ -186,7 +186,7 @@ internal static class SceneLibraryScenarios
     {
         var games = new HashSet<string>([GameName], StringComparer.OrdinalIgnoreCase);
         var name = PoseAutoSaves.FileName(PoseAutoSaves.ActorName(null, GameName, 201, games), new HashSet<string>(StringComparer.OrdinalIgnoreCase));
-        var folder = PoseAutoSaves.Write(root, new DateTime(2026, 12, 5, 10, 0, 0), [(name, Pose)], 5, Scene(), out var problem);
+        var folder = PoseAutoSaves.Write(root, new DateTime(2026, 12, 5, 10, 0, 0), [(name, Pose)], 5, LibraryScenarios.Delete, Scene(), out var problem);
         var scene = Path.Combine(folder, PoseAutoSaves.SceneFile);
         Assertions.Check(problem == null && File.Exists(scene) && ReadScene(scene) is { Actors: [{ You: true, Name: "Actor 1" }] } &&
                          File.Exists(Path.Combine(folder, "Actor 1.pose")),
@@ -198,11 +198,11 @@ internal static class SceneLibraryScenarios
         Assertions.Check(PoseAutoSaves.List(root) is [{ Scene: true, Poses: ["Actor 1.pose"] }], "autosave: the list says the folder holds a scene");
 
         var bad = Scene() with { Origin = new SceneOrigin(new Vector3(float.NaN, 0, 0), 0) };
-        var second = PoseAutoSaves.Write(root, new DateTime(2026, 12, 5, 10, 1, 0), [(name, Pose)], 5, bad, out var refused);
+        var second = PoseAutoSaves.Write(root, new DateTime(2026, 12, 5, 10, 1, 0), [(name, Pose)], 5, LibraryScenarios.Delete, bad, out var refused);
         Assertions.Check(refused != null && File.Exists(Path.Combine(second, "Actor 1.pose")) && !File.Exists(Path.Combine(second, PoseAutoSaves.SceneFile)) &&
                          Directory.EnumerateFiles(second, "*.tmp").Count() == 0,
             "autosave: a scene that can't be written costs the poses nothing and leaves no file half written");
-        var third = PoseAutoSaves.Write(root, new DateTime(2026, 12, 5, 10, 2, 0), [(name, Pose)], 5, null, out var none);
+        var third = PoseAutoSaves.Write(root, new DateTime(2026, 12, 5, 10, 2, 0), [(name, Pose)], 5, LibraryScenarios.Delete, null, out var none);
         Assertions.Check(none == null && !File.Exists(Path.Combine(third, PoseAutoSaves.SceneFile)) && PoseAutoSaves.List(root) is [{ Scene: false }, { Scene: false }, { Scene: true }],
             "autosave: without a scene (skipped) only the poses are written, and the list says so");
     });
@@ -227,7 +227,7 @@ internal static class SceneLibraryScenarios
             Make(root, Path.Combine(name, PoseAutoSaves.SceneFile));
         }
         var loose = Make(root, "scene.ipscene");
-        PoseAutoSaves.Write(root, new DateTime(2026, 2, 1, 0, 0, 0), [("Actor 1", Pose)], 2, Scene(), out _);
+        PoseAutoSaves.Write(root, new DateTime(2026, 2, 1, 0, 0, 0), [("Actor 1", Pose)], 2, LibraryScenarios.Delete, Scene(), out _);
         var left = Directory.EnumerateDirectories(root).Select(path => Path.GetFileName(path)).Order(StringComparer.Ordinal).ToArray();
         Assertions.Check(left.SequenceEqual(["2026-01-03-10-00-00", "2026-02-01-00-00-00", "2026-13-01-00-00-00", "My scenes"]) && File.Exists(loose) &&
                          File.Exists(Path.Combine(root, "My scenes", PoseAutoSaves.SceneFile)),
