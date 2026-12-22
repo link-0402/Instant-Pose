@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Collections.Immutable;
 using System.Numerics;
 using System.Text;
@@ -21,6 +22,10 @@ internal static class LibraryScenarios
         Scenarios.Run(FolderThumbnailRule);
         Scenarios.Run(RecycleBinRefusesGone);
         Scenarios.Run(EmbeddedImages);
+        Scenarios.Run(EmbeddedImagesUnreadable);
+        Scenarios.Run(ImagesOfAFile);
+        Scenarios.Run(ImageSizes);
+        Scenarios.Run(ImagesTooLarge);
         Scenarios.Run(FavouritesByRelativePath);
         Scenarios.Run(FavouritesAndTagsInSearch);
         Scenarios.Run(PinnedFoldersSorted);
@@ -177,6 +182,93 @@ internal static class LibraryScenarios
                          PoseLibrary.EmbeddedImage(Json("""{"Base64Image":"not base64!"}""")) == null &&
                          PoseLibrary.EmbeddedImage(Json("not a pose")) == null,
             "library: a pose file's own picture is read, and none is found in one without");
+
+    static void EmbeddedImagesUnreadable() => InTemp(root =>
+    {
+        // Text no string can hold: half a surrogate pair, and a byte that isn't UTF-8.
+        byte[] surrogate = Json("{\"Base64Image\":\"\\ud800\",\"Bones\":{}}");
+        byte[] notUtf8 = [.. Json("{\"Base64Image\":\"AQ"), 0xFF, .. Json("ID\",\"Bones\":{}}")];
+        byte[]? Read(byte[] pose)
+        {
+            try { return PoseLibrary.EmbeddedImage(pose); }
+            catch (InvalidOperationException) { return [0]; }
+        }
+        Assertions.Check(Read(surrogate) == null, "library: a picture whose text is half a surrogate pair reads as none");
+        Assertions.Check(Read(notUtf8) == null, "library: a picture whose text isn't UTF-8 reads as none");
+        var good = Make(root, "a.pose");
+        var bad = Path.Combine(root, "b.pose");
+        File.WriteAllBytes(bad, surrogate);
+        Assertions.Check(PoseThumbnailPlan.Missing([root], false, _ => false, CancellationToken.None).SequenceEqual([good, bad]),
+            "library: one such pose doesn't stop the count of poses without a thumbnail");
+    });
+
+    static void ImagesOfAFile() => InTemp(root =>
+    {
+        string[] Of(string relative) => [.. PoseLibrary.ImagesOf(Path.GetFullPath(Path.Combine(root, relative))).Select(image => Path.GetFileName(image)!).Order(StringComparer.Ordinal)];
+        Make(root, "Pack/a.pose");
+        Make(root, "Pack/a.png");
+        Make(root, "Pack/A.JPG");
+        Make(root, "Pack/a.v2.pose");
+        Make(root, "Pack/a.v2.jpeg");
+        Make(root, "Pack/ab.png");
+        Make(root, "Pack/cover.png");
+        Make(root, "Pack/bare.pose");
+        Assertions.Check(Of("Pack/a.pose").SequenceEqual(["A.JPG", "a.png"]) && Of("Pack/a.v2.pose").SequenceEqual(["a.v2.jpeg"]) && Of("Pack/bare.pose").Length == 0,
+            $"library: every image named like a pose goes with it, no other pose's and not the cover ({string.Join(", ", Of("Pack/a.pose"))})");
+        File.Delete(Path.Combine(root, "Pack", "a.pose"));
+        Assertions.Check(Of("Pack/a.pose").Length == 2, "library: a pose already in the Recycle Bin still names its images");
+        Make(root, "Both/s.pose");
+        Make(root, "Both/s.ipscene");
+        Make(root, "Both/s.png");
+        Assertions.Check(Of("Both/s.pose").Length == 0 && Of("Both/s.ipscene").Length == 0, "library: an image a pose and a scene of the same name share goes with neither");
+        File.Delete(Path.Combine(root, "Both", "s.pose"));
+        Assertions.Check(Of("Both/s.ipscene").SequenceEqual(["s.png"]), "library: once the pose is gone, the image goes with the scene");
+        Make(root, "Solo/solo.pose");
+        Make(root, "Solo/Solo.png");
+        Assertions.Check(Of("Solo/solo.pose").Length == 0, "library: the image named like the folder stays, the folder's picture");
+        Assertions.Check(Of("gone/x.pose").Length == 0, "library: a folder that is gone gives none");
+    });
+
+    // ---- Picture sizes ----
+
+    static byte[] PngHeader(uint width, uint height)
+    {
+        var bytes = new byte[33];
+        new byte[] { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 13 }.CopyTo(bytes, 0);
+        "IHDR"u8.CopyTo(bytes.AsSpan(12));
+        BinaryPrimitives.WriteUInt32BigEndian(bytes.AsSpan(16), width);
+        BinaryPrimitives.WriteUInt32BigEndian(bytes.AsSpan(20), height);
+        return bytes;
+    }
+
+    /// <summary>A JPEG up to its frame header, <paramref name="between"/> after the start of image.</summary>
+    static byte[] JpegHeader(ushort width, ushort height, byte frame = 0xC0, params byte[] between) =>
+        [0xFF, 0xD8, .. between, 0xFF, frame, 0, 17, 8, (byte)(height >> 8), (byte)height, (byte)(width >> 8), (byte)width, 3, 1, 0x22, 0, 2, 0x11, 1, 3, 0x11, 1];
+
+    static void ImageSizes()
+    {
+        Assertions.Check(ImageHeader.Size(PngHeader(16384, 300)) == (16384u, 300u) && ImageHeader.Size(PngHeader(uint.MaxValue, 1)) == (uint.MaxValue, 1u),
+            "image size: a PNG's, from its first chunk");
+        // An Exif segment holding a thumbnail with a frame header of its own, tables (C4 is no frame), and fill bytes before a marker.
+        byte[] exif = [0xFF, 0xE1, 0, 23, .. JpegHeader(16, 8)];
+        Assertions.Check(ImageHeader.Size(JpegHeader(640, 480)) == (640u, 480u) && ImageHeader.Size(JpegHeader(9000, 480, 0xC2)) == (9000u, 480u) &&
+                         ImageHeader.Size(JpegHeader(640, 480, 0xC0, [.. exif, 0xFF, 0xC4, 0, 4, 1, 2, 0xFF, 0xFF])) == (640u, 480u),
+            "image size: a JPEG's, baseline or progressive, past its other segments and the thumbnail inside one");
+        var png = PngHeader(10, 10);
+        var jpeg = JpegHeader(640, 480, 0xC0, exif);
+        Assertions.Check(Enumerable.Range(0, 24).All(length => ImageHeader.Size(png.AsSpan(0, length)) == null) &&
+                         Enumerable.Range(0, jpeg.Length - 10).All(length => ImageHeader.Size(jpeg.AsSpan(0, length)) == null),
+            "image size: a header cut short anywhere gives none");
+        Assertions.Check(ImageHeader.Size([0xFF, 0xD8, 0xFF, 0xE0, 0, 0, 0xFF, 0xC0, 0, 17, 8, 1, 1, 1, 1]) == null &&
+                         ImageHeader.Size([0xFF, 0xD8, 0xFF, 0xDA, 0, 2, 0xFF, 0xC0, 0, 17, 8, 1, 1, 1, 1]) == null &&
+                         ImageHeader.Size("GIF89a\x10\x00\x10\x00"u8) == null && ImageHeader.Size([]) == null,
+            "image size: a segment of no length, a scan before any frame, another format or no bytes give none");
+    }
+
+    static void ImagesTooLarge() =>
+        Assertions.Check(ImageHeader.TooLarge(PngHeader(16384, 16384)) && ImageHeader.TooLarge(PngHeader(1, 8193)) && ImageHeader.TooLarge(JpegHeader(8193, 1)) &&
+                         !ImageHeader.TooLarge(PngHeader(8192, 8192)) && !ImageHeader.TooLarge(JpegHeader(8192, 8192)) && !ImageHeader.TooLarge("BM"u8),
+            "image size: over 8192 pixels a side is too large; 8192 and a size that can't be read aren't");
 
     // ---- Favourites ----
 

@@ -4,6 +4,7 @@ using Dalamud.Interface;
 using Dalamud.Interface.ImGuiFileDialog;
 using Dalamud.Interface.Textures.TextureWraps;
 using Dalamud.Plugin.Services;
+using InstantPose.Posing;
 using LinkUi;
 
 namespace InstantPose.Windows;
@@ -60,6 +61,8 @@ internal sealed class DalamudReferenceTextures : IReferenceTextureSource
         Task.Run(async () =>
         {
             var bytes = await File.ReadAllBytesAsync(path, stop);
+            if (ImageHeader.TooLarge(bytes))
+                throw new InvalidDataException($"the image is over the limit of {ImageHeader.MaximumSide} pixels a side.");
             var wrap = await textures.CreateFromImageAsync(bytes, $"InstantPose reference {Path.GetFileName(path)}", stop);
             return (IReferenceTexture)new DalamudReferenceTexture(wrap);
         }, stop);

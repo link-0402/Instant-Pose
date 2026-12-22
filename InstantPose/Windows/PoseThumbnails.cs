@@ -45,7 +45,7 @@ internal sealed class PoseThumbnails : IDisposable
         return Get(entry.Path, true) ?? (entry.Shared is { } shared ? Get(shared, false) : null);
     }
 
-    /// <summary>Forgets <paramref name="path"/>'s picture, so it loads again (a pose whose details were edited).</summary>
+    /// <summary>Forgets <paramref name="path"/>'s picture, so it loads again (a pose whose details were edited, an image moved to the Recycle Bin).</summary>
     public void Forget(string path) => pictures.Forget(path);
 
     private IDalamudTextureWrap? Get(string path, bool pose) => disposed ? null : pictures.Get(path, pose, ImGui.GetFrameCount());
@@ -71,9 +71,11 @@ internal sealed class PoseThumbnails : IDisposable
             : null;
     }
 
-    /// <summary>The image at most <see cref="Edge"/> pixels on its longer side.</summary>
+    /// <summary>The image at most <see cref="Edge"/> pixels on its longer side; none for one too large to decode (<see cref="ImageHeader.TooLarge"/>).</summary>
     private async Task<IDalamudTextureWrap?> Small(byte[] image)
     {
+        if (ImageHeader.TooLarge(image))
+            return null;
         var full = await textures.CreateFromImageAsync(image, DebugName).ConfigureAwait(false);
         var scale = (float)Edge / Math.Max(full.Width, full.Height);
         if (scale >= 1)

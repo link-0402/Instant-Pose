@@ -211,6 +211,25 @@ internal static class PoseLibrary
     public static string? PosePreview(string pose, IReadOnlyList<string> images) =>
         images.FirstOrDefault(image => string.Equals(System.IO.Path.GetFileNameWithoutExtension(image), pose, StringComparison.OrdinalIgnoreCase));
 
+    /// <summary>
+    /// The images that go when the pose or scene at <paramref name="path"/> is deleted or its thumbnail replaced: those beside it named like it.
+    /// None while something else uses them: another file of that name (a pose and a scene share their picture), or the folder, when it has the name too.
+    /// </summary>
+    public static List<string> ImagesOf(string path)
+    {
+        var name = System.IO.Path.GetFileNameWithoutExtension(path);
+        if (System.IO.Path.GetDirectoryName(path) is not { } folder || string.Equals(RootName(folder), name, StringComparison.OrdinalIgnoreCase))
+            return [];
+        try
+        {
+            var named = Directory.EnumerateFiles(folder, name + ".*", TopLevel)
+                .Where(file => string.Equals(System.IO.Path.GetFileNameWithoutExtension(file), name, StringComparison.OrdinalIgnoreCase) &&
+                               !string.Equals(System.IO.Path.GetFileName(file), System.IO.Path.GetFileName(path), StringComparison.OrdinalIgnoreCase)).ToList();
+            return named.TrueForAll(IsImage) ? named : [];
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return []; }
+    }
+
     /// <summary>The picture a pose file holds itself (Brio saves one as Base64Image), or null.</summary>
     public static byte[]? EmbeddedImage(byte[] pose) => EmbeddedImage(pose, "Base64Image", PoseFiles.MaximumBytes);
 
@@ -230,8 +249,9 @@ internal static class PoseLibrary
             var text = image.GetString();
             return string.IsNullOrEmpty(text) ? null : Convert.FromBase64String(text);
         }
-        catch (Exception e) when (e is JsonException or FormatException)
+        catch (Exception e) when (e is JsonException or FormatException or InvalidOperationException)
         {
+            // InvalidOperationException: a text that isn't valid Unicode.
             return null;
         }
     }

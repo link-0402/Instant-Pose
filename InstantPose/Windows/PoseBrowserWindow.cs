@@ -22,7 +22,7 @@ namespace InstantPose.Windows;
 /// (Brio's), and a filter shows only them; a folder's menu pins it to the top of the folders listed with it, a thumbtack marking it; a pose's tags (read for the tiles shown, never at
 /// scan time) show in its tooltip and the search finds them. The dice loads a random pose from the folder shown and below, skipping the race
 /// folders below it that don't name the actor's race (<see cref="PoseRaceFolders"/>). Save pose here saves the actor's pose in the folder shown, asking before it
-/// replaces one; a pose can be moved to the Recycle Bin or have its details edited. The autosave folder shows first and is read-only; an
+/// replaces one; a pose can be moved to the Recycle Bin, its thumbnail with it, or have its details edited. The autosave folder shows first and is read-only; an
 /// autosave folder that holds the scene offers "Load scene" on its menu (a right-click, or the ⋯ the tile under the mouse shows).
 /// The scene library (p8-map decision 6(b), P8.5) is the same window over the scene folders the user adds (a second
 /// <see cref="PoseLibraryState"/>), always newest first: a click opens a scene through the load panel (<see cref="SceneLoadPanel.Open"/>) and
@@ -59,6 +59,8 @@ internal sealed partial class PoseBrowserWindow : ToolWindow, IDisposable
     private string taggedFor = string.Empty;
     // A pose being moved to the Recycle Bin.
     private (PoseLibraryEntry Entry, Task Moving)? deleting;
+    // The images of poses deleted, or (Saved) saved over, being moved to the Recycle Bin.
+    private readonly List<(string Name, bool Saved, Task<(List<string> Moved, string? Problem)> Moving)> recycling = [];
     // Tile names broken into lines, by name and width.
     private readonly Dictionary<(string Name, float Width), List<string>> nameLines = new();
     // The pose whose click is the end of a double click: the first click picked it already.
@@ -69,6 +71,9 @@ internal sealed partial class PoseBrowserWindow : ToolWindow, IDisposable
     // Save pose here: the name typed and the file of that name waiting for Replace it?
     private string saveName = string.Empty;
     private string? confirmReplace;
+    // Whether that pose has a thumbnail of its own beside it, and whether overwriting the pose removes it.
+    private bool replaceHasThumbnail;
+    private bool removeThumbnail;
     // Brio's and Anamnesis's pose folders that exist and aren't listed, looked for once per opening.
     private string[]? known;
     // Whether the scene library shows; the other library's folder, kept while this one shows; the scene saves the tiles were read after.
@@ -196,6 +201,7 @@ internal sealed partial class PoseBrowserWindow : ToolWindow, IDisposable
         RespectCloseHotkey = !(guarded || escapeHeld);
         PollList();
         PollDelete();
+        PollRecycling();
         PollRandom();
         // A details save that ended with its window closed still reads the folder again.
         details.PollWrite();
@@ -311,9 +317,55 @@ internal sealed partial class PoseBrowserWindow : ToolWindow, IDisposable
         {
             entries = [.. entries.Where(entry => !string.Equals(entry.Path, done.Entry.Path, StringComparison.OrdinalIgnoreCase))];
             Note($"Moved {done.Entry.Name} to the Recycle Bin.", false);
+            recycling.Add((done.Entry.Name, false, RecycleImages(done.Entry.Path)));
         }
         else
             Note($"{done.Entry.Name}: {ErrorText(done.Moving.Exception)}", true);
+    }
+
+    /// <summary>
+    /// Moves the images that go with the file at <paramref name="path"/> (<see cref="PoseLibrary.ImagesOf"/>) to the Recycle Bin: those moved, and
+    /// why one is still there.
+    /// </summary>
+    private static async Task<(List<string> Moved, string? Problem)> RecycleImages(string path)
+    {
+        var moved = new List<string>();
+        string? problem = null;
+        foreach (var image in await Task.Run(() => PoseLibrary.ImagesOf(path)).ConfigureAwait(false))
+            try
+            {
+                await RecycleBin.MoveAsync(image).ConfigureAwait(false);
+                moved.Add(image);
+            }
+            catch (Exception e)
+            {
+                problem = e.Message;
+            }
+        return (moved, problem);
+    }
+
+    /// <summary>Says which thumbnails went to the Recycle Bin, or why one is still there, and shows the tiles without them.</summary>
+    private void PollRecycling()
+    {
+        foreach (var done in recycling.Where(done => done.Moving.IsCompleted).ToList())
+        {
+            recycling.Remove(done);
+            var (moved, problem) = done.Moving.Result;
+            if (moved.Count > 0)
+            {
+                // A thumbnail made later has the same path, so the old picture is forgotten, and no tile asks for it before the folder is read again:
+                // a file that isn't there would be kept as having no picture.
+                string? Left(string? image) => image != null && moved.Contains(image, StringComparer.OrdinalIgnoreCase) ? null : image;
+                foreach (var image in moved)
+                    thumbnails.Forget(image);
+                entries = [.. entries.Select(entry => entry with { Own = Left(entry.Own), Shared = Left(entry.Shared) })];
+                listed = null;
+            }
+            if (problem != null)
+                Note($"{(done.Saved ? $"Saved {done.Name}" : $"Moved {done.Name} to the Recycle Bin")}, but its thumbnail is still there: {problem}");
+            else if (moved.Count > 0)
+                Note(done.Saved ? $"Saved {done.Name}. Its old thumbnail is in the Recycle Bin." : $"Moved {done.Name} and its thumbnail to the Recycle Bin.", false);
+        }
     }
 
     /// <summary>Reads the folder shown, or what the filter or the favourites find in and below it, when any of them changed.</summary>
@@ -409,6 +461,8 @@ internal sealed partial class PoseBrowserWindow : ToolWindow, IDisposable
         if (!replace && File.Exists(path))
         {
             confirmReplace = path;
+            replaceHasThumbnail = PoseLibrary.ImagesOf(path).Count > 0;
+            removeThumbnail = true;
             return;
         }
         confirmReplace = null;
@@ -422,11 +476,13 @@ internal sealed partial class PoseBrowserWindow : ToolWindow, IDisposable
         thumbnails.Forget(path);
         saveName = string.Empty;
         Note($"Saved {name}.", false);
+        if (replace && replaceHasThumbnail && removeThumbnail)
+            recycling.Add((name, true, RecycleImages(path)));
     }
 
     /// <summary>
-    /// Save pose here: a name, then Save, or Overwrite and Cancel when a pose of that name is in the folder. An open preview is saved as it
-    /// shows; <paramref name="blocked"/> says why nothing can be saved now.
+    /// Save pose here: a name, then Save, or Overwrite and Cancel when a pose of that name is in the folder, with a checkbox to remove the
+    /// thumbnail it has. An open preview is saved as it shows; <paramref name="blocked"/> says why nothing can be saved now.
     /// </summary>
     private void DrawSave(string? blocked)
     {
@@ -449,6 +505,17 @@ internal sealed partial class PoseBrowserWindow : ToolWindow, IDisposable
             ImGui.SameLine(0, 2 * scale);
             if (ImGui.Button("Cancel##library-save-keep"))
                 confirmReplace = null;
+            if (replaceHasThumbnail)
+            {
+                // On the next line when it doesn't fit beside the buttons.
+                const string label = "Remove old thumbnail";
+                var width = ImGui.GetFrameHeight() + ImGui.GetStyle().ItemInnerSpacing.X + ImGui.CalcTextSize(label).X;
+                var lineEnd = ImGui.GetCursorScreenPos().X + ImGui.GetContentRegionAvail().X;
+                if (ImGui.GetItemRectMax().X + ImGui.GetStyle().ItemSpacing.X + width <= lineEnd)
+                    ImGui.SameLine();
+                Ui.Checkbox($"{label}##library-save-thumbnail", ref removeThumbnail);
+                Ui.Tooltip("Its thumbnail shows the old pose. It goes to the Recycle Bin, and Make thumbnails can take a new one.");
+            }
         }
         else
         {
