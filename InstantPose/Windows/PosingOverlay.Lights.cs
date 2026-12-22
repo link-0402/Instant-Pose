@@ -204,7 +204,7 @@ internal sealed partial class PosingOverlay
     }
 
     /// <summary>
-    /// The translate and rotate gizmo on the picked light, in the world's axes. The first frame ImGuizmo uses it begins a drag; each frame it
+    /// The translate and rotate gizmo on the picked light (translate alone while it is kept pointed at an actor), in the world's axes. The first frame ImGuizmo uses it begins a drag; each frame it
     /// moves writes the fields it changed; letting go ends it. No gizmo while the light's centre is behind the camera (a new light sits at it).
     /// Ctrl snaps the move to steps (<see cref="GizmoSnap"/>); Shift (not Ctrl+Shift with the hold snap on, <see cref="GizmoSnap.Drops"/>) on a
     /// frame whose change is a move alone drops the light onto the world surface
@@ -229,7 +229,8 @@ internal sealed partial class PosingOverlay
         // A field being dragged in the editor keeps the gizmo still.
         var free = lightDrag != null || !ImGui.IsAnyItemActive();
         var snap = GizmoSnap.Values(GizmoOperation.Universal, keys.Ctrl, keys.Shift, editor.AllowHoldSnap);
-        const ImGuizmoOperation operation = ImGuizmoOperation.Translate | ImGuizmoOperation.Rotate;
+        // A light kept pointed at an actor takes its turn from where it is, so the gizmo has no rings.
+        var operation = panel.KeepsPointed(light.Pick) ? ImGuizmoOperation.Translate : ImGuizmoOperation.Translate | ImGuizmoOperation.Rotate;
 
         ImGuizmo.SetID(LightGizmoId);
         ImGuizmo.BeginFrame();

@@ -34,6 +34,7 @@ internal static class ChangelogCatalog
             Entry("Pose library: load a random pose, make missing thumbnails and pin folders to the top."),
             Entry("Pose hints warn about hands inside a body, and only check bones you've edited."),
             Entry("Importing a pose has a strength slider, to take only part of it."),
+            Entry("Move a light around an actor with angle, height and distance sliders. It stays pointed at their head."),
             Entry("Clone or move a light to the actor's other side from its right-click menu."),
             Entry("20 more lighting setups, with categories and search."),
             Entry("Scenes also save frozen actors, hat, visor, weapon and ear toggles, tints and wetness."),

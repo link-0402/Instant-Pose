@@ -139,6 +139,18 @@ internal static class LightSetupRecords
 }
 
 /// <summary>
+/// Where a light stands around an actor's head: <paramref name="Angle"/> in degrees about it, 0 in front of the actor and positive to the right
+/// as seen from there (the actor's left), <paramref name="Height"/> in degrees above it and <paramref name="Distance"/> in metres.
+/// </summary>
+internal readonly record struct LightOrbit(float Angle, float Height, float Distance)
+{
+    /// <summary>The most height, short of straight above, where the angle would be lost.</summary>
+    public const float MaxHeight = 89;
+
+    public const float MinDistance = 0.1f;
+}
+
+/// <summary>
 /// A lighting setup's frame maths (lighting-setups-map section 3, "Maths"), with no game access: the offline tests compile this file. A frame is
 /// a centre, a yaw (radians, about +Y, 0 facing +Z: the game's, <see cref="ScenePlacement.Turn"/>) and a size. Placing turns a light's frame
 /// position by the yaw, scales it and its range by the size and its intensity by the size to the power of its falloff type plus one, and adds
@@ -168,6 +180,8 @@ internal static class LightSetupMath
     public static float ClampTurn(float degrees) => float.IsFinite(degrees) ? Math.Clamp(degrees, -MaxTurn, MaxTurn) : 0;
 
     public static float Radians(float degrees) => degrees * MathF.PI / 180;
+
+    private static float Degrees(float radians) => radians * 180 / MathF.PI;
 
     /// <summary>Whether a light of the shape has a range and an intensity a size scales: all but a world light.</summary>
     public static bool Ranged(uint shape) => shape != (uint)LightShapeId.WorldLight;
@@ -206,6 +220,49 @@ internal static class LightSetupMath
             // The turn in the front's frame, mirrored there: the light's own left and right swap too, so its beam and its upright stay true.
             Rotation = Quaternion.Normalize(front * MotionMirror.Rotation(Quaternion.Inverse(front) * world.Rotation)),
         };
+    }
+
+    /// <summary>Where a light at <paramref name="light"/> stands around <paramref name="head"/>, of an actor facing <paramref name="facing"/> (its yaw).</summary>
+    public static LightOrbit Around(Vector3 light, Vector3 head, float facing)
+    {
+        var from = light - head;
+        var flat = MathF.Sqrt(from.X * from.X + from.Z * from.Z);
+        // Straight above or below (or on the head) no direction is left to read: the front.
+        var angle = flat > 1e-4f ? CameraMaths.Wrap(MathF.Atan2(from.X, from.Z) - facing) : 0;
+        return new LightOrbit(Degrees(angle), Degrees(MathF.Atan2(from.Y, flat)), from.Length());
+    }
+
+    /// <summary>
+    /// The light at <paramref name="to"/> around <paramref name="head"/>, of an actor facing <paramref name="facing"/>, and pointed at the head
+    /// (<see cref="PointAt"/>). The height is held to <see cref="LightOrbit.MaxHeight"/>, the distance to <see cref="LightOrbit.MinDistance"/> or more.
+    /// </summary>
+    public static LightValues Orbit(LightValues now, Vector3 head, float facing, LightOrbit to)
+    {
+        var height = Radians(Math.Clamp(to.Height, -LightOrbit.MaxHeight, LightOrbit.MaxHeight));
+        var (up, flat) = MathF.SinCos(height);
+        var direction = Vector3.Transform(new Vector3(0, up, flat), ScenePlacement.Turn(facing + Radians(to.Angle)));
+        return PointAt(now with { Position = head + direction * MathF.Max(to.Distance, LightOrbit.MinDistance) }, head);
+    }
+
+    /// <summary>
+    /// The light turned where it is so its beam meets <paramref name="target"/>. Its roll about the beam is kept as it was against the upright
+    /// aim (<see cref="StudioMath.Aim"/>), so a light carried round and back is turned as it was; a beam straight up or down has no upright, so
+    /// it leaves there with no roll. A light on the target is left as it is.
+    /// </summary>
+    public static LightValues PointAt(LightValues light, Vector3 target)
+    {
+        var towards = target - light.Position;
+        if (!(towards.LengthSquared() > 1e-8f))
+            return light;
+        var beam = Vector3.Transform(LightAim.Forward, light.Rotation);
+        var roll = Quaternion.Identity;
+        if (beam.X * beam.X + beam.Z * beam.Z > 1e-6f)
+        {
+            // Only the turn about the beam (+Z), so rounding never leaves the beam beside the target.
+            var rest = Quaternion.Inverse(StudioMath.Aim(beam)) * light.Rotation;
+            roll = Quaternion.Normalize(new Quaternion(0, 0, rest.Z, rest.W));
+        }
+        return light with { Rotation = Quaternion.Normalize(StudioMath.Aim(towards) * roll) };
     }
 
     /// <summary>A light in the setup's frame placed in the world by a frame at <paramref name="centre"/>, <paramref name="yaw"/> and <paramref name="size"/>.</summary>

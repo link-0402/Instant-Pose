@@ -22,6 +22,8 @@ internal static class LightSetupScenarios
         Scenarios.Run(PlaceThenCapture);
         Scenarios.Run(PlusXIsTheShotsRight);
         Scenarios.Run(MirroredAcrossTheShot);
+        Scenarios.Run(AroundAnActor);
+        Scenarios.Run(PointedKeepsItsRoll);
         Scenarios.Run(AimHoldsOnTheCentre);
         Scenarios.Run(YawFallback);
         Scenarios.Run(RoundTrip);
@@ -130,6 +132,58 @@ internal static class LightSetupScenarios
                              mirrored with { Position = world.Position, Rotation = world.Rotation } == world,
                 $"mirror: twice is where it was, and nothing but place and turn changes (yaw {yaw})");
         }
+    }
+
+    static void AroundAnActor()
+    {
+        var head = new Vector3(102.5f, 21.7f, -300.25f);
+        var light = Shape(LightShapeId.SpotLight) with { Position = head + new Vector3(3, 1, 2), Rotation = Tilt, Range = 12, Intensity = 3 };
+        foreach (var facing in new[] { 0f, 1.1f, -2.7f })
+        {
+            foreach (var to in new[] { new LightOrbit(0, 0, 2), new LightOrbit(135, 40, 3.5f), new LightOrbit(-179, -60, 0.5f), new LightOrbit(20, 89, 2) })
+            {
+                var put = LightSetupMath.Orbit(light, head, facing, to);
+                var read = LightSetupMath.Around(put.Position, head, facing);
+                // World positions this far out hold about 0.03 mm, a tenth of a degree at 89 degrees up.
+                Assertions.Check(MathF.Abs(read.Angle - to.Angle) < 0.15f && MathF.Abs(read.Height - to.Height) < 0.02f && MathF.Abs(read.Distance - to.Distance) < 1e-3f,
+                    $"around: put at {to} (facing {facing}), it reads back there ({read})");
+                Assertions.Check(AimsAt(put, head) && put with { Position = light.Position, Rotation = light.Rotation } == light,
+                    $"around: at {to} it points at the head, and nothing but place and turn changes (facing {facing})");
+            }
+            var front = LightSetupMath.Orbit(light, head, facing, new LightOrbit(0, 0, 2)).Position - head;
+            Assertions.Check(Same(front, 2 * Vector3.Transform(Vector3.UnitZ, ScenePlacement.Turn(facing)), 1e-3f), $"around: angle 0 is in front of the actor (facing {facing})");
+            // A camera in front of the actor, looking at it.
+            var right = FreeCameraMotion.Right(FreeCameraMotion.From(head + front, head));
+            Assertions.Check(Vector3.Dot(LightSetupMath.Orbit(light, head, facing, new LightOrbit(90, 0, 1)).Position - head, right) > 0.999f,
+                $"around: a positive angle is to the right as seen from the front (facing {facing})");
+        }
+        Assertions.Check(LightSetupMath.Around(head, head, 1) == default && LightSetupMath.Around(head + 2 * Vector3.UnitY, head, 1) is { Angle: 0, Height: > 89.9f },
+            "around: on the head and straight above it still read");
+        var held = LightSetupMath.Around(LightSetupMath.Orbit(light, head, 0, new LightOrbit(30, 95, 0)).Position, head, 0);
+        Assertions.Check(held.Height < 89.1f && MathF.Abs(held.Distance - LightOrbit.MinDistance) < 1e-3f, "around: held short of straight above and off the head");
+    }
+
+    static void PointedKeepsItsRoll()
+    {
+        var head = new Vector3(10, 1.6f, -4);
+        var start = LightSetupMath.PointAt(Shape(LightShapeId.FlatLight) with { Position = head + new Vector3(1.5f, 0.6f, 0.8f), Rotation = Tilt }, head);
+        Assertions.Check(AimsAt(start, head) && start.Position == head + new Vector3(1.5f, 0.6f, 0.8f), "point: turned where it is");
+        Assertions.Check(Same(LightSetupMath.PointAt(start, head).Rotation, start.Rotation), "point: a light already pointed stays as it is");
+        // Every way round, as a drag goes: over the head's front, up near the top, and back.
+        var at = LightSetupMath.Around(start.Position, head, 0);
+        var light = start;
+        for (var step = 1; step <= 360; step++)
+            light = LightSetupMath.Orbit(light, head, 0, at with { Angle = at.Angle + step, Height = at.Height + 50 * MathF.Sin(LightSetupMath.Radians(step)) });
+        Assertions.Check(Same(light.Position, start.Position, 1e-3f) && Same(light.Rotation, start.Rotation) && AimsAt(light, head),
+            "point: carried all the way round, it is turned as it was");
+        var upright = LightSetupMath.PointAt(start with { Rotation = LightAim.From(new FreePose(default, 0.4f, -0.3f)) }, head);
+        Assertions.Check(MathF.Abs(Vector3.Transform(Vector3.UnitX, upright.Rotation).Y) < 1e-4f, "point: a light held level stays level");
+        var down = start with { Position = head + 2 * Vector3.UnitY, Rotation = AimAlong(-Vector3.UnitY) };
+        var lowered = LightSetupMath.Orbit(down, head, 0, new LightOrbit(70, 30, 2));
+        Assertions.Check(AimsAt(lowered, head) && MathF.Abs(Vector3.Transform(Vector3.UnitX, lowered.Rotation).Y) < 1e-4f, "point: a light that shone straight down leaves there level");
+        Assertions.Check(LightSetupMath.PointAt(start with { Position = head }, head).Rotation == start.Rotation, "point: on the target it is left as it is");
+        var away = start with { Rotation = LightAim.From(FreeCameraMotion.From(head, start.Position)) };
+        Assertions.Check(AimsAt(LightSetupMath.PointAt(away, head), head), "point: one that shone the other way turns round");
     }
 
     /// <summary>The turn that sends the light's beam axis (<see cref="LightAim.Forward"/>) along <paramref name="direction"/>.</summary>
