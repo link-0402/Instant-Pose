@@ -11,6 +11,7 @@ internal static class IkScenarios
     {
         Scenarios.Run(LimbReach);
         Scenarios.Run(LimbReachKeepsOtherBones);
+        Scenarios.Run(ABackwardKneeGoesOnFromWhereItIs);
         Scenarios.Run(HeadTwistClamps);
         Scenarios.Run(HipDragHoldsFeet);
         Scenarios.Run(HeadDragLeansBack);
@@ -126,6 +127,35 @@ internal static class IkScenarios
         var untouched = Enumerable.Range(0, pose.Length).Where(b => !arm.Contains(b)).ToArray();
         Assertions.Check(untouched.All(b => target[b] == pose[b]), "every bone outside the arm comes back bit for bit");
         Assertions.Check(arm.All(b => target[b].Scale == pose[b].Scale), "the solved bones keep their scale");
+    }
+
+    /// <summary>
+    /// Both knees and the left elbow bent a little backward, as standing emotes have them: a drag of the foot, the hand, the hips or the head
+    /// that hasn't moved gives the pose back, and the first tenth of a millimetre moves no knee or elbow by more than two.
+    /// </summary>
+    static void ABackwardKneeGoesOnFromWhereItIs()
+    {
+        var (skeleton, rest, at) = Setup();
+        var local = MotionMath.LocalSpace(skeleton, rest);
+        foreach (var (bone, end) in new[] { ("j_asi_b_l", "j_asi_d_l"), ("j_asi_b_r", "j_asi_d_r"), ("j_ude_b_l", "j_te_l") })
+        {
+            var (limb, limbRest) = PoseIk.Limb(skeleton, end);
+            var (upper, lower) = (rest[limb.Mid].Position - rest[limb.Root].Position, rest[limb.End].Position - rest[limb.Mid].Position);
+            var hinge = Vector3.Normalize(Vector3.Transform(limbRest.Normal, rest[limb.Root].Rotation));
+            var turned = Quaternion.CreateFromAxisAngle(hinge, -4 * MathF.PI / 180) * PinSolver.Between(lower, upper) * rest[limb.Mid].Rotation;
+            local[at(bone)] = local[at(bone)] with { Rotation = Quaternion.Normalize(Quaternion.Inverse(rest[limb.Root].Rotation) * turned) };
+        }
+        var pose = MotionMath.ModelSpace(skeleton, local);
+        foreach (var dragged in new[] { "j_asi_d_l", "j_te_l", "j_kosi", "j_kao" })
+        {
+            var ik = Drag(skeleton, at, dragged, true, false);
+            float Moved(Vector3 move) => ik.Move(pose, move, 0) is var target
+                ? new[] { "j_asi_b_l", "j_asi_b_r", "j_ude_b_l" }.Max(bone => Vector3.Distance(target[at(bone)].Position, pose[at(bone)].Position)) : 0;
+            var still = Moved(Vector3.Zero);
+            Assertions.Check(still < 1e-5f, $"{dragged} dragged nowhere leaves the knees and the elbow ({still * 1000:F2} mm)");
+            var first = new[] { Vector3.UnitX, Vector3.UnitY, -Vector3.UnitY, Vector3.UnitZ }.Max(way => Moved(way * 1e-4f));
+            Assertions.Check(first < 2e-3f, $"and {dragged}'s first tenth of a millimetre moves them by {first * 1000:F2} mm");
+        }
     }
 
     static void HeadTwistClamps()

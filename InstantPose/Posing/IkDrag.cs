@@ -170,14 +170,16 @@ internal sealed class IkDrag : IContactArm
         SkeletonDescription skeleton, string name, DragHolds holds, IReadOnlyList<string> selectedNames, bool wholeArm, bool holdHead)
     {
         var index = MotionMath.Index(skeleton);
+        // The held limbs too go on from the pose the drag began on: a knee it has a little backward doesn't jump forward at the first move.
+        static ImmutableArray<HipAnchor> Dragged(ImmutableArray<HipAnchor> held) => [.. held.Select(anchor => anchor with { Rest = anchor.Rest with { Drag = true } })];
         if (name == PinChains.Hips)
         {
-            var anchors = holds.Anchors(skeleton, false, selectedNames);
+            var anchors = Dragged(holds.Anchors(skeleton, false, selectedNames));
             return (IkMove.Hips, index[name], null, LimbRest.None, anchors, HipSolver.Turned(anchors.AsSpan()), null);
         }
         if (HeadSolver.Back(skeleton, name) is { } back)
         {
-            var anchors = holds.Anchors(skeleton, true, selectedNames, name);
+            var anchors = Dragged(holds.Anchors(skeleton, true, selectedNames, name));
             return (IkMove.Head, index[PinChains.Hips], back, LimbRest.None, anchors, HeadSolver.Turned(back, anchors.AsSpan()), null);
         }
         if (wholeArm && ArmReachSolver.Chain(skeleton, name) is { } arm)
