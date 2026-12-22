@@ -124,9 +124,9 @@ internal static class SceneLooks
 /// record allows it. Every number is written as JSON writes a float, so a scene round-trips exactly. Unlike Brio's and Ktisis's scenes,
 /// nothing is trusted (Brio's reader trusts every length, Ktisis's swallows bad properties one by one). Refused whole, with why: a file over
 /// the size, not JSON, a key repeated in any object (embedded records included), another type or version, a header part (time, territory,
-/// map, origin) that isn't sound, more than one You, more than <see cref="MaxActors"/> actors or <see cref="PropSpawns.MaxProps"/> props, an
-/// empty or repeated id, more than one current camera, a camera orbiting or tracking the bones of (P9.6) or a light or prop attached to (P9.5)
-/// or a lighting setup centre set on (L5) an id that isn't an actor of the scene, and every folder problem (no
+/// map, origin) that isn't sound, more than one You, more than <see cref="MaxActors"/> actors, <see cref="PropSpawns.MaxProps"/> props,
+/// <see cref="MaxLights"/> lights or <see cref="MaxCameras"/> cameras, an empty or repeated id, more than one current camera, a camera
+/// orbiting or tracking the bones of (P9.6) or a light or prop attached to (P9.5) or a lighting setup centre set on (L5) an id that isn't an actor of the scene, and every folder problem (no
 /// name, a parent that isn't another folder, a child that isn't in the scene or is listed twice, a parent and child that disagree, a cycle,
 /// more than <see cref="MaxFolderDepth"/> levels).
 /// Left out, each named, while the rest loads (decision 1: the user agrees first, P8.3b): an actor, prop, light or camera its own reader or
@@ -149,6 +149,9 @@ internal static class SceneRecords
 
     /// <summary>Every GPose actor index there is: 200 to 439.</summary>
     public const int MaxActors = GPoseIndices.Count;
+
+    /// <summary>The most lights, and the most cameras: as many of a kind as GPose Together makes from the other players'.</summary>
+    public const int MaxLights = Together.SceneSync.MaxTheirs, MaxCameras = Together.SceneSync.MaxTheirs;
 
     /// <summary>The longest folder name or link name.</summary>
     public const int MaxText = 256;
@@ -174,6 +177,10 @@ internal static class SceneRecords
             return "It has more than one entry for your character.";
         if (scene.Props.Count > PropSpawns.MaxProps)
             return $"It has more than {PropSpawns.MaxProps} props.";
+        if (scene.Lights.Count > MaxLights)
+            return $"It has more than {MaxLights} lights.";
+        if (scene.Cameras.Count > MaxCameras)
+            return $"It has more than {MaxCameras} cameras.";
         for (var i = 0; i < scene.Actors.Count; i++)
             if (ActorProblem(scene.Actors[i]) is { } why)
                 return $"Actor {i + 1}: {why}";

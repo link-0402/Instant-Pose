@@ -25,6 +25,8 @@ internal static class SceneCaptureScenarios
         Scenarios.Run(Names);
         Scenarios.Run(OriginAndFrame);
         Scenarios.Run(OtherParts);
+        Scenarios.Run(TargetOrbits);
+        Scenarios.Run(TooManyParts);
         Scenarios.Run(EffectsAndWorldLights);
         Scenarios.Run(Refusals);
         Scenarios.Run(SavePathRule);
@@ -549,6 +551,44 @@ internal static class SceneCaptureScenarios
         Assertions.Check(empty.Scene!.Environment == null && bad.Scene!.Environment == null && Has(bad, "Skipped the environment"),
             "environment: none when nothing is held; one its check refuses is listed");
         Assertions.Check(captured.Summary == "4 actors, 1 prop, 1 light, 3 cameras, the environment", $"summary: {captured.Summary}");
+    }
+
+    /// <summary>A game camera on the GPose target is saved orbiting that actor when it is one of the scene's other than you: a load has you as the target.</summary>
+    static void TargetOrbits()
+    {
+        var input = Input() with
+        {
+            Cameras =
+            [
+                new CaptureCamera(CameraList.DefaultName, CameraKind.Default, Setup(null), View, default, false),
+                new CaptureCamera("Target's", CameraKind.Game, Setup(null), View, default, true),
+                new CaptureCamera("Hero's", CameraKind.Game, Setup(ThreeId), View, default, false),
+                new CaptureCamera("Fly", CameraKind.Free, Setup(null), View, new FreeState(new FreePose(FlyAt, 1.2f, -0.3f), 2, true, true), false),
+            ],
+        };
+        var onSpawn = Capture(input with { Target = OneId.ObjectIndex }, Fake());
+        var scene = onSpawn.Scene!;
+        Assertions.Check(scene.Cameras.Select(camera => camera.Orbit).SequenceEqual([scene.Actors[1].Id, scene.Actors[3].Id, null]),
+            "target: a game camera on the GPose target orbits that spawn by its saved id; one with its own orbit and a free camera stay as they are");
+        Assertions.Check(SceneRecords.Read(SceneRecords.Write(scene, out _)!) is { LeftOut.Count: 0, Scene: { } back } && back.Cameras[0].Orbit == scene.Actors[1].Id,
+            "target: the orbit is in the file");
+        foreach (var (target, what) in new[] { (YouId.ObjectIndex, "you"), (OtherId.ObjectIndex, "an actor the scene leaves out"), (DrawingId.ObjectIndex, "a spawn still loading"), (-1, "nothing") })
+        {
+            var captured = Capture(input with { Target = target }, Fake());
+            Assertions.Check(captured.Scene!.Cameras[0].Orbit == null && captured.Scene.Cameras[1].Orbit == captured.Scene.Actors[3].Id && !Has(captured, "Camera 'Target's'"),
+                $"target: with {what} as the target the camera is saved on the GPose target, as it is");
+        }
+    }
+
+    static void TooManyParts()
+    {
+        var values = LightDefaults.For((uint)LightShapeId.PointLight)!.Value with { Position = LightAt };
+        SceneCaptured With(int count) =>
+            Capture(Input() with { Lights = [.. Enumerable.Range(1, count).Select(i => new CaptureLight($"Light {i}", new LightRead(values, 0, true), false, i))] }, Fake());
+        Assertions.Check(With(SceneRecords.MaxLights).Scene?.Lights.Count == SceneRecords.MaxLights, "too many: as many lights as a scene holds are captured");
+        var over = With(SceneRecords.MaxLights + 1);
+        Assertions.Check(over.Scene == null && over.Problem == $"The scene can't be saved: It has more than {SceneRecords.MaxLights} lights.",
+            $"too many: a light more and the capture says why, as with props ({over.Problem})");
     }
 
     static void Refusals()

@@ -27,13 +27,13 @@ internal sealed record CaptureCamera(string Name, CameraKind Kind, CameraSetup? 
 /// <summary>
 /// The live session a capture reads: the territory and map, the tracked actors in the actor list's order, our props, lights and cameras, the
 /// environment held, the Scene window's folders (<see cref="SceneTree.Folders"/>), the lights and props attached to bones (<see cref="BoneLinkList.Links"/>)
-/// and the Lights folders' lighting setup centres by folder id (<see cref="LightSetupGroups.All"/>), the effects and the height fog held, and how
-/// many world lights are turned off without a copy (<see cref="LightList.WorldOff"/>).
+/// and the Lights folders' lighting setup centres by folder id (<see cref="LightSetupGroups.All"/>), the effects and the height fog held, how
+/// many world lights are turned off without a copy (<see cref="LightList.WorldOff"/>), and the GPose target's object index (-1 for none).
 /// </summary>
 internal sealed record SceneCaptureInput(uint Territory, uint Map, IReadOnlyList<CaptureActor> Actors, IReadOnlyList<PropView> Props, IReadOnlyList<CaptureLight> Lights,
     IReadOnlyList<CaptureCamera> Cameras, EnvironmentRecord? Environment, IReadOnlyList<SceneTreeFolder>? Folders = null,
     IReadOnlyDictionary<BoneLinkTarget, BoneLink>? Links = null, IReadOnlyDictionary<Guid, LightSetupGroup>? Setups = null, PostFxRecord? Effects = null,
-    HeightFogSettings? Fog = null, int WorldOff = 0);
+    HeightFogSettings? Fog = null, int WorldOff = 0, int Target = -1);
 
 /// <summary>The reads a capture makes per actor, only for the actors it keeps. None writes to the game or to a plugin.</summary>
 internal interface ISceneReads
@@ -84,7 +84,8 @@ internal sealed record SceneCaptured(SceneRecord? Scene, IReadOnlyList<string> L
 /// is asked about, so never on your character or an actor Glamourer ties to anyone but the spawn's own name (decision 3). An MCDF is kept by its file
 /// name and size, never its path, and left out when the file is gone or its name holds a game name. Props, lights and cameras (not the
 /// default camera, the game's own) are kept with anchor None in the frame; a camera orbit, and a light's or prop's bone link (P9.5), becomes
-/// the actor's id, or is dropped, listed, when that actor isn't saved. A copy of a world light keeps where that light stands, so a load turns it
+/// the actor's id, or is dropped, listed, when that actor isn't saved; a game camera on the GPose target is saved orbiting that actor when it is
+/// another of the scene's than you, as the target after a load is you. A copy of a world light keeps where that light stands, so a load turns it
 /// off again; world lights turned off without a copy aren't kept, listed. The environment is kept when it holds anything, and so are the effects,
 /// what they follow by the scene's ids (<see cref="SceneEffectLinks"/>) and their places the world's. The Scene window's folders are kept with their names, parents and
 /// hides, each child by the id the scene gave its part (<see cref="SceneTree.Record"/>), a part the scene leaves out left out of its folder
@@ -264,6 +265,9 @@ internal static class SceneCapture
                 else
                     left.Add($"Camera '{camera.Name}' orbits an actor the scene doesn't include, so it's saved without the orbit.");
             }
+            // On the GPose target, which a load doesn't set: it would orbit you there.
+            else if (camera.Kind == CameraKind.Game && input.Target != you.Id.ObjectIndex)
+                orbit = ids.Where(pair => pair.Key.ObjectIndex == input.Target).Select(pair => (Guid?)pair.Value).FirstOrDefault();
             Guid? tracked = null;
             CameraTrackLink? track = null;
             if (camera.Kind == CameraKind.Game && setup.Track is { } bones)

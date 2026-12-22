@@ -506,6 +506,21 @@ internal static class SceneRecordScenarios
             for (var i = 0; i < PropSpawns.MaxProps; i++)
                 props.Add(new JsonObject { ["Id"] = Guid.NewGuid().ToString(), ["Prop"] = props[0]!["Prop"]!.DeepClone() });
         }), "more props than Instant Pose places");
+        static byte[] More(string key, int count) => Tampered(root =>
+        {
+            var parts = root[key]!.AsArray();
+            while (parts.Count < count)
+            {
+                var part = parts[0]!.DeepClone();
+                part["Id"] = Guid.NewGuid().ToString();
+                parts.Add(part);
+            }
+        });
+        Refused(More("Lights", SceneRecords.MaxLights + 1), "more lights than a scene holds");
+        Refused(More("Cameras", SceneRecords.MaxCameras + 1), "more cameras than a scene holds");
+        Assertions.Check(SceneRecords.Read(More("Lights", SceneRecords.MaxLights)).Scene?.Lights.Count == SceneRecords.MaxLights &&
+                         SceneRecords.Read(More("Cameras", SceneRecords.MaxCameras)).Scene?.Cameras.Count == SceneRecords.MaxCameras,
+            "read: as many lights or cameras as a scene holds");
         Refused(Tampered(root => root["Folders"]![0]!["Children"]!.AsArray().Add(Guid.NewGuid().ToString())), "a folder child that isn't in the scene");
     }
 
@@ -653,6 +668,10 @@ internal static class SceneRecordScenarios
         WriteRefused(scene with { Image = Convert.ToBase64String(new byte[] { 1, 2, 3 }) }, "a picture that isn't one");
         WriteRefused(scene with { Props = [.. Enumerable.Range(0, PropSpawns.MaxProps + 1).Select(_ => scene.Props[0] with { Id = Guid.NewGuid() })], Folders = [] },
             "more than 50 props");
+        WriteRefused(scene with { Lights = [.. Enumerable.Range(0, SceneRecords.MaxLights + 1).Select(_ => scene.Lights[0] with { Id = Guid.NewGuid() })], Folders = [] },
+            "more lights than a scene holds");
+        WriteRefused(scene with { Cameras = [.. Enumerable.Range(0, SceneRecords.MaxCameras + 1).Select(_ => scene.Cameras[0] with { Id = Guid.NewGuid() })], Folders = [] },
+            "more cameras than a scene holds");
         Assertions.Check(SceneRecords.Write(scene with { Folders = [], Cameras = [], Props = [], Lights = [], Environment = null, Image = null, Actors = [] }, out _) is { } empty &&
                          SceneRecords.Read(empty).Scene is { Actors.Count: 0 }, "write: an empty scene (no You at all) is written and read");
     }
