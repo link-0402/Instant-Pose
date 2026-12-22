@@ -51,7 +51,7 @@ internal interface IVoidGame
     /// <summary>Every BG part and layout VFX instance of the active and the global layout, read now; empty without a layout.</summary>
     IReadOnlyList<VoidInstance> ReadInstances();
 
-    /// <summary><c>ILayoutInstance.SetActive</c> on an instance <see cref="ReadInstances"/> just gave.</summary>
+    /// <summary><c>ILayoutInstance.SetActive</c> on an instance <see cref="ReadInstances"/> just gave; one switched off keeps its collision.</summary>
     void SetActive(nint address, bool active);
 
     /// <summary>The layer of the instance's layout whose instance map lists the instance's <c>InstanceId</c> (its key &gt;&gt; 32), read now; null when none does.</summary>

@@ -230,7 +230,15 @@ internal sealed unsafe class VoidGame(Func<uint> territory, HookFactory hooks) :
         }
     }
 
-    public void SetActive(nint address, bool active) => ((ILayoutInstance*)address)->SetActive(active);
+    public void SetActive(nint address, bool active)
+    {
+        var instance = (ILayoutInstance*)address;
+        // Switching an instance off takes its collision too, and indoors the floor is one: your character fell and the game ended GPose.
+        var collides = !active && instance->IsColliderActive();
+        instance->SetActive(active);
+        if (collides)
+            instance->SetColliderActive(true);
+    }
 
     public VoidLayer? LayerOf(VoidInstance instance)
     {
