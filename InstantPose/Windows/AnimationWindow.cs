@@ -313,7 +313,7 @@ internal sealed unsafe class AnimationWindow : ToolWindow
         }
         if (view.Actors.Count == 0)
         {
-            Ui.HintWrapped("No actor here can pair. Only actors of a playable race other than Lalafell can.");
+            Ui.HintWrapped("No actor here can pair. Only adults of a playable race other than Lalafell can.");
             return;
         }
         var names = view.Actors.Select(actor => actor.Name).ToArray();

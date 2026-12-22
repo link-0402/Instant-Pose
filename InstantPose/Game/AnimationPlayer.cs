@@ -1,5 +1,6 @@
 using Dalamud.Plugin.Services;
 using FFXIVClientStructs.FFXIV.Client.Game.Character;
+using FFXIVClientStructs.FFXIV.Client.Graphics.Scene;
 using InstantPose.Posing;
 
 namespace InstantPose.Game;
@@ -449,9 +450,19 @@ internal sealed unsafe partial class AnimationPlayer(ActorTracker tracker, Func<
         sequencer.SetSlotTimeline(overlay.Slot, 0);
     }
 
-    /// <summary>Whether Slappy &amp; Grabby pairs the actor: a human, not a Lalafell.</summary>
-    public static bool SlappyPairs(Character* character) =>
-        character != null && AnimationFit.RaceCode(character) != null && character->DrawData.CustomizeData.Data[ActorLook.Race] != Lalafell;
-
-    private const byte Lalafell = 3;
+    /// <summary>
+    /// Whether the actor is offered for a Slappy &amp; Grabby pair: an adult human body (<see cref="Game.SlappyPairs.Adult"/>), by the look it is drawn
+    /// with and by the one it has, so a look about to be drawn counts too.
+    /// </summary>
+    public static bool SlappyPairs(Character* character)
+    {
+        var drawn = character == null ? null : character->GetCharacterBase();
+        if (drawn == null || drawn->GetModelType() != CharacterBase.ModelType.Human)
+            return false;
+        var human = (Human*)drawn;
+        var worn = human->Customize.Data;
+        var own = character->DrawData.CustomizeData.Data;
+        return Game.SlappyPairs.Adult(human->RaceSexId, worn[ActorLook.Race], worn[ActorLook.BodyType]) &&
+            Game.SlappyPairs.Adult(human->RaceSexId, own[ActorLook.Race], own[ActorLook.BodyType]);
+    }
 }

@@ -70,7 +70,7 @@ internal sealed record SlappyView(SlappyStage Stage, string? Greyed, bool DpsOff
 /// pairs made in Slappy's own window show too. No game access: the offline tests compile this file.
 /// </summary>
 /// <param name="inGPose">Whether GPose is on.</param>
-/// <param name="actors">The actors on offer: the tracked GPose actors Slappy pairs (human, not Lalafell).</param>
+/// <param name="actors">The actors on offer: the tracked GPose actors with an adult human body (<see cref="Adult"/>).</param>
 /// <param name="objectName">The name the lists show for the actor at an index, for a pair with an actor not on offer; null when there is none.</param>
 internal sealed class SlappyPairs(ISlappy slappy, Func<bool> inGPose, Func<IReadOnlyList<SlappyActor>> actors, Func<int, string?> objectName)
 {
@@ -83,6 +83,14 @@ internal sealed class SlappyPairs(ISlappy slappy, Func<bool> inGPose, Func<IRead
     public const string PickBoth = "Pick a giver and a receiver.";
     public const string NoIpc = "Update Slappy & Grabby to pair actors from here.";
     public const string Unnamed = "Another actor";
+
+    /// <summary>
+    /// Whether a human's body is an adult's: an adult model (<c>xx01</c>; the game's children are <c>xx04</c>) of a known race other than Lalafell,
+    /// with the body type Normal or Old. Anything else, unknown values included, isn't.
+    /// </summary>
+    internal static bool Adult(ushort raceSexId, byte race, byte bodyType) =>
+        raceSexId % 100 == 1 && raceSexId / 100 is (>= 1 and <= 10) or (>= 13 and <= 18) && race is 1 or 2 or (>= 4 and <= 8) &&
+        bodyType is LookSanitizer.Normal or LookSanitizer.Old;
 
     // By identity, so an actor spawned later at the same index isn't picked unseen.
     private ActorId? giver, receiver;

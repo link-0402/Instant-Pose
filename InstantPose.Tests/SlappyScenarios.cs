@@ -10,7 +10,37 @@ namespace InstantPose.Tests;
 /// </summary>
 internal static class SlappyScenarios
 {
-    public static void Run() => Scenarios.Run(Pairs);
+    public static void Run()
+    {
+        Scenarios.Run(Pairs);
+        Scenarios.Run(OnlyAdults);
+    }
+
+    /// <summary>Only adult bodies are offered: every race and body type tried, and unknown values refused.</summary>
+    static void OnlyAdults()
+    {
+        // Model id, race: every playable race but Lalafell, both sexes, and the Highlanders' own models.
+        (int Model, byte Race)[] adults =
+        [
+            (101, 1), (201, 1), (301, 1), (401, 1), (501, 2), (601, 2), (701, 4), (801, 4), (901, 5), (1001, 5),
+            (1301, 6), (1401, 6), (1501, 7), (1601, 7), (1701, 8), (1801, 8),
+        ];
+        foreach (var (model, race) in adults)
+        {
+            Assertions.Require(SlappyPairs.Adult((ushort)model, race, 1) && SlappyPairs.Adult((ushort)model, race, 3), $"slappy: an adult c{model:D4} is offered, old too");
+            Assertions.Require(!SlappyPairs.Adult((ushort)(model + 3), race, 4), $"slappy: a child c{model + 3:D4} isn't offered");
+            // Either sign of a child is enough.
+            Assertions.Require(!SlappyPairs.Adult((ushort)(model + 3), race, 1) && !SlappyPairs.Adult((ushort)model, race, 4),
+                $"slappy: c{model:D4} with a child's model or body type isn't offered");
+            Assertions.Require(!SlappyPairs.Adult((ushort)model, 3, 1), $"slappy: c{model:D4} with the Lalafell race isn't offered");
+            foreach (var type in new byte[] { 0, 2, 5, 255 })
+                Assertions.Require(!SlappyPairs.Adult((ushort)model, race, type), $"slappy: the unknown body type {type} isn't offered");
+        }
+        Assertions.Require(!SlappyPairs.Adult(1101, 3, 1) && !SlappyPairs.Adult(1201, 3, 1) && !SlappyPairs.Adult(1101, 1, 1) && !SlappyPairs.Adult(1201, 1, 1),
+            "slappy: a Lalafell model isn't offered, whatever race it says");
+        Assertions.Require(!SlappyPairs.Adult(0, 0, 0) && !SlappyPairs.Adult(1, 1, 1) && !SlappyPairs.Adult(1901, 8, 1) && !SlappyPairs.Adult(9101, 1, 1) &&
+                           !SlappyPairs.Adult(101, 0, 1) && !SlappyPairs.Adult(101, 9, 1), "slappy: an unknown model or race isn't offered");
+    }
 
     /// <summary>The actor at an object index, at one address unless told another (a later actor at the same index).</summary>
     private static ActorId Id(int index, nint address = 0x1000) => new(index, address);
