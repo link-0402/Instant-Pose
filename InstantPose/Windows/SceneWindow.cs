@@ -1393,6 +1393,8 @@ internal sealed class SceneWindow : ToolWindow
         if (sheets.Load() is not { } all)
         {
             Ui.Hint("Reading the game's NPC lists…");
+            // The list's room, so the popup opens where the read list fits.
+            ImGui.Dummy(new Vector2(320 * scale, 300 * scale));
             ImGui.EndPopup();
             return;
         }

@@ -23,6 +23,7 @@ internal static class DepthBackdropScenarios
         Scenarios.Run(SanitizeAndPresetsWork);
         Scenarios.Run(SnapBehindActorAndImageUvScaleAreAccurate);
         Scenarios.Run(WicDecodesRealPngAndRejectsMissingFile);
+        Scenarios.Run(FailedImageIsDecodedAgainOnlyWhenItCanHaveChanged);
         Scenarios.Run(RecordSerializationStripsPathsAndPreservesLegacy);
         Scenarios.Run(ControllerTracksBackdropCount);
     }
@@ -85,7 +86,7 @@ internal static class DepthBackdropScenarios
             using (var fs = File.Create(tmp))
                 stream.CopyTo(fs);
 
-            Assertions.Check(BackdropImageLoader.DecodeRgba(tmp, out var rgba, out var w, out var h, out var err),
+            Assertions.Check(BackdropImageLoader.DecodeRgba(tmp, out var rgba, out var w, out var h, out var err, out _),
                 $"WIC decodes embedded PNG cleanly (err={err})");
             Assertions.Check(rgba != null && w > 0 && h > 0 && rgba.Length == w * h * 4,
                 $"Decoded RGBA buffer has tight stride ({w}x{h})");
@@ -95,8 +96,40 @@ internal static class DepthBackdropScenarios
             if (File.Exists(tmp)) File.Delete(tmp);
         }
 
-        var okMissing = BackdropImageLoader.DecodeRgba(Path.Combine(Path.GetTempPath(), "does-not-exist-12345.png"), out _, out _, out _, out var missingErr);
+        var okMissing = BackdropImageLoader.DecodeRgba(Path.Combine(Path.GetTempPath(), "does-not-exist-12345.png"), out _, out _, out _, out var missingErr, out _);
         Assertions.Check(!okMissing && !string.IsNullOrEmpty(missingErr), "Missing PNG reports readable problem");
+    }
+
+    static void FailedImageIsDecodedAgainOnlyWhenItCanHaveChanged()
+    {
+        // The device is never reached: no file here decodes. While the file is held open, a read of it fails with Windows' sharing error.
+        const string Sharing = "0x80070020";
+        var path = Path.Combine(Path.GetTempPath(), $"instantpose-bd-test-{Guid.NewGuid():N}.png");
+        var now = 5000L;
+        using var cache = new BackdropTextureCache(() => now);
+        string? Load() => cache.EnsureLoaded(1, path, out _, out _, out _) ? null : cache.Problem;
+        FileStream Hold() => File.Open(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+        try
+        {
+            File.WriteAllText(path, "not an image");
+            var broken = Load();
+            Assertions.Check(broken?.Contains("Couldn't decode") == true && !broken.Contains(Sharing), $"a file that is no image fails ({broken})");
+            now += 60_000;
+            using (Hold())
+                Assertions.Check(Load() == broken, $"unchanged, it isn't decoded again, and its problem still shows ({cache.Problem})");
+
+            File.WriteAllText(path, "still not an image");
+            using (Hold())
+                Assertions.Check(Load()?.Contains(Sharing) == true, $"written again, it is read at once; held by another program, it can't be ({cache.Problem})");
+            now += FailedFile.RetryEvery - 1;
+            Assertions.Check(Load()?.Contains(Sharing) == true, $"it isn't tried again within a second ({cache.Problem})");
+            now += 1;
+            Assertions.Check(Load() == broken, $"after a second it is, the file unchanged ({cache.Problem})");
+        }
+        finally
+        {
+            File.Delete(path);
+        }
     }
 
     static void RecordSerializationStripsPathsAndPreservesLegacy()

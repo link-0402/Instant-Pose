@@ -17,6 +17,8 @@ internal sealed partial class BridgeTools
     private JsonNode PropsTool(JsonObject arguments)
     {
         var action = String(arguments, "action") ?? "list";
+        // The names and the dyes come from the sheets, whose read a first use starts here.
+        AwaitImport(() => session.PropSheets.Load() != null, 600);
         switch (action)
         {
             case "list":
@@ -183,6 +185,8 @@ internal sealed partial class BridgeTools
         {
             if (stains[i] is not JsonValue value || !value.TryGetValue<int>(out var id) || id is < 0 or > byte.MaxValue)
                 throw new ArgumentException("stains: each is 0 to 255.");
+            if (id != 0 && session.PropSheets.Load() == null)
+                throw new ArgumentException("The dyes aren't read yet; try again.");
             if (id != 0 && session.PropSheets.Stain((byte)id) == null)
                 throw new ArgumentException($"stains: {id} isn't a named row of the Stain sheet.");
             ids[i] = (byte)id;

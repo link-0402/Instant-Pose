@@ -59,6 +59,7 @@ internal sealed partial class BridgeTools
             case "shader_release":
                 return LookHeldRelease(arguments, HeldFields.Shader);
             case "npc_list":
+                AwaitNpcs();
                 return OnFramework(() => NpcList(arguments));
             case "npc_apply":
                 return NpcApplyTool(arguments);
@@ -411,6 +412,9 @@ internal sealed partial class BridgeTools
         };
     }
 
+    /// <summary>Waits for the NPC library, whose read a first use starts here; a tool that needs it says so when it still isn't read.</summary>
+    private void AwaitNpcs() => AwaitImport(() => session.NpcSheet.Load() != null, 600);
+
     /// <summary>
     /// npc_apply: the NPC row (kind and id, looked up among every row, de-duplicated away or not) applied to the actor with the parts mode
     /// names, one set of exactly the parts it has, then up to frames frames waited for its redraw; replies as set, with the NPC and the parts asked.
@@ -423,6 +427,7 @@ internal sealed partial class BridgeTools
         var id = Int(arguments, "id") is { } row and >= 0 ? (uint)row : throw new ArgumentException("Give id, the NPC's row id (0 or more).");
         var parts = NpcApply.Parse(String(arguments, "mode") ?? "all")
                     ?? throw new ArgumentException("mode: all, customize, equipment, or part names (gear, accessories, weapons, hair, face, body) joined by commas.");
+        AwaitNpcs();
         var (outcome, before, entry, asked) = OnFramework(() =>
         {
             if (ActorAppearances.OutOfRange(index) is { } refused)
@@ -462,6 +467,7 @@ internal sealed partial class BridgeTools
         var wait = arguments["wait"] is not JsonValue waitValue || !waitValue.TryGetValue<bool>(out var waitFlag) || waitFlag;
         var kind = String(arguments, "kind") is { } named ? NpcKindOf(named) : throw new ArgumentException("Give kind: battle, event, mount, minion or ornament.");
         var id = Int(arguments, "id") is { } row and >= 0 ? (uint)row : throw new ArgumentException("Give id, the NPC's row id (0 or more).");
+        AwaitNpcs();
         var (made, entry, queued) = OnFramework(() =>
         {
             var charas = window.Charas ?? throw new ArgumentException("The posing core hasn't started.");

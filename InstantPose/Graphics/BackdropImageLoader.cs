@@ -27,8 +27,10 @@ internal static unsafe class BackdropImageLoader
     [DllImport("ole32.dll", ExactSpelling = true)]
     private static extern int CoCreateInstance(in Guid rclsid, nint pUnkOuter, uint dwClsContext, in Guid riid, out nint ppv);
 
-    public static bool DecodeRgba(string filePath, out byte[]? rgba, out int width, out int height, out string? problem)
+    /// <param name="retry">Whether the image couldn't be read, which can pass without the file changing; false for content that can't be used.</param>
+    public static bool DecodeRgba(string filePath, out byte[]? rgba, out int width, out int height, out string? problem, out bool retry)
     {
+        retry = false;
         rgba = null;
         width = 0;
         height = 0;
@@ -58,6 +60,7 @@ internal static unsafe class BackdropImageLoader
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException)
         {
             problem = $"Couldn't inspect backdrop image: {e.Message}";
+            retry = e is not ArgumentException;
             return false;
         }
 
@@ -65,6 +68,7 @@ internal static unsafe class BackdropImageLoader
         if (hrInit < 0 && hrInit != RpcEChangedMode)
         {
             problem = $"COM initialization failed: 0x{hrInit:X8}";
+            retry = true;
             return false;
         }
 
@@ -80,6 +84,7 @@ internal static unsafe class BackdropImageLoader
             if (hr < 0 || factory == 0)
             {
                 problem = $"Couldn't create WIC imaging factory: 0x{hr:X8}";
+                retry = true;
                 return false;
             }
 
@@ -92,6 +97,7 @@ internal static unsafe class BackdropImageLoader
             if (hr < 0 || decoder == 0)
             {
                 problem = $"Couldn't decode image '{Path.GetFileName(filePath)}' (0x{hr:X8}).";
+                retry = WindowsError(hr);
                 return false;
             }
 
@@ -101,6 +107,7 @@ internal static unsafe class BackdropImageLoader
             if (hr < 0 || frame == 0)
             {
                 problem = $"Couldn't read first frame of '{Path.GetFileName(filePath)}' (0x{hr:X8}).";
+                retry = WindowsError(hr);
                 return false;
             }
 
@@ -110,6 +117,7 @@ internal static unsafe class BackdropImageLoader
             if (hr < 0 || converter == 0)
             {
                 problem = $"Couldn't create WIC format converter (0x{hr:X8}).";
+                retry = true;
                 return false;
             }
 
@@ -120,6 +128,7 @@ internal static unsafe class BackdropImageLoader
             if (hr < 0)
             {
                 problem = $"Couldn't convert '{Path.GetFileName(filePath)}' to RGBA8 (0x{hr:X8}).";
+                retry = WindowsError(hr);
                 return false;
             }
 
@@ -144,6 +153,7 @@ internal static unsafe class BackdropImageLoader
             if (hr < 0)
             {
                 problem = $"Couldn't copy pixels from '{Path.GetFileName(filePath)}' (0x{hr:X8}).";
+                retry = WindowsError(hr);
                 return false;
             }
 
@@ -160,11 +170,15 @@ internal static unsafe class BackdropImageLoader
             D3D11Interop.SafeRelease(ref factory);
         }
     }
+
+    /// <summary>Whether the HRESULT is one of Windows' own errors (the file locked, access denied, no memory), not WIC's about the content.</summary>
+    private static bool WindowsError(int hr) => (uint)hr >> 16 == 0x8007;
 }
 
-/// <summary>Caches the currently selected backdrop image on the GPU by path, modification time, and byte length.</summary>
-internal sealed unsafe class BackdropTextureCache : IDisposable
+/// <summary>Caches the currently selected backdrop image on the GPU by path, modification time, and byte length; a file that failed too (<see cref="FailedFile"/>).</summary>
+internal sealed unsafe class BackdropTextureCache(Func<long>? clock = null) : IDisposable
 {
+    private readonly FailedFile failed = new(clock);
     private nint tex;
     private nint srv;
     private int width;
@@ -222,12 +236,13 @@ internal sealed unsafe class BackdropTextureCache : IDisposable
             return true;
         }
 
-        Clear();
-        if (!BackdropImageLoader.DecodeRgba(path, out var rgba, out var w, out var h, out var err) || rgba == null)
-        {
-            Problem = err;
+        // Problem still says why.
+        if (failed.Refuses(path, mtime, len))
             return false;
-        }
+
+        if (!BackdropImageLoader.DecodeRgba(path, out var rgba, out var w, out var h, out var err, out var retry) || rgba == null)
+            return Fail(path, mtime, len, err, retry);
+        Clear();
 
         var desc = new D3D11Interop.D3D11Texture2DDesc
         {
@@ -254,11 +269,7 @@ internal sealed unsafe class BackdropTextureCache : IDisposable
         }
 
         if (hr < 0 || tex == 0)
-        {
-            Clear();
-            Problem = $"CreateTexture2D (backdrop) failed: 0x{hr:X8}";
-            return false;
-        }
+            return Fail(path, mtime, len, $"CreateTexture2D (backdrop) failed: 0x{hr:X8}", true);
 
         var srvDesc = new D3D11Interop.D3D11ShaderResourceViewDesc
         {
@@ -269,11 +280,7 @@ internal sealed unsafe class BackdropTextureCache : IDisposable
         };
         hr = D3D11Interop.DeviceCreateShaderResourceView(device, tex, &srvDesc, out srv);
         if (hr < 0 || srv == 0)
-        {
-            Clear();
-            Problem = $"CreateShaderResourceView (backdrop) failed: 0x{hr:X8}";
-            return false;
-        }
+            return Fail(path, mtime, len, $"CreateShaderResourceView (backdrop) failed: 0x{hr:X8}", true);
 
         width = w;
         height = h;
@@ -287,8 +294,17 @@ internal sealed unsafe class BackdropTextureCache : IDisposable
         return true;
     }
 
+    private bool Fail(string path, long mtime, long len, string? problem, bool retry)
+    {
+        Clear();
+        failed.Set(path, mtime, len, retry);
+        Problem = problem;
+        return false;
+    }
+
     public void Clear()
     {
+        failed.Clear();
         D3D11Interop.SafeRelease(ref srv);
         D3D11Interop.SafeRelease(ref tex);
         width = 0;

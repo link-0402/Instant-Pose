@@ -20,9 +20,11 @@ internal static class CubeLutLoader
     public const int MinSize = 2;
     public const int MaxSize = 65;
 
-    public static bool ParseFile(string path, out CubeLutData? lut, out string? problem)
+    /// <param name="retry">Whether the file couldn't be read, which can pass without the file changing; false for content that can't be used.</param>
+    public static bool ParseFile(string path, out CubeLutData? lut, out string? problem, out bool retry)
     {
         lut = null;
+        retry = false;
         if (string.IsNullOrWhiteSpace(path))
         {
             problem = "No .cube LUT file selected.";
@@ -46,6 +48,7 @@ internal static class CubeLutLoader
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException)
         {
             problem = $"Couldn't read LUT file: {e.Message}";
+            retry = e is not ArgumentException;
             return false;
         }
     }
@@ -97,6 +100,11 @@ internal static class CubeLutLoader
 
             if (line.StartsWith("LUT_3D_SIZE", StringComparison.OrdinalIgnoreCase))
             {
+                if (entries != null)
+                {
+                    problem = $"Second LUT_3D_SIZE on line {lineNo}.";
+                    return false;
+                }
                 var arg = line["LUT_3D_SIZE".Length..].Trim();
                 if (!int.TryParse(arg, NumberStyles.Integer, CultureInfo.InvariantCulture, out size) ||
                     size < MinSize || size > MaxSize)
@@ -225,9 +233,10 @@ internal static class CubeLutLoader
     }
 }
 
-/// <summary>Caches the uploaded 3D LUT texture (<c>R16G16B16A16_FLOAT</c>) on the GPU by path, mtime, and byte length.</summary>
-internal sealed unsafe class CubeLutGpuCache : IDisposable
+/// <summary>Caches the uploaded 3D LUT texture (<c>R16G16B16A16_FLOAT</c>) on the GPU by path, mtime, and byte length; a file that failed too (<see cref="FailedFile"/>).</summary>
+internal sealed unsafe class CubeLutGpuCache(Func<long>? clock = null) : IDisposable
 {
+    private readonly FailedFile failed = new(clock);
     private nint tex3d;
     private nint srv;
     private int size;
@@ -289,12 +298,13 @@ internal sealed unsafe class CubeLutGpuCache : IDisposable
             return true;
         }
 
-        Clear();
-        if (!CubeLutLoader.ParseFile(path, out var lut, out var err) || lut == null)
-        {
-            Problem = err;
+        // Problem still says why.
+        if (failed.Refuses(path, mtime, len))
             return false;
-        }
+
+        if (!CubeLutLoader.ParseFile(path, out var lut, out var err, out var retry) || lut == null)
+            return Fail(path, mtime, len, err, retry);
+        Clear();
 
         var n = lut.Size;
         var voxels = n * n * n;
@@ -334,11 +344,7 @@ internal sealed unsafe class CubeLutGpuCache : IDisposable
         }
 
         if (hr < 0 || tex3d == 0)
-        {
-            Clear();
-            Problem = $"CreateTexture3D (LUT) failed: 0x{hr:X8}";
-            return false;
-        }
+            return Fail(path, mtime, len, $"CreateTexture3D (LUT) failed: 0x{hr:X8}", true);
 
         var srvDesc = new D3D11Interop.D3D11ShaderResourceViewDesc
         {
@@ -349,11 +355,7 @@ internal sealed unsafe class CubeLutGpuCache : IDisposable
         };
         hr = D3D11Interop.DeviceCreateShaderResourceView(device, tex3d, &srvDesc, out srv);
         if (hr < 0 || srv == 0)
-        {
-            Clear();
-            Problem = $"CreateShaderResourceView (LUT) failed: 0x{hr:X8}";
-            return false;
-        }
+            return Fail(path, mtime, len, $"CreateShaderResourceView (LUT) failed: 0x{hr:X8}", true);
 
         size = n;
         domainMin = lut.DomainMin;
@@ -369,8 +371,17 @@ internal sealed unsafe class CubeLutGpuCache : IDisposable
         return true;
     }
 
+    private bool Fail(string path, long mtime, long len, string? problem, bool retry)
+    {
+        Clear();
+        failed.Set(path, mtime, len, retry);
+        Problem = problem;
+        return false;
+    }
+
     public void Clear()
     {
+        failed.Clear();
         D3D11Interop.SafeRelease(ref srv);
         D3D11Interop.SafeRelease(ref tex3d);
         size = 0;

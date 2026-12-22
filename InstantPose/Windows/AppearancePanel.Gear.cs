@@ -305,6 +305,8 @@ internal sealed partial class AppearancePanel
         if (session.PropSheets.Load() == null)
         {
             Ui.Hint("Reading the items...");
+            // The list's room, so the popup opens where the read list fits.
+            ImGui.Dummy(new Vector2(360 * scale, 320 * scale));
             ImGui.EndPopup();
             return;
         }

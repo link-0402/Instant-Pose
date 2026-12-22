@@ -40,6 +40,8 @@ internal static class NpcScenarios
         Scenarios.Run(RevertAfterApply);
         Scenarios.Run(SpawnFileMatchesApply);
         Scenarios.Run(SpawnNames);
+        Scenarios.Run(SheetsReadOffTheCaller);
+        Scenarios.Run(SheetReadStopped);
     }
 
     private const int You = 201;
@@ -604,5 +606,56 @@ internal static class NpcScenarios
         Check(second.Length == ActorNames.MaxLength && second.EndsWith(" 2", StringComparison.Ordinal), "cut further for its number, the number kept");
         var unnamed = NpcCatalog.Battle(new BattleNpcRow(77, 5, null, null))!;
         Check(NpcCatalog.SpawnName(unnamed.Label, []) == "B:0000077", "an unnamed NPC: its row label");
+    }
+
+    private static T? Finished<T>(SheetRead<T> sheets) where T : class
+    {
+        for (var i = 0; i < 500 && sheets.Ask() == null; i++)
+            Thread.Sleep(10);
+        return sheets.Done;
+    }
+
+    /// <summary>The sheets' read (<see cref="SheetRead{T}"/>): started by the first ask, on another thread, once; a read that throws gives a result too.</summary>
+    static void SheetsReadOffTheCaller()
+    {
+        using var gate = new ManualResetEventSlim();
+        var reads = 0;
+        var reader = 0;
+        using var sheets = new SheetRead<string>(_ =>
+        {
+            Interlocked.Increment(ref reads);
+            reader = Environment.CurrentManagedThreadId;
+            gate.Wait(500);
+            return "list";
+        }, error => error.Message);
+        Check(sheets.Done == null && reads == 0, "nothing is read before the first ask");
+        Check(sheets.Ask() == null && sheets.Ask() == null, "null while the lists are read");
+        gate.Set();
+        Check(Finished(sheets) == "list" && sheets.Ask() == "list" && reads == 1 && reader != Environment.CurrentManagedThreadId, "then the lists, read once on another thread");
+
+        using var failing = new SheetRead<string>(_ => throw new InvalidDataException("bad sheet"), error => error.Message);
+        Check(Finished(failing) == "bad sheet", "a read that throws ends with what is made of its error");
+    }
+
+    static void SheetReadStopped()
+    {
+        using var started = new ManualResetEventSlim();
+        var ended = false;
+        var sheets = new SheetRead<string>(stop =>
+        {
+            started.Set();
+            stop.WaitHandle.WaitOne(1000);
+            Thread.Sleep(50);
+            ended = stop.IsCancellationRequested;
+            return "part of it";
+        }, error => error.Message);
+        sheets.Ask();
+        started.Wait(5000);
+        sheets.Dispose();
+        Check(ended, "the dispose stops a read under way and waits for its end");
+        Check(sheets.Done == null && sheets.Ask() == null, "a read cut short is never given");
+        var unasked = new SheetRead<string>(_ => "list", error => error.Message);
+        unasked.Dispose();
+        Check(unasked.Ask() == null && unasked.Done == null, "nothing is read after the dispose");
     }
 }

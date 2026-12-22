@@ -96,6 +96,7 @@
     <Compile Include="..\InstantPose\Graphics\D3D11FullStateBackup.cs" Link="Plugin\Graphics\D3D11FullStateBackup.cs" />
     <Compile Include="..\InstantPose\Graphics\DepthLightingShaderSource.cs" Link="Plugin\Graphics\DepthLightingShaderSource.cs" />
     <Compile Include="..\InstantPose\Graphics\DepthLightingPass.cs" Link="Plugin\Graphics\DepthLightingPass.cs" />
+    <Compile Include="..\InstantPose\Graphics\FailedFile.cs" Link="Plugin\Graphics\FailedFile.cs" />
     <Compile Include="..\InstantPose\Graphics\BackdropImageLoader.cs" Link="Plugin\Graphics\BackdropImageLoader.cs" />
     <Compile Include="..\InstantPose\Graphics\DepthBackdropShaderSource.cs" Link="Plugin\Graphics\DepthBackdropShaderSource.cs" />
     <Compile Include="..\InstantPose\Graphics\DepthBackdropPass.cs" Link="Plugin\Graphics\DepthBackdropPass.cs" />
@@ -140,6 +141,7 @@
     <Compile Include="..\InstantPose\Game\HumanCmp.cs" Link="Plugin\HumanCmp.cs" />
     <Compile Include="..\InstantPose\Game\CustomizeMenus.cs" Link="Plugin\CustomizeMenus.cs" />
     <Compile Include="..\InstantPose\Game\NpcCatalog.cs" Link="Plugin\NpcCatalog.cs" />
+    <Compile Include="..\InstantPose\Game\SheetRead.cs" Link="Plugin\SheetRead.cs" />
     <Compile Include="..\InstantPose\Game\CharaFile.cs" Link="Plugin\CharaFile.cs" />
     <Compile Include="..\InstantPose\Game\ScenePlacement.cs" Link="Plugin\ScenePlacement.cs" />
     <Compile Include="..\InstantPose\Game\SceneNames.cs" Link="Plugin\SceneNames.cs" />

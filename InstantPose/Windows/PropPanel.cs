@@ -261,6 +261,8 @@ internal sealed class PropPanel(Configuration config, Action save, Action closeO
         if (session.PropSheets.Load() is not { } entries)
         {
             Ui.Hint("Loading the catalogue…");
+            // The list's room, so the popup opens where the read list fits.
+            ImGui.Dummy(new Vector2(360 * scale, 300 * scale));
             ImGui.EndPopup();
             return false;
         }

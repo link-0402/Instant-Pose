@@ -350,13 +350,13 @@ internal sealed class PoseSession : IDisposable
     /// <summary>The name the game's GPose target window shows: the Actors list's, or "Actor N" for a player with the hide setting on.</summary>
     public TargetNameHook TargetName { get; } = null!;
 
-    /// <summary>The prop catalog (weapon and tool models) and the stains, read once on the framework thread.</summary>
+    /// <summary>The prop catalog (weapon and tool models) and the stains, read once on a task.</summary>
     public PropSheets PropSheets { get; } = null!;
 
     /// <summary>The Appearance window's menus (CharaMakeType) and colours (<c>human.cmp</c>), read once on the framework thread.</summary>
     public CustomizeSheets CustomizeSheet { get; } = null!;
 
-    /// <summary>The Appearance window's NPC library (battle and event NPCs, mounts, minions, ornaments), read once on the framework thread.</summary>
+    /// <summary>The Appearance window's NPC library (battle and event NPCs, mounts, minions, ornaments), read once on a task.</summary>
     public NpcSheets NpcSheet { get; } = null!;
 
     /// <summary>The game calls that make, move, restain, hide and destroy props.</summary>
@@ -765,9 +765,7 @@ internal sealed class PoseSession : IDisposable
             Statuses.Step();
             StatusGame.Tick();
             StatusSheet.Tick();
-            PropSheets.Tick();
             CustomizeSheet.Tick();
-            NpcSheet.Tick();
             WeatherSheet.Tick();
             // In and out of GPose: a festival set waits here for the layout, the put back after GPose's end too.
             WorldBaseline.FestivalQueue.Step();
@@ -1236,6 +1234,9 @@ internal sealed class PoseSession : IDisposable
             Animations.RestoreAll();
         // An MCDF read under way stops first; its result is dropped, and the folder is emptied once our spawns are gone (below).
         mcdfStopping.Cancel();
+        // So does a read of the NPC or prop sheets: it runs the plugin's code.
+        NpcSheet?.Dispose();
+        PropSheets?.Dispose();
         // The camera first: a cutscene stopped and its hooks let go (the orbit hook too), then what a camera feature changed goes back while the
         // camera is still the baseline's.
         Cutscene?.Abort("the plugin unloads");
