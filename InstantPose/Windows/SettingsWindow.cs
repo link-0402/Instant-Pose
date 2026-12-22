@@ -310,7 +310,7 @@ internal sealed class SettingsWindow : ToolWindow
             }
         }
         var keep = heldKeep ?? autoSaver.Keep;
-        Ui.Label("Keep", "How many autosaves to keep. Older ones are deleted.");
+        Ui.Label("Keep", "How many autosaves to keep. Older ones go to the Recycle Bin.");
         ImGui.SetNextItemWidth(160 * scale);
         if (ImGui.SliderInt("##autosave-keep", ref keep, PoseAutoSaves.MinKeep, 200))
             heldKeep = keep;

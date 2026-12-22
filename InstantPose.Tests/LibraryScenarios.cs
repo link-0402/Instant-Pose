@@ -37,12 +37,18 @@ internal static class LibraryScenarios
         Scenarios.Run(AutoSaveFileNames);
         Scenarios.Run(AutoSavePruning);
         Scenarios.Run(AutoSaveKeepAndTestFolder);
+        Scenarios.Run(AutoSaveWhileDriven);
+        Scenarios.Run(AutoSaveAfterTheHoldLapsed);
+        Scenarios.Run(AutoSaveRecycles);
         Scenarios.Run(SavedKeysIgnoreBridgeFolders);
         Scenarios.Run(RaceFolderLabels);
         Scenarios.Run(RandomPoseRaceFolders);
     }
 
     static byte[] Json(string text, bool bom = false) => [.. bom ? new byte[] { 0xEF, 0xBB, 0xBF } : [], .. Encoding.UTF8.GetBytes(text)];
+
+    /// <summary>The autosave prune's discard here: a delete, so nothing lands in your Recycle Bin.</summary>
+    internal static void Delete(string folder) => Directory.Delete(folder, true);
 
     /// <summary>A folder in the temp folder for one scenario, deleted after it.</summary>
     static void InTemp(Action<string> run)
@@ -174,6 +180,10 @@ internal static class LibraryScenarios
         var gone = RecycleBin.MoveAsync(Path.Combine(Path.GetTempPath(), "InstantPoseLibrary-" + Guid.NewGuid().ToString("N"), "gone.pose"));
         Assertions.Check(((IAsyncResult)gone).AsyncWaitHandle.WaitOne(5000) && gone.Exception?.InnerException is FileNotFoundException,
             "library: a pose that is gone can't be moved to the Recycle Bin, and says so");
+        Exception? folder = null;
+        try { RecycleBin.MoveFolder(Path.Combine(Path.GetTempPath(), "InstantPoseLibrary-" + Guid.NewGuid().ToString("N"))); }
+        catch (Exception error) { folder = error; }
+        Assertions.Check(folder is DirectoryNotFoundException, "library: a folder that is gone can't be moved to the Recycle Bin, and says so");
     }
 
     static void EmbeddedImages() =>
@@ -523,7 +533,7 @@ internal static class LibraryScenarios
                     Directory.SetCreationTimeUtc(Path.Combine(root, name), DateTime.ParseExact(name, PoseAutoSaves.FolderFormat, System.Globalization.CultureInfo.InvariantCulture));
             }
             var file = new PoseFile("Instant", ImmutableDictionary<string, MotionTransform>.Empty.Add("j_kosi", MotionTransform.Identity));
-            var written = PoseAutoSaves.Write(root, new DateTime(2026, 3, 1, 12, 0, 0), [("Aya", file), ("Aya (2)", file)], 3);
+            var written = PoseAutoSaves.Write(root, new DateTime(2026, 3, 1, 12, 0, 0), [("Aya", file), ("Aya (2)", file)], 3, Delete);
             var left = Directory.EnumerateDirectories(root).Select(path => Path.GetFileName(path)).Order(StringComparer.Ordinal).ToArray();
             Assertions.Check(left.SequenceEqual(["2026-01-01-10-00-00", "2026-02-01-00-00-00", "2026-03-01-12-00-00", "2026-13-01-00-00-00", "My poses"]),
                 "autosave: a write keeps the newest N autosave folders, its own included, and leaves other folders alone");
@@ -531,23 +541,23 @@ internal static class LibraryScenarios
                              PoseAutoSaves.List(root) is [{ Poses: ["Aya (2).pose", "Aya.pose"] }, ..] &&
                              PoseFiles.Parse(File.ReadAllBytes(Path.Combine(written, "Aya.pose"))).Bones.ContainsKey("j_kosi"),
                 "autosave: each actor's pose is written whole in the new folder, which lists first");
-            PoseAutoSaves.Write(root, new DateTime(2026, 3, 1, 12, 0, 1), [("Aya", file)], null);
+            PoseAutoSaves.Write(root, new DateTime(2026, 3, 1, 12, 0, 1), [("Aya", file)], null, Delete);
             Assertions.Check(Directory.EnumerateDirectories(root).Count() == 6, "autosave: a write without a count (the Bridge tool's) prunes nothing");
-            var again = PoseAutoSaves.Write(root, new DateTime(2026, 3, 1, 12, 0, 1), [("Aya", file)], null);
+            var again = PoseAutoSaves.Write(root, new DateTime(2026, 3, 1, 12, 0, 1), [("Aya", file)], null, Delete);
             Assertions.Check(Path.GetFileName(again) == "2026-03-01-12-00-02", "autosave: two in one second (two game clients) get a folder each");
         });
         InTemp(root =>
         {
             var file = new PoseFile("Instant", ImmutableDictionary<string, MotionTransform>.Empty.Add("j_kosi", MotionTransform.Identity));
             foreach (var minute in new[] { 57, 58, 59 })
-                Dated(PoseAutoSaves.Write(root, new DateTime(2026, 10, 25, 2, minute, 0), [("Aya", file)], null), minute);
+                Dated(PoseAutoSaves.Write(root, new DateTime(2026, 10, 25, 2, minute, 0), [("Aya", file)], null, Delete), minute);
             // Summer time ended: the clock is back at 2:00.
-            var kept = Path.GetFileName(PoseAutoSaves.Write(root, new DateTime(2026, 10, 25, 2, 0, 0), [("Aya", file)], 2));
+            var kept = Path.GetFileName(PoseAutoSaves.Write(root, new DateTime(2026, 10, 25, 2, 0, 0), [("Aya", file)], 2, Delete));
             Assertions.Check(Directory.EnumerateDirectories(root).Select(path => Path.GetFileName(path)).Order(StringComparer.Ordinal).SequenceEqual([kept, "2026-10-25-02-59-00"]),
                 "autosave: with the clock gone back the newest is still the one just written, not the latest name");
             for (var n = 0; n < 3; n++)
                 Directory.CreateDirectory(Path.Combine(root, $"2026-10-26-10-00-0{n}"));
-            Assertions.Check(PoseAutoSaves.Prune(root, 2) == 1 && Directory.EnumerateDirectories(root).Count(path => Directory.EnumerateFiles(path, "*.pose").Any()) == 2,
+            Assertions.Check(PoseAutoSaves.Prune(root, 2, Delete) == 1 && Directory.EnumerateDirectories(root).Count(path => Directory.EnumerateFiles(path, "*.pose").Any()) == 2,
                 "autosave: folders without poses are counted by themselves and push no pose out");
             static void Dated(string folder, int minute) => Directory.SetCreationTimeUtc(folder, new DateTime(2026, 10, 25, 0, minute, 0, DateTimeKind.Utc));
         });
@@ -565,14 +575,129 @@ internal static class LibraryScenarios
             Assertions.Check(test == Path.Combine(temp, "AutoSaves-Test") && !test.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase),
                 "autosave: the Bridge tool's test folder sits beside the real one, never in it");
             var file = new PoseFile("Instant", ImmutableDictionary<string, MotionTransform>.Empty.Add("j_kosi", MotionTransform.Identity));
-            PoseAutoSaves.Write(root, new DateTime(2026, 1, 1, 0, 0, 0), [("Aya", file)], PoseAutoSaves.ClampKeep(0));
-            PoseAutoSaves.Write(root, new DateTime(2026, 1, 2, 0, 0, 0), [("Aya", file)], PoseAutoSaves.ClampKeep(0));
-            PoseAutoSaves.Write(test, new DateTime(2026, 1, 3, 0, 0, 0), [("Aya", file)], null);
+            PoseAutoSaves.Write(root, new DateTime(2026, 1, 1, 0, 0, 0), [("Aya", file)], PoseAutoSaves.ClampKeep(0), Delete);
+            PoseAutoSaves.Write(root, new DateTime(2026, 1, 2, 0, 0, 0), [("Aya", file)], PoseAutoSaves.ClampKeep(0), Delete);
+            PoseAutoSaves.Write(test, new DateTime(2026, 1, 3, 0, 0, 0), [("Aya", file)], null, Delete);
             Assertions.Check(PoseAutoSaves.List(root) is [{ Folder: var kept }] && kept.EndsWith("2026-01-02-00-00-00") &&
                              PoseAutoSaves.List(test).Count == 1,
                 "autosave: a keep of nothing still keeps the newest; a test save lands in the test folder and leaves the real one as it was");
         });
     }
+
+    static void AutoSaveWhileDriven() => InTemp(temp =>
+    {
+        var root = Path.Combine(temp, "AutoSaves");
+        var file = new PoseFile("Instant", ImmutableDictionary<string, MotionTransform>.Empty.Add("j_kosi", MotionTransform.Identity));
+        bool held = false, driven = true;
+        Exception? broken = null;
+        var failures = 0;
+        var testing = new AutoSaveTesting(() => held, () => broken != null ? throw broken : driven, _ => failures++);
+        var discarded = new List<string>();
+        var second = 0;
+        // Timed autosaves take the test's word for the folder too; Save now only for the prune.
+        string Save(bool now = false)
+        {
+            var (folder, keep) = PoseAutoSaves.Target(root, 2, !now && testing.Read(), testing.Read());
+            return PoseAutoSaves.Write(folder, new DateTime(2026, 12, 22, 17, 31, second++), [("Aya", file)], keep, path =>
+            {
+                discarded.Add(Path.GetFileName(path));
+                Delete(path);
+            });
+        }
+        string[] Own() => [.. PoseAutoSaves.List(root).Select(save => Path.GetFileName(save.Folder))];
+        foreach (var name in new[] { "2026-01-01-00-00-00", "2026-01-02-00-00-00" })
+        {
+            Make(root, Path.Combine(name, "x.pose"));
+            Directory.SetCreationTimeUtc(Path.Combine(root, name), DateTime.ParseExact(name, PoseAutoSaves.FolderFormat, System.Globalization.CultureInfo.InvariantCulture));
+        }
+
+        var written = new[] { Save(), Save(), Save() };
+        Assertions.Check(written.All(path => Path.GetDirectoryName(path) == PoseAutoSaves.TestRoot(root)) && discarded.Count == 0 &&
+                         Own().SequenceEqual(["2026-01-02-00-00-00", "2026-01-01-00-00-00"]) && PoseAutoSaves.List(PoseAutoSaves.TestRoot(root)).Count == 3,
+            "autosave: with the settings not held but XIV Bridge driving, it goes to the test folder and prunes nothing, there or in yours");
+        testing.Ended();
+        (held, driven) = (true, false);
+        Assertions.Check(testing.Read(), "autosave: the settings held are a test, whatever XIV Bridge says");
+        testing.Ended();
+        held = false;
+        Assertions.Check(Path.GetDirectoryName(Save()) == root && discarded.SequenceEqual(["2026-01-01-00-00-00"]) &&
+                         Own().SequenceEqual(["2026-12-22-17-31-03", "2026-01-02-00-00-00"]),
+            "autosave: not held and not driven, it goes to your folder and the oldest past the kept count goes");
+        broken = new InvalidOperationException("no such gate");
+        Assertions.Check(!testing.Read() && !testing.Read() && failures == 1 && Path.GetDirectoryName(Save()) == root,
+            "autosave: a XIV Bridge that can't be asked counts as not driving, said once");
+        held = true;
+        Assertions.Check(testing.Read(), "autosave: the settings held are a test with XIV Bridge's IPC broken too");
+        var (own, gone) = (Own(), discarded.Count);
+        var saved = Save(now: true);
+        Assertions.Check(Path.GetDirectoryName(saved) == root && discarded.Count == gone && Own().Length == own.Length + 1 && own.All(Own().Contains),
+            "autosave: Save now in a test's GPose visit still goes to your folder, and prunes nothing");
+        testing.Ended();
+        held = false;
+        Save(now: true);
+        Assertions.Check(Own().Length == 2, "autosave: Save now in a visit of your own prunes to the kept count");
+    });
+
+    static void AutoSaveAfterTheHoldLapsed()
+    {
+        bool held = false, driven = true;
+        var asked = 0;
+        var testing = new AutoSaveTesting(() => held, () =>
+        {
+            asked++;
+            return driven;
+        }, _ => { });
+        testing.Watch(0);
+        driven = false;
+        Assertions.Check(testing.Read() && testing.Read(), "autosave: a test seen as GPose starts keeps the visit's autosaves in the test folder after its hold lapses");
+        testing.Ended();
+        Assertions.Check(!testing.Read(), "autosave: the next GPose visit, with no test, is yours again");
+
+        testing.Ended();
+        asked = 0;
+        for (var now = 0L; now < 2 * AutoSaveTesting.CheckMilliseconds; now += 16)
+            testing.Watch(now);
+        Assertions.Check(asked == 2, "autosave: XIV Bridge is asked every few seconds, not every frame");
+        driven = true;
+        testing.Watch(3 * AutoSaveTesting.CheckMilliseconds);
+        driven = false;
+        Assertions.Check(testing.Read(), "autosave: a test that came and went between two autosaves still counts");
+
+        testing.Ended();
+        held = true;
+        testing.Watch(0);
+        held = false;
+        Assertions.Check(testing.Read(), "autosave: the settings released mid-visit keep it a test's too");
+    }
+
+    static void AutoSaveRecycles() => InTemp(temp =>
+    {
+        var root = Path.Combine(temp, "AutoSaves");
+        var bin = Directory.CreateDirectory(Path.Combine(temp, "Bin")).FullName;
+        var failures = new List<Exception>();
+        string Folder(string name)
+        {
+            Make(root, Path.Combine(name, "a.pose"));
+            Make(root, Path.Combine(name, "b.pose"));
+            return Path.Combine(root, name);
+        }
+        void Works(string folder) => PoseAutoSaves.Discard(folder, path => Directory.Move(path, Path.Combine(bin, Path.GetFileName(path))), failures.Add);
+        void Fails(string folder) => PoseAutoSaves.Discard(folder, _ => throw new IOException("no bin"), failures.Add);
+
+        var first = Folder("2026-01-01-00-00-00");
+        Folder("2026-01-02-00-00-00");
+        Directory.SetCreationTimeUtc(first, new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc));
+        Assertions.Check(PoseAutoSaves.Prune(root, 1, Works) == 1 && !Directory.Exists(first) && failures.Count == 0 &&
+                         Directory.EnumerateFiles(Path.Combine(bin, "2026-01-01-00-00-00")).Count() == 2,
+            "autosave prune: an old autosave goes to the bin whole");
+        var third = Folder("2026-01-03-00-00-00");
+        Directory.SetCreationTimeUtc(third, new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc));
+        using (File.Open(Path.Combine(third, "b.pose"), FileMode.Open, FileAccess.Read, FileShare.Read))
+            Assertions.Check(PoseAutoSaves.Prune(root, 1, Fails) == 0 && Directory.EnumerateFiles(third).Count() == 2 && failures.Count == 0,
+                "autosave prune: one with a file in use stays whole for the next prune");
+        Assertions.Check(PoseAutoSaves.Prune(root, 1, Fails) == 1 && !Directory.Exists(third) && failures is [IOException { Message: "no bin" }],
+            "autosave prune: one the bin won't take is deleted, and why is said, so the kept count holds");
+    });
 
     static void SavedKeysIgnoreBridgeFolders() => InTemp(temp =>
     {

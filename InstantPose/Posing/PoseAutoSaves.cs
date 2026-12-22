@@ -6,7 +6,7 @@ namespace InstantPose.Posing;
 /// <summary>
 /// The pose autosave's files (p2-map section 6, after Brio's <c>Game/Core/AutoSaveService.cs</c>, its per-actor poses only): a folder
 /// per autosave named for its time, <c>yyyy-MM-dd-HH-mm-ss</c>, holding one .pose per actor named safely, and the whole scene as
-/// <see cref="SceneFile"/> beside them (p8-map decision 7); the newest kept, the rest deleted. Only folders named that way are ever deleted.
+/// <see cref="SceneFile"/> beside them (p8-map decision 7); the newest kept, the rest moved to the Recycle Bin. Only folders named that way ever go.
 /// File names never hold a game name (decision 9): an actor's pose is named for its rename, else "Actor N". No game access: the offline
 /// tests compile this file.
 /// </summary>
@@ -35,6 +35,14 @@ internal static class PoseAutoSaves
         root = Path.TrimEndingDirectorySeparator(root);
         return Path.Combine(Path.GetDirectoryName(root) ?? root, Path.GetFileName(root) + "-Test");
     }
+
+    /// <summary>
+    /// Where an autosave goes and how many folders are kept there: a test's (<paramref name="test"/>) go to <see cref="TestRoot"/> and prune
+    /// nothing, any other's go to <paramref name="root"/>, pruned to <paramref name="keep"/> unless a test drove this GPose visit
+    /// (<paramref name="visited"/>: Save now, which a test may have clicked).
+    /// </summary>
+    public static (string Folder, int? Keep) Target(string root, int keep, bool test, bool visited) =>
+        test ? (TestRoot(root), null) : (root, visited ? null : keep);
 
     public static string FolderName(DateTime time) => time.ToString(FolderFormat, CultureInfo.InvariantCulture);
 
@@ -92,43 +100,66 @@ internal static class PoseAutoSaves
     public static List<string> Pruned(IEnumerable<string> names, int keep, Func<string, DateTime>? made = null) =>
         [.. names.Where(IsFolderName).OrderByDescending(name => made?.Invoke(name) ?? default).ThenByDescending(name => name, StringComparer.Ordinal).Skip(Math.Max(0, keep))];
 
-    /// <summary>Deletes the autosave folders in <paramref name="root"/> past the newest <paramref name="keep"/> with poses and as many with only a scene; how many went.</summary>
-    public static int Prune(string root, int keep)
+    /// <summary>
+    /// Takes the autosave folder <paramref name="folder"/> away with <paramref name="recycle"/> (<see cref="RecycleBin.MoveFolder"/>). When that
+    /// fails <paramref name="failed"/> is told why and the folder is deleted, unless a file in it is in use: then it throws and the folder stays whole.
+    /// </summary>
+    public static void Discard(string folder, Action<string> recycle, Action<Exception> failed)
+    {
+        try
+        {
+            recycle(folder);
+        }
+        catch (Exception error)
+        {
+            // The shell has no error of its own for a file in use, and a delete would take the others before it stopped at that one.
+            foreach (var file in Directory.EnumerateFiles(folder, "*", SearchOption.AllDirectories))
+                File.Open(file, FileMode.Open, FileAccess.Read, FileShare.None).Dispose();
+            failed(error);
+            Directory.Delete(folder, true);
+        }
+    }
+
+    /// <summary>
+    /// Takes away (<paramref name="discard"/>) the autosave folders in <paramref name="root"/> past the newest <paramref name="keep"/> with poses
+    /// and as many with only a scene; how many went.
+    /// </summary>
+    public static int Prune(string root, int keep, Action<string> discard)
     {
         if (!Directory.Exists(root))
             return 0;
-        var deleted = 0;
+        var gone = 0;
         // Those with poses and those with a scene alone each on their own count: an evening on the lights never pushes a pose out.
         var kinds = Directory.EnumerateDirectories(root).ToLookup(path => Directory.EnumerateFiles(path, "*" + PoseFiles.Extension).Any(), path => Path.GetFileName(path));
         foreach (var name in kinds.SelectMany(kind => Pruned(kind, keep, name => Directory.GetCreationTimeUtc(Path.Combine(root, name)))))
         {
             try
             {
-                Directory.Delete(Path.Combine(root, name), true);
-                deleted++;
+                discard(Path.Combine(root, name));
+                gone++;
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException)
             {
                 // In use: the next autosave tries again.
             }
         }
-        return deleted;
+        return gone;
     }
 
     /// <summary>
     /// Writes each pose (its file name, from <see cref="FileName"/>, and its file) into the folder for <paramref name="time"/> in
-    /// <paramref name="root"/>, whole (<see cref="PoseFiles.Save"/>), then prunes to the newest <paramref name="keep"/> unless it is null.
-    /// The folder written.
+    /// <paramref name="root"/>, whole (<see cref="PoseFiles.Save"/>), then prunes to the newest <paramref name="keep"/> with
+    /// <paramref name="discard"/> unless it is null. The folder written.
     /// </summary>
-    public static string Write(string root, DateTime time, IReadOnlyList<(string Name, PoseFile File)> poses, int? keep) =>
-        Write(root, time, poses, keep, null, out _);
+    public static string Write(string root, DateTime time, IReadOnlyList<(string Name, PoseFile File)> poses, int? keep, Action<string> discard) =>
+        Write(root, time, poses, keep, discard, null, out _);
 
     /// <summary>
-    /// <see cref="Write(string, DateTime, IReadOnlyList{ValueTuple{string, PoseFile}}, int?)"/>, with <paramref name="scene"/> (when there is
+    /// <see cref="Write(string, DateTime, IReadOnlyList{ValueTuple{string, PoseFile}}, int?, Action{string})"/>, with <paramref name="scene"/> (when there is
     /// one) written whole beside the poses as <see cref="SceneFile"/> (<see cref="SceneFiles.Save"/>) before the prune. A scene that can't be
     /// written leaves the poses written; why in <paramref name="sceneProblem"/>. With no poses either it throws, leaving no folder and pruning nothing.
     /// </summary>
-    public static string Write(string root, DateTime time, IReadOnlyList<(string Name, PoseFile File)> poses, int? keep, SceneRecord? scene, out string? sceneProblem)
+    public static string Write(string root, DateTime time, IReadOnlyList<(string Name, PoseFile File)> poses, int? keep, Action<string> discard, SceneRecord? scene, out string? sceneProblem)
     {
         // A folder of its own: another game client may have saved in the same second.
         while (Directory.Exists(Path.Combine(root, FolderName(time))))
@@ -144,7 +175,7 @@ internal static class PoseAutoSaves
             throw new IOException(sceneProblem);
         }
         if (keep is { } count)
-            Prune(root, count);
+            Prune(root, count, discard);
         return folder;
     }
 
@@ -188,4 +219,55 @@ internal sealed class AutoSaveMarks
     public void Forget(int objectIndex) => saved.Remove(objectIndex);
 
     public void Clear() => saved.Clear();
+}
+
+/// <summary>
+/// Whether a test drove this GPose visit: it held the settings (<paramref name="held"/>), or XIV Bridge said a client drives the game
+/// (<paramref name="driven"/>, its IPC). Once seen it stays so until GPose ends (<see cref="Ended"/>), as the bridge's hold lapses when a test
+/// idles, its poses still on the actors. An IPC that throws counts as not driven; <paramref name="failed"/> hears of the first only. Pure.
+/// </summary>
+internal sealed class AutoSaveTesting(Func<bool> held, Func<bool> driven, Action<Exception> failed)
+{
+    /// <summary>Milliseconds between <see cref="Watch"/>'s checks, far below the two minutes the bridge's hold lasts.</summary>
+    public const long CheckMilliseconds = 5000;
+
+    private bool seen;
+    private bool told;
+    private long? asked;
+
+    /// <summary>Each tick in GPose: asks as the visit starts and every <see cref="CheckMilliseconds"/>, for a test that comes and goes between two autosaves.</summary>
+    public void Watch(long now)
+    {
+        if (seen || asked is { } last && now - last < CheckMilliseconds)
+            return;
+        asked = now;
+        Read();
+    }
+
+    /// <summary>Asks now, as an autosave starts.</summary>
+    public bool Read() => seen = seen || Ask();
+
+    /// <summary>GPose ended: the next visit starts afresh.</summary>
+    public void Ended()
+    {
+        seen = false;
+        asked = null;
+    }
+
+    private bool Ask()
+    {
+        if (held())
+            return true;
+        try
+        {
+            return driven();
+        }
+        catch (Exception error)
+        {
+            if (!told)
+                failed(error);
+            told = true;
+            return false;
+        }
+    }
 }
