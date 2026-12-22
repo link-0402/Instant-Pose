@@ -256,6 +256,9 @@ internal sealed class SceneSync(ISceneGame game, ISceneStates states, Func<long>
         /// </summary>
         public bool Owed;
 
+        /// <summary>The seq of a value from a member still here that a snapshot lacked: whoever sent it is given until the next one to send it again.</summary>
+        public long LackedSeq;
+
         /// <summary>An actor of yours (your own spawn): another player's value or delete of it is never taken.</summary>
         public bool Own;
 
@@ -1374,8 +1377,8 @@ internal sealed class SceneSync(ISceneGame game, ISceneStates states, Func<long>
             Problem = "The lobby's scene couldn't be read: its snapshot is damaged.";
             return;
         }
-        // The lobby's seq of each object it names.
-        var mentioned = new Dictionary<Guid, long>();
+        // The lobby's seq of each object it names, and whether it is there (not deleted).
+        var mentioned = new Dictionary<Guid, (long Seq, bool Live)>();
         // Counted once and kept up: a count for each object would hold the game up for seconds on the longest snapshot.
         var theirs = entries.Values.Where(entry => entry.Theirs && Live(entry)).CountBy(entry => entry.Kind).ToDictionary();
         foreach (var item in objects.OfType<JsonObject>())
@@ -1388,7 +1391,7 @@ internal sealed class SceneSync(ISceneGame game, ISceneStates states, Func<long>
                 !(entries.TryGetValue(id, out var known) && (known.Own || known.Kind != kind)))
             {
                 Sweep(id, owner, seq, members);
-                mentioned[id] = seq;
+                mentioned[id] = (seq, true);
                 continue;
             }
             if (entries.TryGetValue(id, out var entry) && entry.Kind != kind)
@@ -1396,7 +1399,7 @@ internal sealed class SceneSync(ISceneGame game, ISceneStates states, Func<long>
             if (entry is { Own: true })
             {
                 // An actor of yours: the lobby's value of it is never taken (an id renewed since deletes it on the next read).
-                mentioned[id] = seq;
+                mentioned[id] = (seq, !deleted);
                 continue;
             }
             if (!deleted && !Taken(entry, kind, theirs))
@@ -1406,7 +1409,7 @@ internal sealed class SceneSync(ISceneGame game, ISceneStates states, Func<long>
                 entries[id] = entry = new Entry(id, kind, members.Contains(owner) ? owner : controller) { Gone = true, Theirs = true };
             else if (members.Contains(owner))
                 entry.Owner = owner;
-            mentioned[id] = seq;
+            mentioned[id] = (seq, !deleted);
             // Another member's spawn held over a lost connection: the lobby still has it (a delete of it goes as any delete).
             entry.Held = entry.Expired = false;
             var before = Live(entry);
@@ -1451,19 +1454,21 @@ internal sealed class SceneSync(ISceneGame game, ISceneStates states, Func<long>
     /// <summary>
     /// What the lobby lacks of what is here, by a snapshot whose maker had heard everything up to <paramref name="to"/>: a value or a delete from
     /// before that which the lobby has older, or not at all, never reached it (or was dropped there). Whoever sent it sends it again, anyone who
-    /// holds it once they left, so everyone ends on it. Another member's actor only its maker sends: one the lobby doesn't have goes here unless
+    /// holds it once they left, so everyone ends on it. Should the one who sent it still not have by the next snapshot, they have nothing to send
+    /// (their delete of it was lost too, or they forgot it): an object the lobby hasn't got goes here then, anything else is handed on from here.
+    /// Another member's actor only its maker sends: one the lobby doesn't have goes here unless
     /// its maker confirms it within <see cref="ConfirmGrace"/>.
     /// </summary>
-    private void Settle(Dictionary<Guid, long> lobbys, long to, ICollection<int> members)
+    private void Settle(Dictionary<Guid, (long Seq, bool Live)> lobbys, long to, ICollection<int> members)
     {
         foreach (var entry in entries.Values)
         {
             var (record, at) = Newest(entry);
             if (entry.Unacked > 0 || at > to)
                 continue;
-            var known = lobbys.TryGetValue(entry.Id, out var seq);
+            var known = lobbys.TryGetValue(entry.Id, out var there);
             // The lobby's value of an actor of yours isn't taken: yours goes out over it.
-            if (known && (seq == at || seq > at && !entry.Own))
+            if (known && (there.Seq == at || there.Seq > at && !entry.Own))
                 continue;
             if (entry is { Kind: SceneKind.Actor, Own: false })
             {
@@ -1471,9 +1476,19 @@ internal sealed class SceneSync(ISceneGame game, ISceneStates states, Func<long>
                     entry.Held = true;
                 continue;
             }
+            // A delete the lobby never heard of, of something it hasn't got.
+            if (!known && record == null)
+                continue;
             var sender = Awaits(entry) ? entry.PendingSender : entry.Sender;
-            if ((sender == you || !members.Contains(sender)) && (known || record != null))
+            if (sender == you || !members.Contains(sender))
                 entry.Owed = true;
+            else if (entry.LackedSeq != at)
+                entry.LackedSeq = at;
+            else if (record == null || there.Live)
+                entry.Owed = true;
+            else
+                // Just above the value it ends: whatever is sent of it from now on is newer.
+                Offer(entry, null, at + 1, 0);
         }
     }
 

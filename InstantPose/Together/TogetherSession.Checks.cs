@@ -8,13 +8,17 @@ namespace InstantPose.Together;
 /// should be; a member's check has the controller say its own once more, since the member may have changed the scene too. The relay keeps the
 /// frames in order, so a number that differs here means something is missing here: the actor's owner is asked for all of it
 /// (<see cref="AgainPayload"/>), or the controller for a snapshot, again at growing waits until the numbers agree. An actor no longer yours
-/// (GPose ended) can't be sent again: the check lists it as one with no clip, statuses or look left, which ends them here. A lobby where nothing
-/// changes sends nothing. What was changed here by hand on another member's actor is put back the same way, at most once a second for each.
+/// (GPose ended) can't be sent again: the check lists it as one with no clip, statuses or look left, which ends them here. The last check goes
+/// twice more (<see cref="CheckRepeats"/>), should a member have lost that one too; then a lobby where nothing changes sends nothing. What was
+/// changed here by hand on another member's actor is put back the same way, at most once a second for each.
 /// </summary>
 internal sealed partial class TogetherSession
 {
     /// <summary>How long after your last change a check goes, and how long into a run of changes with no pause one goes anyway, in milliseconds.</summary>
     public const long CheckQuiet = 2000, CheckLongest = 10_000;
+
+    /// <summary>How long after a check it is said again while nothing changed, once each, in milliseconds.</summary>
+    private static readonly long[] CheckRepeats = [10_000, 60_000];
 
     /// <summary>How long after something missing was asked for it is asked for again, and the longest that wait grows to, in milliseconds.</summary>
     public const long MissingWait = 5000, MissingLongest = 600_000;
@@ -36,6 +40,9 @@ internal sealed partial class TogetherSession
     private long? changedSince;
     private long changedAt, sceneLookAt;
     private bool sceneOwed;
+    // How often your last check was said again, and when it went.
+    private int repeats = CheckRepeats.Length;
+    private long checkedAt;
     // The controller's word on the scene not yet found true here and when it is next looked at, how often a snapshot was asked for over it, and
     // when one is next.
     private SceneSum? sceneThere;
@@ -81,10 +88,12 @@ internal sealed partial class TogetherSession
         {
             // Nobody to hear it: a newcomer's hello makes one due.
             changedSince = null;
+            repeats = CheckRepeats.Length;
             return;
         }
         var since = changedSince;
-        if (since is { } first ? now - changedAt < CheckQuiet && now - first < CheckLongest : !sceneOwed || now < sceneLookAt)
+        var again = since == null && repeats < CheckRepeats.Length && now - checkedAt >= CheckRepeats[repeats];
+        if (since is { } first ? now - changedAt < CheckQuiet && now - first < CheckLongest : !(sceneOwed || again) || now < sceneLookAt)
             return;
         sceneLookAt = now + 1000;
         var sum = IsController ? scene?.Sum(HeardTo) : null;
@@ -93,6 +102,8 @@ internal sealed partial class TogetherSession
         if (owed && (since is not { } began || now - began < CheckLongest))
             return;
         changedSince = null;
+        repeats = since != null ? 0 : again ? repeats + 1 : repeats;
+        checkedAt = now;
         sceneOwed = owed;
         var owned = feed.OwnedIds.ToHashSet();
         var actors = owned.Where(mine.Has).Take(TogetherCodec.MaxCheckActors).ToDictionary(id => id, mine.Of);
@@ -256,6 +267,7 @@ internal sealed partial class TogetherSession
         putBack.Clear();
         heard = 0;
         changedSince = null;
+        repeats = CheckRepeats.Length;
         sceneOwed = false;
         sceneThere = null;
         sceneTries = 0;

@@ -89,8 +89,11 @@ internal sealed class ChangeFeed : IDisposable
     /// <summary>How often a playing actor's playback and edits go out again unchanged, in milliseconds, and how soon after a play the first does.</summary>
     public const long AnimBeat = 2000, FirstAnimBeat = 500;
 
-    /// <summary>How often an actor standing still is looked at for a pose that changed with no gesture, in milliseconds.</summary>
-    public const long DriftEvery = 1000;
+    /// <summary>
+    /// How often an actor standing still is looked at for a pose that changed with no gesture, and the longest it waits between two sends when it
+    /// keeps changing (each waits twice as long as the one before), in milliseconds.
+    /// </summary>
+    public const long DriftEvery = 1000, DriftLongest = 10_000;
 
     /// <summary>What two looks may differ by and still be one pose: a millimetre, half a degree (its half angle's cosine), a thousandth of scale.</summary>
     private const float NearPosition = 0.001f, NearTurn = 0.99999f, NearScale = 0.001f;
@@ -159,6 +162,9 @@ internal sealed class ChangeFeed : IDisposable
         /// <summary>The pose at the last look at it standing still (<see cref="Drift"/>), and when that was.</summary>
         public IReadOnlyDictionary<string, MotionTransform>? Looked;
         public long LookedAt = long.MinValue / 2;
+
+        /// <summary>When it was last sent for a pose that changed with no gesture, and how long the next one waits.</summary>
+        public long DriftedAt = long.MinValue / 2, DriftWait;
     }
 
     public ChangeFeed(PoseGestures gestures, ActorTransforms transforms, PoseCaptures captures, ITogetherGame game, SyncIds ids,
@@ -395,10 +401,16 @@ internal sealed class ChangeFeed : IDisposable
         actor.Looked = pose;
         if (!held)
             return;
-        if (!Near(actor.Sent, pose))
+        var posed = !Near(actor.Sent, pose);
+        var placed = actor.SentModel is { } told && game.ModelNow(objectIndex) is { } model && !model.IsApproximately(told);
+        // One that never stays for long (a gaze after the camera) goes less and less often; one that stayed a while starts over.
+        if (!posed && !placed || now - actor.DriftedAt < actor.DriftWait)
+            return;
+        actor.DriftWait = now - actor.DriftedAt < 3 * DriftLongest ? Math.Clamp(actor.DriftWait * 2, DriftEvery, DriftLongest) : DriftEvery;
+        actor.DriftedAt = now;
+        if (posed)
             AskFull(actor, false);
-        if (actor.SentModel is { } told && game.ModelNow(objectIndex) is { } model && !model.IsApproximately(told))
-            actor.Model = true;
+        actor.Model |= placed;
     }
 
     /// <summary>Whether every bone of <paramref name="pose"/> is where <paramref name="other"/> has it.</summary>

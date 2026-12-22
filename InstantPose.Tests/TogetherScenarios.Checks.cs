@@ -21,6 +21,9 @@ internal static partial class TogetherScenarios
         Scenarios.Run(SumsFollowFrames);
         Scenarios.Run(SceneSumRules);
         Scenarios.Run(CheckQuietLobby);
+        Scenarios.Run(LostCheckSaidAgain);
+        Scenarios.Run(AllDroppedAtOnce);
+        Scenarios.Run(UnwritableChangeAlone);
         Scenarios.Run(MissedActorFramesSentAgain);
         Scenarios.Run(RefusedFrameSentAgain);
         Scenarios.Run(RefusedLookReachesAll);
@@ -28,6 +31,8 @@ internal static partial class TogetherScenarios
         Scenarios.Run(MissedSceneRepaired);
         Scenarios.Run(ControllerMissedRepaired);
         Scenarios.Run(SenderGoneStillRepaired);
+        Scenarios.Run(SenderHasNothingToSend);
+        Scenarios.Run(SenderCannotSend);
         Scenarios.Run(CrossedStateRepaired);
         Scenarios.Run(OwedOutOfGPose);
         Scenarios.Run(OwedOverDropAndGPose);
@@ -37,6 +42,7 @@ internal static partial class TogetherScenarios
         Scenarios.Run(HandChangePutBack);
         Scenarios.Run(LateActorSentWhole);
         Scenarios.Run(StillActorDrift);
+        Scenarios.Run(RestlessActorBounded);
         Scenarios.Run(EveryoneConverges);
     }
 
@@ -150,9 +156,64 @@ internal static partial class TogetherScenarios
                          players.All(player => players.All(other => other == player || player.Session.InStep(other.Session.You) == true)),
             "nothing lost: everyone finds the others' actors and the scene in step, nothing asked for");
         Assertions.Check(players[1].Session.SceneInStep == true, "the controller's word on the scene was heard");
+        Tick(players, 1400);
         var before = players.Sum(player => player.Wire!.Data + player.Wire.Checks);
+        Assertions.Check(players.Sum(player => player.Wire!.Checks) <= 20, $"the last checks said again and no more ({players.Sum(player => player.Wire!.Checks)})");
         Tick(players, 1200);
         Assertions.Check(players.Sum(player => player.Wire!.Data + player.Wire.Checks) == before, "two minutes with no change: nobody sends anything");
+        foreach (var player in players)
+            player.Session.Dispose();
+    }
+
+    /// <summary>The last change and the check after it both dropped by Bea, with nothing changing afterwards: the check said again finds it.</summary>
+    static void LostCheckSaidAgain()
+    {
+        var players = SceneLobby(2);
+        var (a, b) = (players[0], players[1]);
+        Tick(players, 50);
+        b.Wire!.Miss = _ => true;
+        a.Rig().AddLight();
+        Tick(players, 40);
+        b.Wire.Miss = null;
+        Assertions.Check(SceneText(a) != SceneText(b) && b.Session.SceneInStep == true, "Bea hears neither the light nor the check: she can't know");
+        Tick(players, 120);
+        Assertions.Check(SceneText(a) == SceneText(b) && b.Session.SceneInStep == true, "ten seconds later Ada says it again, and the light comes");
+        foreach (var player in players)
+            player.Session.Dispose();
+    }
+
+    /// <summary>Every member's connection lost in the same moment, a light changed meanwhile: back together, the same scene and told so.</summary>
+    static void AllDroppedAtOnce()
+    {
+        Player? first = null;
+        var relay = new LoopbackRelay(() => Epoch + (first?.Now ?? 0));
+        var players = SceneLobby(3, relay);
+        first = players[0];
+        players[0].Rig().AddLight();
+        Tick(players, 60);
+        foreach (var player in players)
+            DropWire(relay, player);
+        players[1].Rig().AddLight();
+        Tick(players, 300);
+        Assertions.Check(players.All(player => player.Session.State == TogetherState.Joined && SceneText(player) == SceneText(first)) &&
+                         players.Where(player => !player.Session.IsController).All(player => player.Session.SceneInStep == true),
+            "all back, with both lights, and the controller's word on the scene heard");
+        foreach (var player in players)
+            player.Session.Dispose();
+    }
+
+    /// <summary>A pose holding a number JSON has no word for is left out alone: what is due with it goes.</summary>
+    static void UnwritableChangeAlone()
+    {
+        var players = SceneLobby(2);
+        var (a, b) = (players[0], players[1]);
+        Tick(players, 50);
+        var answered = -5L;
+        a.Session.Send(new ModelPayload(a.Character, new ActorTransform(new Vector3(float.NaN, 0, 0), Quaternion.Identity, Vector3.One)), sent: seq => answered = seq);
+        a.Rig().AddLight();
+        Tick(players, 40);
+        Assertions.Check(answered == 0 && a.Session.Problem?.Contains("can't be sent") == true && SceneText(a) == SceneText(b) && b.Session.InStep(a.Session.You) == true,
+            "a value that can't be written is said and left out; the light with it arrives, and nobody asks for ever");
         foreach (var player in players)
             player.Session.Dispose();
     }
@@ -415,6 +476,45 @@ internal static partial class TogetherScenarios
             player.Session.Dispose();
     }
 
+    /// <summary>A light the controller never heard of, and its delete that Cid missed: Bea, who made and deleted it, has nothing to send again.</summary>
+    static void SenderHasNothingToSend()
+    {
+        var players = SceneLobby(3);
+        var (a, b, c) = (players[0], players[1], players[2]);
+        Tick(players, 50);
+        a.Wire!.Miss = kind => kind == "light";
+        var light = b.Rig().AddLight();
+        Tick(players, 5);
+        c.Wire!.Miss = kind => kind == "light";
+        b.Rig().Lights.Delete(light);
+        Tick(players, 5);
+        a.Wire.Miss = c.Wire.Miss = null;
+        Assertions.Check(a.Rig().Lights.Views.Count == 0 && b.Rig().Lights.Views.Count == 0 && c.Rig().Lights.Views.Count == 1, "only Cid still shows it");
+        Tick(players, 150);
+        Assertions.Check(players.All(player => player.Rig().Lights.Views.Count == 0) && c.Session.SceneInStep == true, "it goes there too, and comes back nowhere");
+        foreach (var player in players)
+            player.Session.Dispose();
+    }
+
+    /// <summary>A delete the controller missed, while the relay refuses whatever Bea, who sent it, sends of lights: Cid hands it on.</summary>
+    static void SenderCannotSend()
+    {
+        var players = SceneLobby(3);
+        var (a, b, c) = (players[0], players[1], players[2]);
+        var light = b.Rig().AddLight();
+        Tick(players, 50);
+        a.Wire!.Miss = kind => kind == "light";
+        b.Rig().Lights.Delete(light);
+        Tick(players, 5);
+        a.Wire.Miss = null;
+        b.Wire!.Refuse = kind => kind == "light";
+        Assertions.Check(a.Rig().Lights.Views.Count == 1 && c.Rig().Lights.Views.Count == 0, "Ada still shows the light Bea deleted");
+        Tick(players, 150);
+        Assertions.Check(players.All(player => player.Rig().Lights.Views.Count == 0) && c.Session.SceneInStep == true, "Cid, who heard the delete, hands it on");
+        foreach (var player in players)
+            player.Session.Dispose();
+    }
+
     /// <summary>A state sent by a controller while the role moves away is refused by everyone, though its relay seq is the highest: the new controller's word stands.</summary>
     static void CrossedStateRepaired()
     {
@@ -463,10 +563,11 @@ internal static partial class TogetherScenarios
         Assertions.Check(a.Rig().Lights.Views.Count == 2 && c.Rig().Lights.Views.Count == 0, "Bea gone, Cid out of GPose with her second light still waiting to be made: Cid hands it on");
         c.Rig().StartGPose();
         Tick([a, c], 20);
-        var sent = a.Wire.Data + a.Wire.Checks + c.Wire!.Data + c.Wire.Checks;
         Assertions.Check(SceneText(a) == SceneText(c) && c.Session.SceneInStep == true, "and shows the same once back");
+        Tick([a, c], 1400);
+        var sent = a.Wire.Data + a.Wire.Checks + c.Wire!.Data + c.Wire.Checks;
         Tick([a, c], 600);
-        Assertions.Check(a.Wire.Data + a.Wire.Checks + c.Wire.Data + c.Wire.Checks - sent <= 4, "then nothing more is sent");
+        Assertions.Check(a.Wire.Data + a.Wire.Checks + c.Wire.Data + c.Wire.Checks == sent, "then nothing more is sent");
         foreach (var player in players)
             player.Session.Dispose();
     }
@@ -657,6 +758,28 @@ internal static partial class TogetherScenarios
         b.Session.Dispose();
     }
 
+    /// <summary>A frozen actor something keeps turning, stopping for a moment each time (a gaze after the camera): sent now and then, not at every stop.</summary>
+    static void RestlessActorBounded()
+    {
+        var relay = new LoopbackRelay(() => Epoch);
+        var (a, b) = (new Player(relay, "Ada", 1), new Player(relay, "Bea", 2));
+        SeeEachOther(a, b);
+        var players = Lobby(relay, a, b);
+        a.Game.MotionFrozen.Add(You);
+        Tick(players, 60);
+        var sent = a.Wire!.Data;
+        for (var stop = 0; stop < 60; stop++)
+        {
+            a.Bases[You] = PoseFixture.Model(PoseFixture.Locals(300 + stop));
+            Tick(players, 25);
+        }
+        Assertions.Check(a.Wire.Data - sent is >= 8 and <= 20, $"60 stops in two and a half minutes: {a.Wire.Data - sent} poses sent");
+        Tick(players, 120);
+        Assertions.Check(PoseDifference(a, b, Other) == null, "at rest: Bea has the last one within ten seconds");
+        a.Session.Dispose();
+        b.Session.Dispose();
+    }
+
     /// <summary>
     /// Four members posing, moving, lighting and switching the scene at random for 40 s while one frame in five goes missing on its way to each of
     /// them, one in ten is refused by the relay, applies fail for a while, the role moves, connections drop and GPose is left and entered; then the
@@ -668,9 +791,12 @@ internal static partial class TogetherScenarios
         for (var seed = 1; seed <= 24; seed++)
         {
             var random = new Random(seed);
-            var relay = new LoopbackRelay(() => Epoch);
+            // Its time runs, as the real one's: a lobby everyone dropped from at once goes on above the seqs they hold.
+            Player? first = null;
+            var relay = new LoopbackRelay(() => Epoch + (first?.Now ?? 0));
             var names = new[] { "Ada", "Bea", "Cid", "Dee" };
             Player[] players = [.. names.Select((name, i) => new Player(relay, name, i + 1, scene: true))];
+            first = players[0];
             SeeEachOther(players);
             Lobby(relay, players);
             Tick(players, 30);
@@ -678,8 +804,8 @@ internal static partial class TogetherScenarios
             {
                 if (player.Wire is not { } wire)
                     return;
-                // A connection loses nothing itself: what a member drops as it arrives is a change it can't take then, never a hello or a check.
-                wire.Miss = on ? kind => kind is not ("hello" or "check") && random.Next(5) == 0 : null;
+                // The checks and what is asked for over them go missing too; a hello, said once, is held to arrive.
+                wire.Miss = on ? kind => kind != "hello" && random.Next(5) == 0 : null;
                 wire.Refuse = on ? kind => kind != "hello" && random.Next(10) == 0 : null;
             }
             for (var round = 0; round < 400; round++)
@@ -766,7 +892,7 @@ internal static partial class TogetherScenarios
             }
             worst = Math.Max(worst, seconds);
             Assertions.Check(Apart() == null, $"seed {seed}: everyone ends on the same poses, places, lights and void mode ({Apart() ?? $"after {seconds} s"})");
-            Tick(players, 700);
+            Tick(players, 1500);
             var sent = players.Sum(player => player.Wire!.Data + player.Wire.Checks);
             Tick(players, 600);
             Assertions.Check(players.Sum(player => player.Wire!.Data + player.Wire.Checks) == sent, $"seed {seed}: and then nobody sends anything");

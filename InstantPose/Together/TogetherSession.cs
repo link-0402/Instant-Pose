@@ -461,8 +461,18 @@ internal sealed partial class TogetherSession(Func<string, ITransport> connect, 
             sent?.Invoke(0);
             return;
         }
-        var bytes = TogetherCodec.Encode(payload);
-
+        byte[] bytes;
+        try
+        {
+            bytes = TogetherCodec.Encode(payload);
+        }
+        catch (ArgumentException)
+        {
+            // A number JSON can't hold: nobody could take it, and what goes out after it still does.
+            Problem = $"A {payload.Kind} change held a value that can't be sent.";
+            sent?.Invoke(0);
+            return;
+        }
         var sealedPayload = crypto.Seal(bytes);
         var reference = ++lastRef;
         // The whole frame must stay within the relay's limit; the feed splits poses well below it, the scene its snapshots.
