@@ -95,6 +95,13 @@ internal static class RedrawHoldScenarios
             Start(Base);
         }
 
+        public void ReadPlace(LookActor actor, HeldState into)
+        {
+            Read(actor, into);
+            if (into.Body == HeldBody.Final)
+                into.Body = HeldBody.Drawn;
+        }
+
         public void Read(LookActor actor, HeldState into)
         {
             into.Body = Live.Body;
@@ -250,8 +257,12 @@ internal static class RedrawHoldScenarios
         game.Live.Body = HeldBody.Final;
         Tick(game, hold, 20);
         Assertions.Check(!hold.Restoring(You) && game.Live.Position == Spot + Heels && game.Live.Offset == Vector3.Zero, "it stays up after the pose is back, the offset left to Simple Heels");
+        (game.Live.Position, game.Live.Rotation) = (Spot, Quaternion.Identity);
+        hold.StepLate();
+        Assertions.Check(game.Live.Position == Spot + Heels && game.Live.Rotation == turned, "put on its spot by the game after the tick: back in the same frame");
         game.Gone();
         Tick(game, hold, 2);
+        hold.StepLate();
         game.Back();
         Tick(game, hold, 20);
         Assertions.Check(game.Live.Position == Spot + Heels, "redrawn again before Simple Heels came: still at the first height");
@@ -261,6 +272,7 @@ internal static class RedrawHoldScenarios
         var calls = game.Calls.Count(call => call == "place");
         game.Live.Position = Spot;
         Tick(game, hold, 2);
+        hold.StepLate();
         Assertions.Check(game.Calls.Count(call => call == "place") == calls, "from then on the place is the game's again");
 
         var (flat, barefoot) = Standing(Idle);
@@ -276,6 +288,7 @@ internal static class RedrawHoldScenarios
         Tick(game, hold);
         game.Live.ObjectPosition = new Vector3(9, 0, 9);
         game.Back();
+        hold.StepLate();
         Tick(game, hold, 8);
         Assertions.Check(game.Live.Position == new Vector3(9, 0, 9) && game.Live.Offset == Vector3.Zero, "an actor moved meanwhile stays where it was moved");
         Assertions.Check(Near(game.Time(), 1.7f), "and still has its pose");

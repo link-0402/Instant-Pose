@@ -205,7 +205,9 @@ internal sealed unsafe partial class AnimationPlayer(ActorTracker tracker, Func<
             try
             {
                 var size = AnimationFit.PartialSize(character, 0);
-                switch (AnimationRules.Redraw(true, session.Released, size != null, AnimationRules.BodyChanged(session.Size, size)))
+                // Not before the game started the actor's own base on the new body: started over the clip, it stayed on a frozen actor (measured).
+                var back = size != null && (!session.Released || AnimationFit.BodyFinal(character));
+                switch (AnimationRules.Redraw(true, session.Released, back, AnimationRules.BodyChanged(session.Size, size)))
                 {
                     case RedrawStep.Release:
                         Release(character, session, size != null);

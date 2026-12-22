@@ -103,6 +103,41 @@ internal sealed unsafe class ModelTransformService : IDisposable
         }
     }
 
+    /// <summary>
+    /// Every frame after the game's own update, before it is rendered: an override the game took off in this frame goes back on, as it does in the frame it
+    /// shows a redrawn body (one frame at the original place, measured). Only on a body <see cref="Tick"/> has seen, which keeps the originals.
+    /// </summary>
+    public void Late()
+    {
+        if (!gposing() || store.Count == 0)
+            return;
+        foreach (var objectIndex in store.Actors)
+        {
+            var actor = tracker.Find(objectIndex);
+            var body = actor != null ? Body(actor, out _) : null;
+            if (body == null || !written.TryGetValue(objectIndex, out var last) || last.DrawObject != (nint)body)
+                continue;
+            var value = store.Get(objectIndex)!.Value.Value;
+            if (ReadFrom(body) == value)
+                continue;
+            (body->DrawObject.Object.Position, body->DrawObject.Object.Rotation, body->DrawObject.Object.Scale) = (value.Position, value.Rotation, value.Scale);
+            CarrySkeleton(body);
+            Reapplied++;
+        }
+    }
+
+    /// <summary>
+    /// The body's place on the skeleton the game renders it from; the game copies it there itself, but earlier in the frame than <see cref="Late"/>. Not the
+    /// size: the skeleton's has the character's height in it.
+    /// </summary>
+    public static void CarrySkeleton(CharacterBase* body)
+    {
+        if (body->Skeleton == null)
+            return;
+        var place = &body->DrawObject.Object;
+        (body->Skeleton->Transform.Position, body->Skeleton->Transform.Rotation) = (place->Position, place->Rotation);
+    }
+
     /// <summary>Takes every override away and writes the originals back now, as when GPose ends or the plugin unloads.</summary>
     public void RestoreAll()
     {

@@ -26,34 +26,44 @@ internal sealed unsafe class RedrawHoldGame(ActorTracker tracker, ActorTransform
     public void Read(LookActor actor, HeldState into)
     {
         into.Clips.Clear();
-        into.Body = HeldBody.Gone;
-        var character = CharacterAt(actor, out var tracked);
-        if (character == null)
+        if (ReadPlace(actor, into, out var tracked) is var character && character == null)
             return;
-        into.ObjectPosition = character->GameObject.Position;
-        into.ObjectRotation = character->GameObject.Rotation;
-        into.Offset = character->GameObject.DrawOffset;
-        into.Overridden = transforms.Get(actor.ObjectIndex) != null;
         var ids = character->Timeline.TimelineSequencer.TimelineIds;
         for (var slot = 0; slot < HeldState.Slots; slot++)
             into.Timelines[slot] = ids[slot];
         var playing = animations.Playing(tracked!);
         into.Play = new HeldPlay(playing?.Body ?? 0, playing?.Overlay ?? 0, playing?.Plays ?? 0, animations.Starting(tracked!));
 
-        into.Body = HeldBody.None;
+        if (into.Body == HeldBody.None || !AnimationFit.BodyFinal(character) || AnimationFit.PartialSize(character, 0) is not { } size)
+            return;
         var body = ActorPose.ResolveSlot(character, SkeletonSlot.Body);
-        if (body == null)
-            return;
-        into.Body = HeldBody.Drawn;
-        into.Identity = ((nint)body, (nint)body->Skeleton);
-        into.Position = body->DrawObject.Object.Position;
-        into.Rotation = body->DrawObject.Object.Rotation;
-        if (!AnimationFit.BodyFinal(character) || AnimationFit.PartialSize(character, 0) is not { } size)
-            return;
         var raceSex = body->GetModelType() == CharacterBase.ModelType.Human ? ((Human*)body)->RaceSexId : (ushort)0;
         into.Kind = (size.Bones, size.Floats, raceSex);
         ReadClips(body, into.Clips);
         into.Body = HeldBody.Final;
+    }
+
+    public void ReadPlace(LookActor actor, HeldState into) => ReadPlace(actor, into, out _);
+
+    private Character* ReadPlace(LookActor actor, HeldState into, out ActorPose? tracked)
+    {
+        into.Body = HeldBody.Gone;
+        var character = CharacterAt(actor, out tracked);
+        if (character == null)
+            return null;
+        into.ObjectPosition = character->GameObject.Position;
+        into.ObjectRotation = character->GameObject.Rotation;
+        into.Offset = character->GameObject.DrawOffset;
+        into.Overridden = transforms.Get(actor.ObjectIndex) != null;
+        into.Body = HeldBody.None;
+        var body = ActorPose.ResolveSlot(character, SkeletonSlot.Body);
+        if (body == null)
+            return character;
+        into.Body = HeldBody.Drawn;
+        into.Identity = ((nint)body, (nint)body->Skeleton);
+        into.Position = body->DrawObject.Object.Position;
+        into.Rotation = body->DrawObject.Object.Rotation;
+        return character;
     }
 
     public void SetPlace(LookActor actor, Vector3 position, Quaternion rotation)
@@ -63,6 +73,7 @@ internal sealed unsafe class RedrawHoldGame(ActorTracker tracker, ActorTransform
             return;
         body->DrawObject.Object.Position = position;
         body->DrawObject.Object.Rotation = rotation;
+        ModelTransformService.CarrySkeleton(body);
     }
 
     public bool PlayTimeline(LookActor actor, ushort timeline)

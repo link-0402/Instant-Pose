@@ -71,7 +71,10 @@ internal interface IRedrawHoldGame
     /// <summary>Reads the actor's body into <paramref name="into"/>, <see cref="HeldState.Body"/> included.</summary>
     void Read(LookActor actor, HeldState into);
 
-    /// <summary>Writes where the body is drawn.</summary>
+    /// <summary>Reads only where the actor and its body are: <see cref="HeldState.Body"/> as Gone, None or Drawn, the places, the offset, Overridden.</summary>
+    void ReadPlace(LookActor actor, HeldState into);
+
+    /// <summary>Writes where the body is drawn, this frame too.</summary>
     void SetPlace(LookActor actor, Vector3 position, Quaternion rotation);
 
     /// <summary>Starts a timeline in its slot; false when its file has bones the actor's skeleton lacks, or the actor is gone.</summary>
@@ -89,8 +92,8 @@ internal interface IRedrawHoldGame
 /// last one was, until the height is set again: only the drawn place is written, since Simple Heels takes an offset it finds for the actor's own
 /// and adds its height to it. Once the body's animation is there the timelines it lost are started again (one tick), then each clip is moved to the
 /// time it had: on a frozen actor that gives the pose back exactly, a playing one goes on from there. Let go of: the place when the actor was moved
-/// or another height came, the clips when the Animation window plays something meanwhile, everything when no whole body comes back. What the Animation window plays is started by it alone, through its skeleton checks. No game access: the offline tests compile
-/// this file. Framework thread only.
+/// or another height came, the clips when the Animation window plays something meanwhile, everything when no whole body comes back. What the Animation
+/// window plays is started by it alone, through its skeleton checks. No game access: the offline tests compile this file. Framework thread only.
 /// </summary>
 /// <param name="milliseconds">A clock.</param>
 /// <param name="skip">Whether the actor isn't held yet: a spawn being set up the first time, whose redraws are its spawner's. Not asked again once it was.</param>
@@ -119,6 +122,7 @@ internal sealed class RedrawHold(IRedrawHoldGame game, Func<long> milliseconds, 
     private const float SamePlace = 1e-4f;
 
     private readonly Dictionary<int, Hold> holds = [];
+    private readonly HeldState late = new();
 
     /// <summary>Where the last body was drawn, and the actor's own spot and draw offset then.</summary>
     private readonly record struct DrawnPlace(Vector3 ObjectPosition, float ObjectRotation, Vector3 Offset, Vector3 Position, Quaternion Rotation);
@@ -170,6 +174,24 @@ internal sealed class RedrawHold(IRedrawHoldGame game, Func<long> milliseconds, 
             hold.Ready = hold.Ready || skip?.Invoke(actor) != true;
             if (hold.Ready)
                 Step(hold);
+        }
+    }
+
+    /// <summary>
+    /// Every frame after the game's own update, before it is rendered: the game puts the body back on the actor's spot in the frame it shows it, and again
+    /// as it starts another clip, which was one frame at the wrong place (measured).
+    /// </summary>
+    public void StepLate()
+    {
+        if (!game.InGPose)
+            return;
+        foreach (var hold in holds.Values)
+        {
+            if (hold.Place is not { } place)
+                continue;
+            game.ReadPlace(hold.Actor, late);
+            if (late.Body == HeldBody.Drawn && Holds(place, late) && (late.Position != place.Position || late.Rotation != place.Rotation))
+                game.SetPlace(hold.Actor, place.Position, place.Rotation);
         }
     }
 
@@ -263,8 +285,7 @@ internal sealed class RedrawHold(IRedrawHoldGame game, Func<long> milliseconds, 
         if (hold.Place is not { } place)
             return;
         var now = hold.Now;
-        if (now.Overridden || Vector3.Distance(place.ObjectPosition, now.ObjectPosition) > SamePlace || MathF.Abs(place.ObjectRotation - now.ObjectRotation) > SamePlace ||
-            now.Offset != Vector3.Zero && now.Offset != place.Offset)
+        if (!Holds(place, now))
         {
             hold.Place = null;
             return;
@@ -283,6 +304,11 @@ internal sealed class RedrawHold(IRedrawHoldGame game, Func<long> milliseconds, 
         if (now.Position != position || now.Rotation != place.Rotation)
             game.SetPlace(hold.Actor, position, place.Rotation);
     }
+
+    /// <summary>Whether the place still is the actor's: not moved, by no actor transform either, and no other height set.</summary>
+    private static bool Holds(DrawnPlace place, HeldState now) =>
+        !now.Overridden && Vector3.Distance(place.ObjectPosition, now.ObjectPosition) <= SamePlace && MathF.Abs(place.ObjectRotation - now.ObjectRotation) <= SamePlace &&
+        (now.Offset == Vector3.Zero || now.Offset == place.Offset);
 
     private void Clips(Hold hold)
     {

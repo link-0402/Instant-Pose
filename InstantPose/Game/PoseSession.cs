@@ -731,8 +731,15 @@ internal sealed class PoseSession : IDisposable
     /// <summary>Runs in the <c>UpdateBonePhysics</c> detour after the game's function, inside its try.</summary>
     private void AfterBonePhysics()
     {
-        if (GPose.IsGPosing)
-            Writer.Write();
+        if (!GPose.IsGPosing)
+            return;
+        if (Environment.CurrentManagedThreadId == HookStatus.FrameworkThreadId)
+        {
+            // Before the bones: what follows a bone reads the body's place.
+            RedrawHold.StepLate();
+            Models.Late();
+        }
+        Writer.Write();
     }
 
     private void OnUpdate(IFramework _)
