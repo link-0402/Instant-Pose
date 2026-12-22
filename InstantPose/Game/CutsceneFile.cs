@@ -28,8 +28,8 @@ internal sealed class CutscenePath(IReadOnlyList<CutsceneKey> keys)
 /// Keyframes are 1/30 s apart (Brio's <c>CutsceneManager.FRAME_STEP</c>, 33.33 ms), the first at 0. A file is exactly 8 + 32 N bytes; the
 /// sample measured for the P5 map (14 728 bytes) has N = 460 and 460 records. Brio's reader loops N - 1 times and so drops the last keyframe,
 /// checks nothing against the file's length and leaves its stream open; this one reads all N, refuses a file whose length isn't the header's,
-/// a value that isn't finite and a rotation of length 0 (each with its reason), normalises the rotations and closes the file. No game access:
-/// the offline tests compile this file.
+/// a value that isn't finite, a rotation of length 0 or one too large to normalise (each with its reason), normalises the rotations and closes
+/// the file. No game access: the offline tests compile this file.
 /// </summary>
 internal static class XcpReader
 {
@@ -62,8 +62,8 @@ internal static class XcpReader
             var position = new Vector3(Field(record, 0), Field(record, 1), Field(record, 2));
             var rotation = new Quaternion(Field(record, 3), Field(record, 4), Field(record, 5), Field(record, 6));
             var fov = Field(record, 7);
-            if (!CameraMaths.Finite(position) || !float.IsFinite(rotation.X) || !float.IsFinite(rotation.Y) || !float.IsFinite(rotation.Z) ||
-                !float.IsFinite(rotation.W) || !float.IsFinite(fov))
+            // The squared length is finite only when each part is and normalising it can't overflow.
+            if (!CameraMaths.Finite(position) || !float.IsFinite(rotation.LengthSquared()) || !float.IsFinite(fov))
                 return (null, $"Keyframe {i} has an invalid value.");
             if (!(rotation.LengthSquared() > 1e-12f))
                 return (null, $"Keyframe {i} has a rotation of length 0.");
@@ -201,6 +201,16 @@ internal static class CutsceneMaths
     {
         var (position, rotation) = Place(key, settings, origin);
         return View(position, rotation);
+    }
+
+    /// <summary>Whether every cell is finite: a keyframe's finite position can still overflow once scaled and turned.</summary>
+    public static bool Finite(Matrix4x4 view)
+    {
+        for (var row = 0; row < 4; row++)
+            for (var column = 0; column < 4; column++)
+                if (!float.IsFinite(view[row, column]))
+                    return false;
+        return true;
     }
 
     /// <summary>

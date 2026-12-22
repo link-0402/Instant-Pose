@@ -38,6 +38,7 @@ internal static class CutsceneScenarios
         Scenarios.Run(GPoseEndRestores);
         Scenarios.Run(PlayRefusals);
         Scenarios.Run(CameraChangedEnds);
+        Scenarios.Run(InvalidViewEnds);
         Scenarios.Run(FoVOff);
         Scenarios.Run(KeyBindings);
     }
@@ -153,6 +154,7 @@ internal static class CutsceneScenarios
         Refused(Xcp([new CutsceneKey(new Vector3(float.NaN, 0, 0), Quaternion.Identity, 0.7f)]), "invalid value", "a position that isn't a number");
         Refused(Xcp([new CutsceneKey(Vector3.Zero, Quaternion.Identity, float.PositiveInfinity)]), "invalid value", "an infinite FoV");
         Refused(Xcp([new CutsceneKey(Vector3.Zero, new Quaternion(0, 0, 0, 0), 0.7f)]), "length 0", "a rotation of length 0");
+        Refused(Xcp([new CutsceneKey(Vector3.Zero, new Quaternion(1e30f, 0, 0, 1), 0.7f)]), "invalid value", "a rotation too large to normalise");
     }
 
     static void ReaderClosesFile()
@@ -418,6 +420,30 @@ internal static class CutsceneScenarios
         player.Tick(Frame);
         Assertions.Check(player.State == CutsceneState.Stopped && player.Note == CameraControl.OtherCamera && !hooks.SceneViewOn, "changed: another camera ends it");
         Assertions.Check(game.Writes.All(write => write.Camera == GPoseCamera), "changed: nothing written to the other camera");
+    }
+
+    /// <summary>Finite values that overflow once turned or scaled: the frame is never handed over, playback ends and the FoV goes back.</summary>
+    static void InvalidViewEnds()
+    {
+        var (game, baseline, hooks, control, player) = Fixture();
+        var far = XcpReader.Read(Xcp([Keys(1)[0], new CutsceneKey(new Vector3(3e38f), Quaternion.Identity, 0.9f)])).Path!;
+        player.Load(far, "far.xcp");
+        var turned = new CutsceneBase(new Vector3(10, 0, 5), Quaternion.CreateFromAxisAngle(Vector3.UnitY, MathF.PI / 4));
+        Assertions.Check(player.Play(turned) == null && !Near(game.Cameras[GPoseCamera].Zoom, Found.Zoom), "invalid view: the keyframe before it plays, its FoV on");
+        var view = player.View!;
+        var shown = view.Frame;
+        player.Tick(Frame);
+        Assertions.Check(view.Frame == shown, "invalid view: never handed to the hook");
+        Assertions.Check(player.State == CutsceneState.Stopped && player.Note == CutscenePlayer.InvalidView && !hooks.SceneViewOn && control.Cutscene == null,
+            $"invalid view: playback ends, saying why ({player.State}, {player.Note})");
+        Assertions.Check(game.Cameras[GPoseCamera].Zoom == Found.Zoom && (baseline.Touched & CameraFields.Zoom) == 0, "invalid view: the FoV offset back as playback found it");
+        Assertions.Check(player.Seek(Frame, turned) == CutscenePlayer.InvalidView && player.State == CutsceneState.Stopped && !hooks.SceneViewOn, "invalid view: a seek there from stopped is refused");
+
+        var (_, _, hooks2, _, scaled) = Fixture();
+        scaled.Play(Origin);
+        scaled.SetSettings(scaled.Settings with { Scale = new Vector3(float.MaxValue), Offset = new Vector3(float.MaxValue) });
+        scaled.Tick(Frame);
+        Assertions.Check(scaled.State == CutsceneState.Stopped && scaled.Note == CutscenePlayer.InvalidView && !hooks2.SceneViewOn, "invalid view: a scale and offset that overflow end it too");
     }
 
     static void FoVOff()

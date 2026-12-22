@@ -27,6 +27,7 @@ internal sealed class CutscenePlayer(CameraControl control)
     public const string NotPlaying = "No cutscene is playing.";
     public const string NoBase = "Pick an actor to play the cutscene on, or target one in GPose.";
     public const string Ended = "Played to the end.";
+    public const string InvalidView = "Stopped: the camera's position is invalid here. Check the file, Scale and Offset.";
 
     private CutsceneView? view;
     // The end was shown this tick; the next one stops.
@@ -167,14 +168,23 @@ internal sealed class CutscenePlayer(CameraControl control)
         return Publish();
     }
 
-    /// <summary>The frame at the time now handed to the control; a refusal (the camera changed) ends playback without a write. The refusal, or null.</summary>
+    /// <summary>
+    /// The frame at the time now handed to the control; a refusal (the camera changed) ends playback without a write, a view that isn't finite
+    /// ends it as a stop does, never handed over. The refusal, or null.
+    /// </summary>
     private string? Publish()
     {
         if (Path is not { } path || Base is not { } origin || view == null)
             return null;
         var time = CutsceneMaths.Wrap(Time, path.Duration, Settings.Loop);
         var key = CutsceneMaths.Sample(path, time);
-        if (control.CutsceneFrame(new CutsceneFrame(CutsceneMaths.View(key, Settings, origin), time), Settings.FoV ? key.FoV : null) is not { } why)
+        var shown = CutsceneMaths.View(key, Settings, origin);
+        if (!CutsceneMaths.Finite(shown))
+        {
+            End(true, InvalidView);
+            return InvalidView;
+        }
+        if (control.CutsceneFrame(new CutsceneFrame(shown, time), Settings.FoV ? key.FoV : null) is not { } why)
             return null;
         End(false, why);
         return why;
