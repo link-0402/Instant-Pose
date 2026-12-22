@@ -310,6 +310,10 @@
     <Compile Include="..\InstantPose\Posing\Contact\ContactDrags.cs" Link="Plugin\Contact\ContactDrags.cs" />
     <!-- H3's Place on body (PlaceOnBodyScenarios.cs). -->
     <Compile Include="..\InstantPose\Posing\Contact\BodyPlace.cs" Link="Plugin\Contact\BodyPlace.cs" />
+    <Compile Include="..\InstantPose\Posing\Contact\BodyPlaces.cs" Link="Plugin\Contact\BodyPlaces.cs" />
+    <Compile Include="..\InstantPose\Posing\Contact\SurfacePeople.cs" Link="Plugin\Contact\SurfacePeople.cs" />
+    <!-- The library's own maker of model files, for people made up in BodyPlacesScenarios.cs. -->
+    <Compile Include="..\LinkIk\LinkIk.Tests\MadeFiles.cs" Link="Support\MadeFiles.cs" />
     <!-- The hand inside body hint (ArmSurfaceScenarios.cs) and the limbs kept out of bodies (KeepOutScenarios.cs). -->
     <Compile Include="..\InstantPose\Posing\Contact\LimbGuard.cs" Link="Plugin\Contact\LimbGuard.cs" />
     <Compile Include="..\InstantPose\Posing\Contact\HandInside.cs" Link="Plugin\Contact\HandInside.cs" />

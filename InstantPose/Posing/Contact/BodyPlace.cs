@@ -1,12 +1,14 @@
 using System.Numerics;
 using InstantPose.Camera;
+using LinkIk;
 
 namespace InstantPose.Posing.Contact;
 
 /// <summary>
 /// The body region a spot lies in, by the bone with the most weight there, as Posegraph's "Place on body part" names its pick: head, neck,
 /// chest, stomach, back, hips, tail, and with their side shoulder, upper arm, forearm, hand, thigh, knee, shin and foot. A chest or stomach spot
-/// met from behind is the back. Pure; the offline tests compile this file.
+/// met from behind is the back. On a person the library read its labels name the region, in the same words, and tell a breast, a butt cheek, the
+/// groin, an ear and a skirt apart from what is round them. Pure; the offline tests compile this file.
 /// </summary>
 internal static class BodyRegions
 {
@@ -58,12 +60,50 @@ internal static class BodyRegions
         return null;
     }
 
+    /// <summary>
+    /// The region of a spot whose nearest vertex is <paramref name="vertex"/> of a person's body: the library's label for it, the bone's region where
+    /// that says no more (the torso, whose back is told by the way the spot faces now). A breast, the butt and the groin are named on a grown body
+    /// alone (<see cref="SurfacePerson.Grown"/>), a breast on a woman's.
+    /// </summary>
+    public static string? Of(SurfacePerson person, int vertex, string bone, bool behind = false)
+    {
+        var (area, side) = (person.Body.Areas[vertex], person.Body.Sides[vertex]);
+        var sided = side switch { BodySide.Left => "Left ", BodySide.Right => "Right ", _ => null };
+        return area switch
+        {
+            BodyArea.Head or BodyArea.Hair => "Head",
+            BodyArea.Ear => Named("Ear", sided),
+            BodyArea.Neck => "Neck",
+            BodyArea.Collar or BodyArea.Shoulder => Named("Shoulder", sided),
+            BodyArea.UpperArm => Named("Upper arm", sided),
+            BodyArea.Forearm => Named("Forearm", sided),
+            BodyArea.Hand => Named("Hand", sided),
+            BodyArea.Breast => person.HasBreasts && sided != null ? Named("Breast", sided) : "Chest",
+            BodyArea.Hips => "Hips",
+            BodyArea.Butt => !person.Grown ? "Hips" : sided != null ? Named("Butt cheek", sided) : "Butt",
+            BodyArea.Groin => person.Grown ? "Groin" : "Hips",
+            BodyArea.Thigh => Named("Thigh", sided),
+            BodyArea.Knee => Named("Knee", sided),
+            BodyArea.Shin => Named("Shin", sided),
+            BodyArea.Foot => Named("Foot", sided),
+            BodyArea.Tail => "Tail",
+            BodyArea.Skirt => "Skirt",
+            _ => Of(bone, behind) ?? area switch
+            {
+                BodyArea.Chest => behind ? "Back" : "Chest",
+                BodyArea.Belly => behind ? "Back" : "Stomach",
+                BodyArea.Back => "Back",
+                _ => null,
+            },
+        };
+    }
+
     private static string Named(string region, string? side) => side == null ? region : side + char.ToLowerInvariant(region[0]) + region[1..];
 }
 
 /// <summary>
 /// A spot picked on a body for Place on body: where it is and the normal over the patch around it (world), whose it is (object index), the bone
-/// with the most weight there, and its region (<see cref="BodyRegions"/>, null when the bone names none).
+/// with the most weight there, and its region (<see cref="BodyRegions"/>, null when nothing names one), or its name in <see cref="BodyPlaces"/>.
 /// </summary>
 internal readonly record struct PlaceSpot(Vector3 Point, Vector3 Normal, int Actor, string Bone, string? Region)
 {
@@ -129,6 +169,7 @@ internal static class BodyPlace
     public const string Reading = "Reading the bodies…";
     public const string Unread = "Couldn't read the bodies. Click Place on body to try again.";
     public const string Cancelled = "Place on body cancelled.";
+    public const string NoPlaces = "No places found on this actor near the hand.";
     public const string LightsTook = "Place on body stopped: the light pick took the view.";
     public const string PlacesTook = "Place on body stopped: placing in the view took over.";
     public const string Failed = "Place on body failed, so nothing changed.";
@@ -218,41 +259,46 @@ internal static class BodyPlace
     /// <summary>
     /// The spot the ray from <paramref name="origin"/> along <paramref name="direction"/> picks (world): the first face it meets from the front
     /// (one met from behind, a sleeve's inside, is passed through), taken onto the outer layer within <see cref="OuterReach"/>, with its patch
-    /// normal; null when it meets no body. <paramref name="facing"/> gives an actor's facing in the world, which tells its back.
+    /// normal; null when it meets no body. <paramref name="facing"/> gives an actor's facing in the world, which tells its back;
+    /// <paramref name="people"/>, the people the library read there, name the region by its labels.
     /// </summary>
-    public static PlaceSpot? Pick(BodySurface surface, Vector3 origin, Vector3 direction, Func<int, Vector3?>? facing = null)
+    public static PlaceSpot? Pick(BodySurface surface, Vector3 origin, Vector3 direction, Func<int, Vector3?>? facing = null, SurfacePeople? people = null) =>
+        direction.LengthSquared() > 1e-12f && Front(surface, origin, Vector3.Normalize(direction), RayReach) is { } hit && Outer(surface, hit) is { } at
+            ? Spot(surface, at, facing, people)
+            : null;
+
+    /// <summary>
+    /// The first face a ray along <paramref name="direction"/> (a unit) meets from the front within <paramref name="reach"/> metres, of
+    /// <paramref name="actor"/>'s body alone when given; null when there is none.
+    /// </summary>
+    public static SurfacePoint? Front(BodySurface surface, Vector3 origin, Vector3 direction, float reach, int? actor = null)
     {
-        if (!(direction.LengthSquared() > 1e-12f))
-            return null;
-        direction = Vector3.Normalize(direction);
-        var left = RayReach;
-        for (var i = 0; i < 16 && left > 0; i++)
+        for (var i = 0; i < 16 && reach > 0; i++)
         {
-            if (surface.Raycast(origin, direction, left) is not { } hit)
+            if (surface.Raycast(origin, direction, reach) is not { } hit)
                 return null;
-            if (Vector3.Dot(surface.FaceNormal(hit.Triangle), direction) < 0)
-                return Spot(surface, hit, facing);
+            if (Vector3.Dot(surface.FaceNormal(hit.Triangle), direction) < 0 && (actor == null || hit.Actor == actor))
+                return hit;
             var step = hit.Distance + 1e-4f;
-            (origin, left) = (origin + direction * step, left - step);
+            (origin, reach) = (origin + direction * step, reach - step);
         }
         return null;
     }
 
     /// <summary>The outer layer's spot nearest <paramref name="point"/> (world) within <paramref name="max"/> metres, as <see cref="Pick"/> gives it; null when there is none.</summary>
-    public static PlaceSpot? Near(BodySurface surface, Vector3 point, float max, Func<int, Vector3?>? facing = null) =>
-        surface.Closest(point, max) is { } spot ? Spot(surface, spot, facing) : null;
+    public static PlaceSpot? Near(BodySurface surface, Vector3 point, float max, Func<int, Vector3?>? facing = null, SurfacePeople? people = null) =>
+        surface.Closest(point, max) is { } at ? Spot(surface, at, facing, people) : null;
 
-    private static PlaceSpot? Spot(BodySurface surface, SurfacePoint at, Func<int, Vector3?>? facing)
+    /// <summary>The spot itself on the outer layer, else the outer layer's nearest within <see cref="OuterReach"/>, or null.</summary>
+    public static SurfacePoint? Outer(BodySurface surface, SurfacePoint at) => surface.IsOuter(at.Triangle) ? at : surface.Closest(at.Point, OuterReach);
+
+    /// <summary>A spot of the outer layer with its patch normal and its region.</summary>
+    public static PlaceSpot Spot(BodySurface surface, SurfacePoint at, Func<int, Vector3?>? facing, SurfacePeople? people)
     {
-        if (!surface.IsOuter(at.Triangle))
-        {
-            if (surface.Closest(at.Point, OuterReach) is not { } outer)
-                return null;
-            at = outer;
-        }
         var normal = surface.PatchNormal(at, ContactSurface.PatchRadius);
         var behind = facing?.Invoke(at.Actor) is { } forward && Vector3.Dot(normal, forward) < 0;
-        return new PlaceSpot(at.Point, normal, at.Actor, at.Bone, BodyRegions.Of(at.Bone, behind));
+        var region = people?.At(surface, at) is var (person, vertex) ? BodyRegions.Of(person, vertex, at.Bone, behind) : BodyRegions.Of(at.Bone, behind);
+        return new PlaceSpot(at.Point, normal, at.Actor, at.Bone, region);
     }
 
     /// <summary>

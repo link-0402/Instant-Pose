@@ -30,6 +30,7 @@ internal static class ChangelogCatalog
             Highlight("Undo and redo for lights, props, the world and effects: use the buttons next to their name, or Ctrl+Z while one is picked."),
             Highlight("Slappy window: link actors with Slappy & Grabby, line them up, play animations on them in step and change each actor's settings. Scenes save it too."),
             Entry("Keep out of bodies: a dragged leg or arm swings its knee or elbow around a body. It's in the IK row."),
+            Entry("Place on body has a list of places too, like a shoulder, the waist or a thigh. Pick one and the hand goes there."),
             Entry("Take a photo without the UI: the camera button in the main window, or a hotkey you set."),
             Entry("Arrange selected actors: swap, line up, space evenly or face each other or the camera, and set where they all look."),
             Entry("Pose library: load a random pose, make missing thumbnails and pin folders to the top."),

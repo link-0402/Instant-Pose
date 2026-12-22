@@ -4,6 +4,8 @@ A Dalamud plugin for posing actors and building GPose scenes: bone posing with a
 
 Instant Pose is in testing: expect rough edges, and back up poses you care about.
 
+To put a hand on a body, select the hand and use **Place on body** under **Reach to**: click a spot in the view, or pick a place such as a shoulder, the waist or a thigh from the list. A place is listed only when it was found on that body.
+
 ## Install
 
 1. In Dalamud, open `/xlsettings`, go to **Experimental**, and add this under **Custom Plugin Repositories**:

@@ -99,6 +99,14 @@ internal sealed partial class BridgeTools
             {
                 // The pick's status says that the bodies couldn't be read.
             }
+            try
+            {
+                OnFramework(() => editor.PlaceList)?.Wait(TimeSpan.FromSeconds(10));
+            }
+            catch (AggregateException)
+            {
+                // Without the list, naming a place says so.
+            }
         }
         return OnFramework(() =>
         {
@@ -721,7 +729,8 @@ internal sealed partial class BridgeTools
 
     /// <summary>
     /// place_on_body after the bodies were waited for: begin says how the pick stands, cancel ends it as Escape does, and place puts the hand on
-    /// the spot screen, origin and direction, or point picks, through the same calls the overlay's click makes (<see cref="PoseEditor.PlaceOnBody"/>).
+    /// the spot screen, origin and direction, or point picks, or on the measured place named, through the same calls the overlay's click makes
+    /// (<see cref="PoseEditor.PlaceOnBody"/>).
     /// </summary>
     private string? PlaceAction(JsonObject arguments)
     {
@@ -752,8 +761,17 @@ internal sealed partial class BridgeTools
             spot = editor.PlaceAim(Vector3Of(arguments, "origin"), Vector3Of(arguments, "direction"));
         else if (arguments["point"] is JsonArray)
             spot = editor.PlaceNear(Vector3Of(arguments, "point"), BodyPlace.NearReach);
+        else if (String(arguments, "place") is { } name)
+        {
+            if (editor.PlaceList is not { IsCompletedSuccessfully: true } list)
+                throw new ArgumentException("The places on the bodies couldn't be measured.");
+            var index = Int(arguments, "index") ?? editor.ActorIndex;
+            PlaceSpot[] places = [.. list.Result.Where(place => place.Actor == index)];
+            spot = places.Where(place => place.RegionName.Equals(name, StringComparison.OrdinalIgnoreCase)).Select(place => (PlaceSpot?)place).FirstOrDefault() ??
+                throw new ArgumentException($"Actor {index} has no place '{name}': {(places.Length > 0 ? string.Join(", ", places.Select(place => place.RegionName)) : "none found")}.");
+        }
         else
-            throw new ArgumentException("Give screen [x, y], origin and direction, or point.");
+            throw new ArgumentException("Give screen [x, y], origin and direction, point, or place.");
         return spot is { } picked ? editor.PlaceOnBody(picked, Bool(arguments, "stay")) : "Nothing placed: no body there.";
     }
 
@@ -783,6 +801,12 @@ internal sealed partial class BridgeTools
             ["triangles"] = built?.Surface.TriangleCount,
             ["actors"] = built != null ? new JsonArray(built.Surface.Actors.Select(index => (JsonNode)JsonValue.Create(index)).ToArray()) : null,
             ["problems"] = built is { Problems.Count: > 0 } ? new JsonArray(built.Problems.Select(problem => (JsonNode)JsonValue.Create(problem)).ToArray()) : null,
+            ["places"] = editor.PlaceList is { IsCompletedSuccessfully: true } list
+                ? new JsonArray([.. list.Result.Select(place => (JsonNode)new JsonObject
+                {
+                    ["place"] = place.RegionName, ["actor"] = place.Actor, ["bone"] = place.Bone, ["point"] = Vector(place.Point), ["normal"] = Vector(place.Normal),
+                })])
+                : null,
             ["overlayWanted"] = overlay.BodyPickWanted,
             ["hovered"] = Spot(editor.PlaceHovered),
             ["last"] = Spot(editor.LastPlace),

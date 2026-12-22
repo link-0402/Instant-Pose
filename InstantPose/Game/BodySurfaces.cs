@@ -47,8 +47,8 @@ internal sealed record SurfaceBodyReport(int Actor, CharacterBody? Person, int V
 internal sealed record SurfaceTimings(double FrameworkMs, double LoadMs, double ReadMs, double DecodeMs, double DeformerMs, double SkinMs, double GridMs,
     double OuterMs, double TotalMs);
 
-/// <summary>A built surface with what went into it.</summary>
-internal sealed record SurfaceBuild(BodySurface Surface, IReadOnlyList<SurfaceBodyReport> Bodies, IReadOnlyList<SurfaceModelReport> Models, SurfaceTimings Timings,
+/// <summary>A built surface with the people the library read in it and what went into it.</summary>
+internal sealed record SurfaceBuild(BodySurface Surface, SurfacePeople People, IReadOnlyList<SurfaceBodyReport> Bodies, IReadOnlyList<SurfaceModelReport> Models, SurfaceTimings Timings,
     IReadOnlyList<string> Problems);
 
 /// <summary>
@@ -268,9 +268,9 @@ internal sealed class BodySurfaces(IDalamudPluginInterface pluginInterface, IFra
 
     /// <summary>
     /// What a build needs of one actor, copied on the framework thread: null fields and a problem when it can't be read. A <paramref name="Person"/>
-    /// the library reads has no models here.
+    /// the library reads has no models here; <paramref name="Adult"/> is what its look says (<see cref="AnimationPlayer.SlappyPairs"/>'s rule).
     /// </summary>
-    private sealed record ActorCopy(int ObjectIndex, ushort Race, Matrix4x4 World, IReadOnlyList<SurfaceSkeleton> Skeletons, Person? Person,
+    private sealed record ActorCopy(int ObjectIndex, ushort Race, Matrix4x4 World, IReadOnlyList<SurfaceSkeleton> Skeletons, Person? Person, bool Adult,
         IReadOnlyList<SurfaceModelInfo> Models, string? Pbd, IReadOnlySet<string> Exclude, string? Problem);
 
     private List<ActorCopy> Copy(IReadOnlyList<SurfaceRequest> actors) => [.. actors.Select(actor => Copy(actor.ObjectIndex, actor.Exclude))];
@@ -278,7 +278,7 @@ internal sealed class BodySurfaces(IDalamudPluginInterface pluginInterface, IFra
     /// <summary>The actor as it is drawn; with <paramref name="listed"/> its models are listed even when the library reads them.</summary>
     private unsafe ActorCopy Copy(int objectIndex, IReadOnlySet<string> exclude, bool listed = false)
     {
-        ActorCopy Failed(string problem) => new(objectIndex, 0, Matrix4x4.Identity, [], null, [], null, exclude, problem);
+        ActorCopy Failed(string problem) => new(objectIndex, 0, Matrix4x4.Identity, [], null, false, [], null, exclude, problem);
         var actor = tracker.Find(objectIndex);
         var character = actor != null ? tracker.Validate(actor) : null;
         if (character == null)
@@ -299,7 +299,7 @@ internal sealed class BodySurfaces(IDalamudPluginInterface pluginInterface, IFra
         }
         var world = PoseGizmo.World(live.Position, live.Rotation, live.Scale);
         if (!listed && PersonOf(objectIndex, (nint)character) is { } person)
-            return new ActorCopy(objectIndex, 0, world, skeletons, person, [], null, exclude, null);
+            return new ActorCopy(objectIndex, 0, world, skeletons, person, AnimationPlayer.SlappyPairs(character), [], null, exclude, null);
 
         var human = chara->GetModelType() == CharacterBase.ModelType.Human;
         var race = human ? ((Human*)chara)->RaceSexId : (ushort)0;
@@ -368,7 +368,7 @@ internal sealed class BodySurfaces(IDalamudPluginInterface pluginInterface, IFra
                 catch (IOException e) { log.Debug(e, "The body surface reads the game's racial deformer file."); }
             }
         }
-        return new ActorCopy(objectIndex, race, world, skeletons, null, models, pbd, exclude, null);
+        return new ActorCopy(objectIndex, race, world, skeletons, null, false, models, pbd, exclude, null);
     }
 
     // ---- The build, on the thread pool ----
@@ -412,7 +412,7 @@ internal sealed class BodySurfaces(IDalamudPluginInterface pluginInterface, IFra
 
         watch.Restart();
         var bodies = new List<ContactBody>();
-        var persons = new List<CharacterBody?>();
+        var persons = new List<SurfacePerson?>();
         var scalings = new string?[loads.Count];
         for (var a = 0; a < copies.Count; a++)
         {
@@ -422,8 +422,9 @@ internal sealed class BodySurfaces(IDalamudPluginInterface pluginInterface, IFra
                 continue;
             if (read[a] is { } person)
             {
-                bodies.Add(new ContactBody(copy.ObjectIndex, person.Skin, ModelSkin.Pose(person.Skin, copy.Skeletons), copy.World, copy.Exclude));
-                persons.Add(person.Body);
+                var drawn = new ContactBody(copy.ObjectIndex, person.Skin, ModelSkin.Pose(person.Skin, copy.Skeletons), copy.World, copy.Exclude);
+                bodies.Add(drawn);
+                persons.Add(new SurfacePerson(person.Body, drawn, copy.Adult));
                 continue;
             }
             var models = new List<SurfaceModel>();
@@ -450,6 +451,7 @@ internal sealed class BodySurfaces(IDalamudPluginInterface pluginInterface, IFra
         var deformerMs = watch.Elapsed.TotalMilliseconds;
 
         var surface = SurfaceBuilder.Build(bodies, centre, radius, outerLayer, out var stats);
+        var known = SurfacePeople.Of(bodies, persons, centre, radius, stats);
         var reports = new List<SurfaceModelReport>();
         for (var i = 0; i < loads.Count; i++)
         {
@@ -466,8 +468,8 @@ internal sealed class BodySurfaces(IDalamudPluginInterface pluginInterface, IFra
         var timings = new SurfaceTimings(frameworkMs, loadMs, loads.Where(load => !load.Kept).Sum(load => load.Task.Result.ReadMs),
             loads.Where(load => !load.Kept).Sum(load => load.Task.Result.DecodeMs), deformerMs, stats.SkinMs, stats.GridMs, stats.OuterMs, total.Elapsed.TotalMilliseconds);
         List<SurfaceBodyReport> parts = [.. bodies.Select((body, b) =>
-            new SurfaceBodyReport(body.Actor, persons[b], body.Skin.Positions.Length, body.Skin.Hair.Length, stats.Bodies[b]))];
-        return new SurfaceBuild(surface, parts, reports, timings, problems);
+            new SurfaceBodyReport(body.Actor, persons[b]?.Body, body.Skin.Positions.Length, body.Skin.Hair.Length, stats.Bodies[b]))];
+        return new SurfaceBuild(surface, known, parts, reports, timings, problems);
     }
 
     /// <summary>The racial deformer for a model race on a skeleton race from a pbd file, kept by the file's stamp.</summary>

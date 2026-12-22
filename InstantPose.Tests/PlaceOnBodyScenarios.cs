@@ -76,7 +76,7 @@ internal static class PlaceOnBodyScenarios
     /// hand as drawn (the pose itself, or through <paramref name="world"/>, a body gaze, the built hand), the plain reach to there, then the
     /// contact's full solve on that very spot. The contact, the plain pose and the placed one.
     /// </summary>
-    static (HandContactDrag Contact, IkDrag Drag, MotionTransform[] Plain, MotionTransform[] Placed) Place(Rig rig, string hand, BodySurface surface, PlaceSpot spot,
+    internal static (HandContactDrag Contact, IkDrag Drag, MotionTransform[] Plain, MotionTransform[] Placed) Place(Rig rig, string hand, BodySurface surface, PlaceSpot spot,
         DragHolds? holds = null, Matrix4x4? world = null, ContactFit fit = ContactFit.Natural)
     {
         var at = rig.At(hand);
@@ -96,10 +96,10 @@ internal static class PlaceOnBodyScenarios
 
     /// <summary>
     /// Places and checks H2's tolerances: settled in full on the spot's actor and bone, the palm centre at the Fit's gap within 2 mm on the spot
-    /// (within 1 cm along the surface) facing it, the wrist in range, no finger sunk in and three touching within 2 mm.
+    /// (within 1 cm along the surface) facing it, the wrist in range, no finger sunk in and <paramref name="touching"/> of them touching within 2 mm.
     /// </summary>
-    static (HandContactResult Result, MotionTransform[] Pose) Lands(Rig rig, string hand, BodySurface surface, PlaceSpot spot, string where, DragHolds? holds = null,
-        Matrix4x4? world = null)
+    internal static (HandContactResult Result, MotionTransform[] Pose) Lands(Rig rig, string hand, BodySurface surface, PlaceSpot spot, string where, DragHolds? holds = null,
+        Matrix4x4? world = null, int touching = 3)
     {
         var (contact, _, _, placed) = Place(rig, hand, surface, spot, holds, world);
         var result = contact.Last;
@@ -123,8 +123,8 @@ internal static class PlaceOnBodyScenarios
         var depths = FingerDepths(palm, shown, placed, ContactFit.Natural, shift);
         Assertions.Check(depths.All(item => item.Depth <= HandContactDrag.FingerTolerance + 5e-4f),
             $"{hand} on {where}: no finger sinks in ({string.Join(", ", depths.Select(item => $"{item.Finger} {item.Depth * 1000:F1} mm"))})");
-        Assertions.Check(depths.Count(item => item.Finger != HandFinger.Thumb && MathF.Abs(item.Depth) <= HandContactDrag.FingerTolerance + 1e-4f) >= 3,
-            $"{hand} on {where}: at least three fingers touch, within 2 mm");
+        Assertions.Check(depths.Count(item => item.Finger != HandFinger.Thumb && MathF.Abs(item.Depth) <= HandContactDrag.FingerTolerance + 1e-4f) >= touching,
+            $"{hand} on {where}: at least {touching} fingers touch, within 2 mm");
         return (result, placed);
     }
 

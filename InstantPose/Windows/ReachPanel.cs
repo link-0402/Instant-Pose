@@ -10,8 +10,8 @@ namespace InstantPose.Windows;
 /// <summary>
 /// The pose editor's Reach to section (<see cref="PoseEditor.Reach"/>): a target actor (any tracked one, the posed actor too, by the name the
 /// lists show), one of its body bones (the common targets first, then every bone, with a search), the gap, the Reach button and what the last
-/// reach did, then Place on body (<see cref="PoseEditor.BeginPlace"/>). Stacked one control a row, so it fits the editor pane of a narrow window.
-/// Framework thread only.
+/// reach did, then Place on body (<see cref="PoseEditor.BeginPlace"/>) and its list of places on the target actor. Stacked one control a
+/// row, so it fits the editor pane of a narrow window. Framework thread only.
 /// </summary>
 internal sealed class ReachPanel
 {
@@ -21,6 +21,8 @@ internal sealed class ReachPanel
     private float? gapCm;
     private string search = string.Empty;
     private string? result;
+    // The open list of places began the pick, so closing it ends that.
+    private bool listBegan;
 
     public void Draw(PoseEditor editor)
     {
@@ -77,6 +79,7 @@ internal sealed class ReachPanel
         if (result != null)
             Ui.HintWrapped(result);
         DrawPlace(editor);
+        DrawPlaces(editor);
         ImGui.Separator();
     }
 
@@ -98,6 +101,48 @@ internal sealed class ReachPanel
         }
         Ui.Tooltip(why ?? (failed ? "Click to read the bodies again."
             : placing ? "Click a body in the view to place the hand. Click here to cancel." : "Pick a spot on a body in the view for the palm to rest on."));
+    }
+
+    /// <summary>
+    /// The places measured on the target actor (<see cref="PoseEditor.PlaceList"/>). Opening the list begins the pick when none is under way, to
+    /// read the bodies; choosing a place does what a click there does.
+    /// </summary>
+    private void DrawPlaces(PoseEditor editor)
+    {
+        var why = editor.Placing ? null : editor.PlaceRefusal();
+        ImGui.SetNextItemWidth(ImGui.GetContentRegionAvail().X);
+        ImGui.BeginDisabled(why != null);
+        var open = ImGui.BeginCombo("##reach-places", "Pick a place", ImGuiComboFlags.HeightLarge);
+        ImGui.EndDisabled();
+        if (!open)
+        {
+            Ui.Tooltip(why ?? "Put the hand on this actor's shoulder, back or another place.");
+            if (listBegan)
+                editor.CancelPlace();
+            listBegan = false;
+            return;
+        }
+        if (ImGui.IsWindowAppearing() && (!editor.Placing || editor.PlaceFailed))
+            listBegan = editor.BeginPlace() == null;
+        PlaceSpot? chosen = null;
+        if (!editor.Placing)
+            ImGui.CloseCurrentPopup();
+        else if (editor.PlaceFailed || editor.PlaceList is { IsFaulted: true })
+            Ui.Hint("Couldn't read the bodies.");
+        else if (editor.PlaceList is not { IsCompletedSuccessfully: true } list)
+            Ui.Hint(BodyPlace.Reading);
+        else
+        {
+            PlaceSpot[] places = [.. list.Result.Where(place => place.Actor == target?.ObjectIndex)];
+            if (places.Length == 0)
+                Ui.Hint(BodyPlace.NoPlaces);
+            foreach (var place in places)
+                if (ImGui.Selectable($"{place.RegionName}##reach-place-{place.RegionName}"))
+                    chosen = place;
+        }
+        ImGui.EndCombo();
+        if (chosen is { } spot)
+            editor.PlaceOnBody(spot, stay: false);
     }
 
     /// <summary>The target bone's picker: a search, the common targets the skeleton has, then every other bone.</summary>

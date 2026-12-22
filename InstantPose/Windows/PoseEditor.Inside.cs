@@ -113,7 +113,7 @@ internal sealed partial class PoseEditor
             if (HandInside.Check(palm, run.Drawn, new ContactSurface(bodies, run.World), OwnerName) is not ({ } hint, var centre))
                 continue;
             hints.Add(hint);
-            fixes[hint.Bone] = (build, BodyPlace.Near(bodies, centre, HandInside.FixReach, Facing));
+            fixes[hint.Bone] = (build, BodyPlace.Near(bodies, centre, HandInside.FixReach, Facing, build.Result.People));
         }
         hints.Sort(PoseHints.Worst);
         HintBook.StoreInside(run.Read.Actor, hints);

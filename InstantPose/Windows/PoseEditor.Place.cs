@@ -14,21 +14,22 @@ namespace InstantPose.Windows;
 /// as Reach to does: the gizmo moved so the drawn palm comes the Fit's gap off the spot, then hand contact's full solve on that very spot
 /// (<see cref="HandContactDrag.Placed"/>, mapped through the gaze and the drawn offset as a drag's is) through the limb or the whole arm, fingers
 /// curled, one undo step. Out of reach the hand stays where the plain reach takes it and the status says how far short. The pick then ends;
-/// Shift+click keeps it for another spot, the bodies read again once the place is drawn. Escape, a right-click or the button cancel it.
-/// Framework thread only.
+/// Shift+click keeps it for another spot, the bodies read again once the place is drawn. Escape, a right-click or the button cancel it. The
+/// places measured on the bodies (<see cref="PlaceList"/>) are spots like a click's. Framework thread only.
 /// </summary>
 internal sealed partial class PoseEditor
 {
     /// <summary>
-    /// A pick under way: the posed actor and the hand it is for, the bodies' build (null while it waits to read them again, until the writer's
-    /// frame <see cref="ReadAfter"/>), each read actor's facing (for the back), the spot under the mouse, and what the last place said while
-    /// Shift kept the pick.
+    /// A pick under way: the posed actor and the hand it is for, the bodies' build and the places measured on them (null while it waits to read
+    /// them again, until the writer's frame <see cref="ReadAfter"/>), each read actor's facing (for the back), the spot under the mouse, and what
+    /// the last place said while Shift kept the pick.
     /// </summary>
     private sealed class BodyPick(int actor, string hand)
     {
         public int Actor { get; } = actor;
         public string Hand { get; } = hand;
         public Task<SurfaceBuild>? Build { get; set; }
+        public Task<PlaceSpot[]>? Places { get; set; }
         public long? ReadAfter { get; set; }
         public Dictionary<int, Vector3> Facings { get; } = [];
         public Vector3? Facing(int index) => Facings.TryGetValue(index, out var forward) ? forward : null;
@@ -46,6 +47,9 @@ internal sealed partial class PoseEditor
 
     /// <summary>The pick's bodies' build, null without a pick or while it waits to read them again.</summary>
     public Task<SurfaceBuild>? PlaceBuild => pick?.Build;
+
+    /// <summary>The places measured on every body of the pick (<see cref="BodyPlaces"/>); null without a pick or while it waits to read the bodies again.</summary>
+    public Task<PlaceSpot[]>? PlaceList => pick?.Places;
 
     /// <summary>Whether the pick is under way with its bodies not read yet.</summary>
     public bool PlaceReading => pick is { Build: null or { IsCompleted: false } };
@@ -103,8 +107,15 @@ internal sealed partial class PoseEditor
         foreach (var index in actors)
             if (session.Surfaces.BoneTurn(index, "j_sebo_c") is { } chest)
                 read.Facings[index] = BodyPlace.Facing(chest.World, chest.AtRest);
-        (read.Build, read.ReadAfter, read.Hover) = (build, null, null);
+        (read.Build, read.Places, read.ReadAfter, read.Hover) = (build, MeasurePlaces(build), null, null);
         return null;
+    }
+
+    /// <summary>The places on the bodies once they are read, measured on the thread pool.</summary>
+    private static async Task<PlaceSpot[]> MeasurePlaces(Task<SurfaceBuild> build)
+    {
+        var bodies = await build.ConfigureAwait(false);
+        return await Task.Run(() => BodyPlaces.Of(bodies.Surface, bodies.People)).ConfigureAwait(false);
     }
 
     /// <summary>Ends the pick, saying <paramref name="note"/> when given (the user cancelled it, or something took the view). Nothing else changes.</summary>
@@ -142,7 +153,7 @@ internal sealed partial class PoseEditor
     {
         if (pick is not { Build.IsCompletedSuccessfully: true } p)
             return null;
-        return p.Hover = BodyPlace.Pick(p.Build.Result.Surface, origin, direction, p.Facing);
+        return p.Hover = BodyPlace.Pick(p.Build.Result.Surface, origin, direction, p.Facing, p.Build.Result.People);
     }
 
     /// <summary>The spot nearest <paramref name="point"/> (world) within <paramref name="max"/> metres on the pick's bodies, kept as the hover; for the Bridge tool.</summary>
@@ -150,7 +161,7 @@ internal sealed partial class PoseEditor
     {
         if (pick is not { Build.IsCompletedSuccessfully: true } p)
             return null;
-        return p.Hover = BodyPlace.Near(p.Build.Result.Surface, point, max, p.Facing);
+        return p.Hover = BodyPlace.Near(p.Build.Result.Surface, point, max, p.Facing, p.Build.Result.People);
     }
 
     /// <summary>Whose body a spot is on, as the lists name it; null for the posed actor's own.</summary>
@@ -161,8 +172,8 @@ internal sealed partial class PoseEditor
         objectIndex == ActorIndex ? null : session.Tracker.Find(objectIndex) is { } actor ? session.PickerLabel(actor) : $"Actor {objectIndex}";
 
     /// <summary>
-    /// Places the active hand on <paramref name="spot"/> (picked on the pick's bodies), as the class says; with <paramref name="stay"/> (Shift) the
-    /// pick goes on for another spot, its bodies read again <see cref="BodyPlace.RereadFrames"/> writer frames on (the place written and drawn),
+    /// Places the active hand on <paramref name="spot"/> (picked on the pick's bodies, or one of <see cref="PlaceList"/>), as the class says; with
+    /// <paramref name="stay"/> (Shift) the pick goes on for another spot, its bodies read again <see cref="BodyPlace.RereadFrames"/> writer frames on (the place written and drawn),
     /// else it ends. Refused, saying why, while another edit is under way or the bodies aren't read. What it did, also in
     /// <see cref="LastGesture"/>; the contact's result in <see cref="LastContact"/>.
     /// </summary>
@@ -183,7 +194,7 @@ internal sealed partial class PoseEditor
             return LastGesture!;
         var said = LastGesture!;
         if (stay && sent)
-            (p.Build, p.ReadAfter, p.Hover, p.Said) = (null, session.Writer.Frames + BodyPlace.RereadFrames, null, said);
+            (p.Build, p.Places, p.ReadAfter, p.Hover, p.Said) = (null, null, session.Writer.Frames + BodyPlace.RereadFrames, null, said);
         else
             pick = null;
         return LastGesture = said;
