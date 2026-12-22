@@ -22,6 +22,7 @@ internal static class SceneUndoScenarios
         Scenarios.Run(LimitCaps);
         Scenarios.Run(HeldRefuses);
         Scenarios.Run(MembersChangesAreNoStep);
+        Scenarios.Run(QuietLobbyReadsNothing);
         Scenarios.Run(OnlyChangedFields);
         Scenarios.Run(DeletedLightComesBack);
         Scenarios.Run(GoneLightSkipped);
@@ -89,6 +90,42 @@ internal static class SceneUndoScenarios
         {
             change();
             Rest();
+        }
+
+        /// <summary>Another member's change, said right before as the lobby's scene sync says it.</summary>
+        public void Member(Action change) => History.Absorb(() =>
+        {
+            History.Changing();
+            change();
+        });
+    }
+
+    /// <summary>One number as a scene part, and how often it was read.</summary>
+    private sealed class Counted : Bench, ISceneParts
+    {
+        public int Value = 1;
+        public int Reads;
+
+        public Counted() => Use(this);
+
+        public bool Settled => true;
+
+        public void Read(Dictionary<SceneKey, object> state)
+        {
+            Reads++;
+            state[new SceneKey(ScenePart.Void)] = Value;
+        }
+
+        public void Rebase(Dictionary<SceneKey, object> kept, IReadOnlyDictionary<SceneKey, object> now)
+        {
+        }
+
+        public string? Refusal(SceneKey key) => null;
+
+        public string? Put(SceneChange change)
+        {
+            Value = (int)change.To!;
+            return null;
         }
     }
 
@@ -208,7 +245,7 @@ internal static class SceneUndoScenarios
         var before = f.Values(mine);
         var theirs = 0;
         f.Brightness(mine, 7);
-        f.History.Absorb(() =>
+        f.Member(() =>
         {
             theirs = f.Lights.Add((uint)LightShapeId.SpotLight).Light!.Id;
             f.Brightness(theirs, 3);
@@ -221,14 +258,14 @@ internal static class SceneUndoScenarios
         f.Brightness(mine, 9);
         for (var i = 0; i < 40; i++)
         {
-            f.History.Absorb(() => f.Move(theirs, new Vector3(i, 0, 0)));
+            f.Member(() => f.Move(theirs, new Vector3(i, 0, 0)));
             f.Frame();
         }
         Assertions.Check(f.History is { UndoCount: 2, RedoCount: 0 }, "members: your change becomes a step while they drag");
         f.History.Undo();
         try
         {
-            f.History.Absorb(() =>
+            f.Member(() =>
             {
                 f.Brightness(theirs, 5);
                 throw new InvalidOperationException("cut short");
@@ -239,8 +276,38 @@ internal static class SceneUndoScenarios
         }
         f.Rest();
         Assertions.Check(f.History is { UndoCount: 1, RedoCount: 1 }, "members: what they changed before a failure is no step");
-        f.History.Absorb(() => f.Brightness(mine, 4));
+        f.Member(() => f.Brightness(mine, 4));
         Assertions.Check(f.History is { UndoCount: 1, RedoCount: 1 }, "members: their change to your light keeps your redo");
+    }
+
+    static void QuietLobbyReadsNothing()
+    {
+        var f = new Counted();
+        f.Reads = 0;
+        for (var i = 0; i < 100; i++)
+            f.History.Absorb(() => { });
+        Assertions.Check(f.Reads == 0, $"quiet lobby: a tick that changes nothing reads nothing ({f.Reads} reads)");
+        f.History.Absorb(() =>
+        {
+            for (var i = 0; i < 5; i++)
+            {
+                f.History.Changing();
+                f.Value++;
+            }
+        });
+        Assertions.Check(f.Reads == 2, $"quiet lobby: a tick with changes reads once before the first and once after the last ({f.Reads} reads)");
+        f.Rest();
+        Assertions.Check(f.History.UndoCount == 0, "quiet lobby: all five are the member's");
+        // Outside a member's tick it says nothing: the next change is yours.
+        f.Reads = 0;
+        f.History.Changing();
+        Assertions.Check(f.Reads == 0, "quiet lobby: nothing read outside a member's tick");
+        f.Step(() => f.Value = 20);
+        Assertions.Check(f.History.UndoCount == 1 && f.History.Undo().Done && f.Value == 6, $"quiet lobby: your own change is a step still ({f.Value})");
+        f.GPosing = false;
+        f.Reads = 0;
+        f.History.Absorb(f.History.Changing);
+        Assertions.Check(f.Reads == 0, "quiet lobby: nothing read out of GPose");
     }
 
     static void OnlyChangedFields()
@@ -248,7 +315,7 @@ internal static class SceneUndoScenarios
         var f = new Objects();
         var id = f.Light();
         f.Step(() => f.Brightness(id, 7));
-        f.History.Absorb(() => f.Move(id, new Vector3(5, 5, 5)));
+        f.Member(() => f.Move(id, new Vector3(5, 5, 5)));
         f.LightGame.Calls.Clear();
         f.History.Undo();
         var writes = f.LightGame.Calls.Where(call => call.StartsWith("write", StringComparison.Ordinal)).ToArray();
@@ -303,7 +370,7 @@ internal static class SceneUndoScenarios
             f.Brightness(first, 7);
             f.Brightness(second, 7);
         });
-        f.History.Absorb(() => f.Lights.Delete(first));
+        f.Member(() => f.Lights.Delete(first));
         var (done, problem) = f.History.Undo();
         Assertions.Check(done && problem != null && problem.Contains("gone", StringComparison.Ordinal) && f.History.Problem == problem && f.Values(second).Intensity != 7 &&
                          f.Lights.Count == 1, $"gone: a member deleted it: said, the rest undone ({problem})");

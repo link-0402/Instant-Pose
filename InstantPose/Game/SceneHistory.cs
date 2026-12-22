@@ -116,6 +116,9 @@ internal sealed class SceneHistory(IReadOnlyList<ISceneParts> parts, Func<bool> 
     private long readAt = long.MinValue / 2;
     private bool pending;
     private int moves;
+    // Within Absorb, and the scene as it was before the member's first change there; null until then.
+    private bool absorbing;
+    private Dictionary<SceneKey, object>? before;
 
     public int UndoCount => undo.Count;
 
@@ -196,15 +199,13 @@ internal sealed class SceneHistory(IReadOnlyList<ISceneParts> parts, Func<bool> 
     /// <summary>Redoes the last change undone. Whether it did, and why not or what couldn't be put back.</summary>
     public (bool Done, string? Problem) Redo() => Told(Move(redo, undo, false));
 
-    /// <summary>Runs <paramref name="change"/>, another GPose Together member's: what it changes makes no step here, while a change of yours under way still does.</summary>
+    /// <summary>
+    /// Runs <paramref name="change"/>, another GPose Together member's: what it changes from <see cref="Changing"/> on makes no step here, while a
+    /// change of yours under way still does. It runs every frame in a lobby and nearly always changes nothing, so the scene is read only then.
+    /// </summary>
     public void Absorb(Action change)
     {
-        if (kept == null || !gposing())
-        {
-            change();
-            return;
-        }
-        var before = Read();
+        absorbing = kept != null && gposing();
         try
         {
             change();
@@ -212,7 +213,7 @@ internal sealed class SceneHistory(IReadOnlyList<ISceneParts> parts, Func<bool> 
         finally
         {
             // Also what was changed before it threw. A change of yours waiting to stand still goes on waiting from when it was seen.
-            if (kept != null && gposing())
+            if (before != null && kept != null && gposing())
             {
                 foreach (var each in Changes(before, Read()))
                 {
@@ -221,7 +222,16 @@ internal sealed class SceneHistory(IReadOnlyList<ISceneParts> parts, Func<bool> 
                         Take(seen, each);
                 }
             }
+            absorbing = false;
+            before = null;
         }
+    }
+
+    /// <summary>Said within <see cref="Absorb"/> right before each change to the scene; nothing outside it.</summary>
+    public void Changing()
+    {
+        if (absorbing)
+            before ??= Read();
     }
 
     private static void Take(Dictionary<SceneKey, object> state, SceneChange change)

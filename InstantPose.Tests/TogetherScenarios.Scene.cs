@@ -36,6 +36,7 @@ internal static partial class TogetherScenarios
         Scenarios.Run(SceneApplyWaitsNotReady);
         Scenarios.Run(SceneCameraCurrentWaits);
         Scenarios.Run(SceneSyncRules);
+        Scenarios.Run(ChangesSaidBefore);
         Scenarios.Run(SceneSnapshotRequest);
         Scenarios.Run(SceneBaselineSameFrame);
         Scenarios.Run(SceneSendAnswered);
@@ -1027,6 +1028,43 @@ internal static partial class TogetherScenarios
                 Live.Remove((kind, local));
             return DeleteResult;
         }
+    }
+
+    /// <summary>The undo history hears of each change made here from the lobby right before it, and of nothing else.</summary>
+    static void ChangesSaidBefore()
+    {
+        long now = 0;
+        int[] members = [1, 2, 3];
+        var game = new StubScene();
+        var states = new FakeStates();
+        var heard = new List<string>();
+        var sync = new SceneSync(game, states, () => now, changing: () => heard.Add($"{game.Live.Count}/{game.Applies}/{game.Deletes}/{states.Applies.Count}"));
+        sync.Start(1, 2, false);
+        void Ticks(int count)
+        {
+            for (var i = 0; i < count; i++)
+            {
+                now += 50;
+                sync.Take(2);
+                sync.Tick(2);
+            }
+        }
+        // One of yours sent, and nothing from the lobby.
+        game.Live[(SceneKind.Prop, 500)] = new JsonObject { ["Name"] = "Mine" };
+        Ticks(20);
+        Assertions.Check(heard.Count == 0, $"said before: reading and sending yours is no change here ({string.Join(", ", heard)})");
+        var id = Guid.NewGuid();
+        sync.Receive(new ScenePayload(SceneKind.Light, id, false, 2, new JsonObject { ["Name"] = "Key", ["Range"] = 3 }), 2, 100, members);
+        Ticks(20);
+        Assertions.Check(heard.SequenceEqual(["1/0/0/0"]), $"said before: a light made, said once and before it is there ({string.Join(", ", heard)})");
+        heard.Clear();
+        sync.Receive(new StatePayload("void", SceneStates.Write(new VoidState(true))), 200);
+        Ticks(20);
+        Assertions.Check(heard.SequenceEqual(["2/1/0/0"]) && states.Applies.Count == 1, $"said before: a state applied ({string.Join(", ", heard)})");
+        heard.Clear();
+        sync.Receive(new ScenePayload(SceneKind.Light, id, true, 2, null), 2, 300, members);
+        Ticks(20);
+        Assertions.Check(heard.SequenceEqual(["2/1/0/1"]) && game.Live.Count == 1, $"said before: a light deleted ({string.Join(", ", heard)})");
     }
 
     /// <summary>The sync's rules on its own: a refused delete keeps the binding, a state waits for its ack, the snapshot asked for again, answers once a second.</summary>

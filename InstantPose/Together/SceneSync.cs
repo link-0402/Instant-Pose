@@ -143,7 +143,8 @@ internal readonly record struct Outgoing(TogetherPayload Payload, int? To = null
 /// <see cref="MaxTheirs"/> objects of a kind made from it, <see cref="MaxTombstones"/> deletes remembered, and a snapshot read only while one is
 /// owed, one at a time. Framework thread only. No game access: the offline tests compile this file.
 /// </summary>
-internal sealed class SceneSync(ISceneGame game, ISceneStates states, Func<long>? clockMilliseconds = null, Action<string>? log = null)
+/// <param name="changing">Hears right before each change made here from the lobby, which is no undo step of yours (<c>SceneHistory.Changing</c>).</param>
+internal sealed class SceneSync(ISceneGame game, ISceneStates states, Func<long>? clockMilliseconds = null, Action<string>? log = null, Action? changing = null)
 {
     /// <summary>The shortest time between two reads of the scene: 10 a second.</summary>
     public const long Interval = 100;
@@ -1576,6 +1577,7 @@ internal sealed class SceneSync(ISceneGame game, ISceneStates states, Func<long>
     {
         try
         {
+            changing?.Invoke();
             return apply();
         }
         catch (Exception error)

@@ -603,7 +603,8 @@ public sealed class Plugin : IAsyncDalamudPlugin
             () => sceneLoad?.Loader.Running == true || session.Tracker.Find(session.YourCopy.Index) == null,
             actor => ids.LinkId(actor.ObjectIndex, game.Owned(actor.ObjectIndex)),
             id => ids.LinkActor(id) is { } index && session.Tracker.Find(index) is { } actor ? new ActorId(index, actor.Address) : null, remote, standIns.Keeps);
-        var scene = new Together.SceneSync(objects, new Together.TogetherStates(session), log: message => log.Warning("{Message}", message));
+        var scene = new Together.SceneSync(objects, new Together.TogetherStates(session), log: message => log.Warning("{Message}", message),
+            changing: session.SceneHistory.Changing);
         var dev = togetherDev = new Together.TogetherDev(standIns, standInGame, this.objects, TogetherIdentity, posingWindow.Charas!) { Actors = remote };
         // Your GPose copy's look as an export reads it (the Appearance window's edits on it, Glamourer's and Penumbra's look), once a second;
         // a read is skipped while it isn't drawn whole as a human (a redraw), and the look withdrawn out of GPose or with no copy.
