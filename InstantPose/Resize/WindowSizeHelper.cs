@@ -21,6 +21,15 @@ public unsafe class WindowSizeHelper : IResizeSurface
     [DllImport("user32.dll", SetLastError = true)]
     static extern bool GetWindowRect(IntPtr hWnd, out Rect lpRect);
 
+    [DllImport("user32.dll")]
+    static extern bool IsIconic(IntPtr hWnd);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    static extern bool GetWindowPlacement(IntPtr hWnd, ref WindowPlacement lpwndpl);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    static extern bool SetWindowPlacement(IntPtr hWnd, ref WindowPlacement lpwndpl);
+
     [DllImport("user32.dll", SetLastError = true)]
     static extern bool GetClientRect(IntPtr hWnd, out Rect lpRect);
 
@@ -54,8 +63,13 @@ public unsafe class WindowSizeHelper : IResizeSurface
     {
         EnsureGameWindowHandle();
 
-        if (!GetWindowRect(_gameWindowHandle, out var currentWindowRect))
+        // SetWindowPos does nothing to a minimised window: there the bounds it is shown again with are read and set.
+        bool minimised = IsIconic(_gameWindowHandle);
+        var placement = new WindowPlacement { Length = (uint)Marshal.SizeOf<WindowPlacement>() };
+        if (!GetWindowRect(_gameWindowHandle, out var currentWindowRect) || (minimised && !GetWindowPlacement(_gameWindowHandle, ref placement)))
             throw new Win32Exception(Marshal.GetLastWin32Error(), "Unable to get the game window position");
+        if (minimised)
+            currentWindowRect = placement.Normal;
 
         // Keep an exact, doubled center coordinate so alternating between odd and
         // even dimensions cannot introduce a one-pixel drift. If the window has
@@ -77,7 +91,10 @@ public unsafe class WindowSizeHelper : IResizeSurface
         int x = checked((int)FloorDivideByTwo(_centerAnchorX2 - cx));
         int y = checked((int)FloorDivideByTwo(_centerAnchorY2 - cy));
 
-        if (!SetWindowPos(_gameWindowHandle, IntPtr.Zero, x, y, cx, cy, (uint)(SetWindowPosFlags.SWP_NOACTIVATE | SetWindowPosFlags.SWP_NOZORDER | SetWindowPosFlags.SWP_FRAMECHANGED)))
+        placement.ShowCommand = 7; // SW_SHOWMINNOACTIVE: it stays minimised
+        placement.Normal = new Rect(x, y, x + cx, y + cy);
+        if (minimised ? !SetWindowPlacement(_gameWindowHandle, ref placement)
+            : !SetWindowPos(_gameWindowHandle, IntPtr.Zero, x, y, cx, cy, (uint)(SetWindowPosFlags.SWP_NOACTIVATE | SetWindowPosFlags.SWP_NOZORDER | SetWindowPosFlags.SWP_FRAMECHANGED)))
             throw new Win32Exception(Marshal.GetLastWin32Error(), "Unable to resize and reposition the game window");
 
         Device* dev = Device.Instance();
@@ -86,11 +103,13 @@ public unsafe class WindowSizeHelper : IResizeSurface
         dev->NewHeight = (uint)height;
         dev->RequestResolutionChange = 1;
 
-        SendMessageA(_gameWindowHandle, 0x0232, 0, 0); //WM_EXITSIZEMOVE
+        // Minimised, the client area the game would read on this message is empty.
+        if (!minimised)
+            SendMessageA(_gameWindowHandle, 0x0232, 0, 0); //WM_EXITSIZEMOVE
 
         // Record the actual bounds so a manual move can be detected before the
         // next resize. Fall back to the requested bounds if this read fails.
-        if (!GetWindowRect(_gameWindowHandle, out _lastAppliedWindowRect))
+        if (minimised || !GetWindowRect(_gameWindowHandle, out _lastAppliedWindowRect))
             _lastAppliedWindowRect = new Rect(x, y, x + cx, y + cy);
     }
 
@@ -171,6 +190,17 @@ internal struct NativePoint
 {
     public int X;
     public int Y;
+}
+
+[StructLayout(LayoutKind.Sequential)]
+internal struct WindowPlacement
+{
+    public uint Length;
+    public uint Flags;
+    public uint ShowCommand;
+    public NativePoint MinPosition;
+    public NativePoint MaxPosition;
+    public Rect Normal;
 }
 
 [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Auto)]

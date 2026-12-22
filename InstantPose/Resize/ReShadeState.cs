@@ -132,6 +132,22 @@ internal sealed class PreviewHide
     }
 }
 
+// One hotkey's presses: one for each time its key goes down, and none for a key that went down while the hotkey wasn't
+// free to fire (typing, a modifier held), however long it stays down after that.
+internal sealed class HotkeyPress
+{
+    private bool _held;
+
+    // Once per frame. down: the game's key state has the key; physical: the keyboard has. The game's state misses a key
+    // held in a plugin text field, and has it again at a key repeat once the field is left.
+    public bool Update(bool down, bool physical, bool free)
+    {
+        bool pressed = down && !_held && free;
+        _held = down || physical && (_held || !free);
+        return pressed;
+    }
+}
+
 internal static class PreviewHotkeys
 {
     // Shared keys go to the resize hotkey first, then hide, then rotation.

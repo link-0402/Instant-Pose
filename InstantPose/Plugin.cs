@@ -239,7 +239,7 @@ public sealed class Plugin : IAsyncDalamudPlugin
             return;
         try
         {
-            windowSizer = new WindowSizer(pluginInterface, framework, clientState, keyState, addonLifecycle, interop, chat, log, configuration.WindowSize,
+            windowSizer = new WindowSizer(pluginInterface, framework, clientState, keyState, addonLifecycle, interop, chat, log, () => configuration.WindowSize,
                 settings.Save);
             windowSizeWindow = new WindowSizeWindow(windowSizer, reshadeAddon, settings.Save);
             windowSizer.OpenWindow = () => windowSizeWindow.IsOpen = true;

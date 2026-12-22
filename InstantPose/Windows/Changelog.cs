@@ -32,6 +32,7 @@ internal static class ChangelogCatalog
             Entry("Fixed cameras with an offset not rotating around their target. Locked cameras now stay put when you use the mouse or keyboard."),
             Entry("Flying the camera no longer resets its roll."),
             Entry("Light fixtures now set the falloff too, the Window fixture reaches up to 5 m, and resizing a lighting setup keeps the lights just as bright."),
+            Entry("The Window size hotkeys no longer fire while you type or hold Ctrl, Alt or Shift."),
             Entry("Fixed ReShade depth only working on ReShade 6.8.0. Newer versions work now too.")),
     ];
 

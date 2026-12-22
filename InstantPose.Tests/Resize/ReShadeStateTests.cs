@@ -335,4 +335,32 @@ public class PreviewHotkeysTests
     [InlineData(0x7A, true, true, false, true)]   // the hide key with its hotkey off
     public void FpsHotkeyYieldsToTheOtherHotkeys(int fpsKey, bool resizeEnabled, bool previewEnabled, bool hideEnabled, bool free)
         => Assert.Equal(free, PreviewHotkeys.FpsKeyFree(fpsKey, resizeEnabled, 0x79, previewEnabled, hideEnabled, 0x7A, true, 0x78));
+
+    [Fact]
+    public void AHeldKeyFiresOnce()
+    {
+        var key = new HotkeyPress();
+        Assert.False(key.Update(down: false, physical: true, free: true));
+        Assert.True(key.Update(down: true, physical: true, free: true));
+        Assert.False(key.Update(down: true, physical: true, free: true));
+        // Another shortcut took the key from the game's state until its next key repeat.
+        Assert.False(key.Update(down: false, physical: true, free: true));
+        Assert.False(key.Update(down: true, physical: true, free: true));
+        Assert.False(key.Update(down: false, physical: false, free: true));
+        Assert.True(key.Update(down: true, physical: true, free: true));
+    }
+
+    [Theory]
+    [InlineData(true)]  // chat or a modifier: the game's key state has the key
+    [InlineData(false)] // a plugin text field: it doesn't until the field is left
+    public void AKeyPressedWhileNotFreeStaysSpentUntilReleased(bool seenByGame)
+    {
+        var key = new HotkeyPress();
+        Assert.False(key.Update(down: seenByGame, physical: true, free: false));
+        Assert.False(key.Update(down: seenByGame, physical: true, free: false));
+        Assert.False(key.Update(down: seenByGame, physical: true, free: true));
+        Assert.False(key.Update(down: true, physical: true, free: true));
+        Assert.False(key.Update(down: false, physical: false, free: true));
+        Assert.True(key.Update(down: true, physical: true, free: true));
+    }
 }

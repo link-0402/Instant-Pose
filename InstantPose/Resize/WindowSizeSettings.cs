@@ -1,3 +1,5 @@
+using System.Drawing;
+
 namespace InstantPose.Resize;
 
 /// <summary>
@@ -15,6 +17,10 @@ public sealed class WindowSizeSettings
 
     public int TargetWidth { get; set; } = 3840;
     public int TargetHeight { get; set; } = 2160;
+
+    /// <summary>The target as the game is asked for it: 640 × 360 to 16384 × 16384 (Direct3D 11's largest texture), whatever was typed, saved or imported.</summary>
+    public Size TargetSize() => new(Math.Clamp(TargetWidth, 640, 16384), Math.Clamp(TargetHeight, 360, 16384));
+
     public bool HotkeyEnabled { get; set; } = true;
     public int ToggleHotkey { get; set; } = 0x79; // F10
 

@@ -1,9 +1,11 @@
 using System.Diagnostics;
 using System.Drawing;
+using Dalamud.Bindings.ImGui;
 using Dalamud.Game.ClientState.Keys;
 using Dalamud.Game.Text;
 using Dalamud.Plugin;
 using Dalamud.Plugin.Services;
+using InstantPose.Windows;
 
 namespace InstantPose.Resize;
 
@@ -29,7 +31,7 @@ internal sealed class WindowSizer : IAsyncDisposable
     private readonly IGameInteropProvider interop;
     private readonly IChatGui chat;
     private readonly IPluginLog log;
-    private readonly WindowSizeSettings config;
+    private readonly Func<WindowSizeSettings> settings;
     private readonly Action save;
 
     private readonly object sessionGate = new();
@@ -53,14 +55,15 @@ internal sealed class WindowSizer : IAsyncDisposable
     private bool cleanupComplete;
     private bool disableAfterRestore;
     private bool lastGposeState;
-    private bool hotkeyWasDown;
-    private bool hideHotkeyWasDown;
-    private bool rotationHotkeyWasDown;
-    private bool fpsHotkeyWasDown;
+    private readonly HotkeyPress sizeHotkey = new();
+    private readonly HotkeyPress hideHotkey = new();
+    private readonly HotkeyPress rotationHotkey = new();
+    private readonly HotkeyPress fpsHotkey = new();
     private int retiredCheck;
 
+    /// <param name="settings">The settings as they are now: the configuration may replace the object.</param>
     public WindowSizer(IDalamudPluginInterface pluginInterface, IFramework framework, IClientState clientState, IKeyState keyState,
-        IAddonLifecycle addonLifecycle, IGameInteropProvider interop, IChatGui chat, IPluginLog log, WindowSizeSettings config, Action save)
+        IAddonLifecycle addonLifecycle, IGameInteropProvider interop, IChatGui chat, IPluginLog log, Func<WindowSizeSettings> settings, Action save)
     {
         this.pluginInterface = pluginInterface;
         this.framework = framework;
@@ -70,7 +73,7 @@ internal sealed class WindowSizer : IAsyncDisposable
         this.interop = interop;
         this.chat = chat;
         this.log = log;
-        this.config = config;
+        this.settings = settings;
         this.save = save;
         framePacer = new FramePacer(Stopwatch.GetTimestamp, Stopwatch.Frequency, pacerTimer.Sleep, () => Thread.SpinWait(20));
         SizeHelper = new WindowSizeHelper(new WindowSearchHelper());
@@ -78,7 +81,8 @@ internal sealed class WindowSizer : IAsyncDisposable
         framework.Update += OnFrameworkUpdate;
     }
 
-    public WindowSizeSettings Settings => config;
+    public WindowSizeSettings Settings => settings();
+    private WindowSizeSettings config => settings();
     public WindowSizeHelper SizeHelper { get; }
 
     /// <summary>The size to go back to: the game's own, followed until this feature resizes the window.</summary>
@@ -184,28 +188,19 @@ internal sealed class WindowSizer : IAsyncDisposable
                 lastGposeState = current;
 
                 var hotkey = ToggleKey();
-                bool hotkeyDown = config.HotkeyEnabled && keyState[hotkey];
-                if (hotkeyDown && !hotkeyWasDown)
+                if (Pressed(sizeHotkey, hotkey, config.HotkeyEnabled))
                     ToggleResolution();
-                hotkeyWasDown = hotkeyDown;
 
                 var routed = PreviewHotkeys.Route(config.HotkeyEnabled, (int)hotkey,
                     config.PreviewHideHotkeyEnabled, config.PreviewHideHotkey,
                     config.PreviewRotationHotkeyEnabled, config.PreviewRotationHotkey);
-                var hideKey = (VirtualKey)config.PreviewHideHotkey;
-                bool hideDown = keyState.IsVirtualKeyValid(hideKey) && keyState[hideKey];
-                if (hideDown && !hideHotkeyWasDown && config.ReShadeCompanionEnabled && routed.Hide)
+                if (Pressed(hideHotkey, (VirtualKey)config.PreviewHideHotkey, config.ReShadeCompanionEnabled && routed.Hide))
                     previewHide.Press(previewAvailable);
-                hideHotkeyWasDown = hideDown;
-
-                var rotationKey = (VirtualKey)config.PreviewRotationHotkey;
-                bool rotationDown = keyState.IsVirtualKeyValid(rotationKey) && keyState[rotationKey];
-                if (rotationDown && !rotationHotkeyWasDown && config.ReShadeCompanionEnabled && routed.Rotate)
+                if (Pressed(rotationHotkey, (VirtualKey)config.PreviewRotationHotkey, config.ReShadeCompanionEnabled && routed.Rotate))
                 {
                     config.VerticalPreview = !config.VerticalPreview;
                     save();
                 }
-                rotationHotkeyWasDown = rotationDown;
 
                 // Fallback for entry paths bypassing the HUD Layout agent's Show.
                 if (hudPreservation.IsEditingHudLayout && session.HasBaseline)
@@ -241,7 +236,7 @@ internal sealed class WindowSizer : IAsyncDisposable
                 config.PreserveHudInVisibleArea = false;
                 save();
             }
-            if (disposing && previewMouse.CanDispose && (!session.HasBaseline && !session.IsBusy || session.State == ResizeSessionState.Failed))
+            if (disposing && previewMouse.CanDispose && (session.AtOriginal || session.State == ResizeSessionState.Failed))
                 FinishDispose();
             fps = cleanupComplete || frameworkService.IsFrameworkUnloading ? 0 : frameLimit.Update(
                 config.LimitFpsWhileScaled, config.ScaledFpsLimit,
@@ -272,17 +267,24 @@ internal sealed class WindowSizer : IAsyncDisposable
     /// </summary>
     private void PollFpsHotkey()
     {
-        var key = (VirtualKey)config.FpsHotkey;
-        // Not while typing in chat or a plugin text field: End and the other choosable keys edit text there.
-        bool down = !disposing && config.FpsHotkeyEnabled && keyState.IsVirtualKeyValid(key) && keyState[key] &&
-                    !Dalamud.Bindings.ImGui.ImGui.GetIO().WantTextInput && !Windows.ShortcutKeys.GameTyping();
-        if (down && !fpsHotkeyWasDown && FpsHotkeyFree())
-        {
-            config.LimitFps = !config.LimitFps;
-            save();
-            chat.Print(new XivChatEntry { Message = $"[Instant Pose] {FrameRateLimit.Describe(config.LimitFps, config.FpsLimit)}" });
-        }
-        fpsHotkeyWasDown = down;
+        if (!Pressed(fpsHotkey, (VirtualKey)config.FpsHotkey, !disposing && config.FpsHotkeyEnabled && FpsHotkeyFree()))
+            return;
+        config.LimitFps = !config.LimitFps;
+        save();
+        chat.Print(new XivChatEntry { Message = $"[Instant Pose] {FrameRateLimit.Describe(config.LimitFps, config.FpsLimit)}" });
+    }
+
+    /// <summary>
+    /// Whether <paramref name="key"/> went down for its hotkey, once a tick for each of the four. Never while typing in chat or a plugin text
+    /// field, where End and the other choosable keys edit text, nor with Ctrl, Alt or Shift held, which makes it another shortcut.
+    /// </summary>
+    private bool Pressed(HotkeyPress hotkey, VirtualKey key, bool enabled)
+    {
+        bool down = keyState.IsVirtualKeyValid(key) && keyState[key];
+        bool physical = ShortcutKeys.Down(key);
+        return hotkey.Update(down, physical, enabled && (down || physical) &&
+            !ImGui.GetIO().WantTextInput && !ShortcutKeys.GameTyping() &&
+            !ShortcutKeys.Down(VirtualKey.CONTROL) && !ShortcutKeys.Down(VirtualKey.MENU) && !ShortcutKeys.Down(VirtualKey.SHIFT));
     }
 
     /// <summary>Whether the FPS hotkey's key is its own (not the size toggle's, nor the preview's hide or turn key while those fire).</summary>
@@ -334,7 +336,7 @@ internal sealed class WindowSizer : IAsyncDisposable
             // Keep frame callbacks alive until asynchronous restoration acknowledges.
             session.RestoreOurs();
             session.Update();
-            if (!session.HasBaseline && !session.IsBusy && previewMouse.CanDispose)
+            if (session.AtOriginal && previewMouse.CanDispose)
                 FinishDispose();
         }
     }
@@ -410,6 +412,13 @@ internal sealed class WindowSizer : IAsyncDisposable
             config.TargetHeight = 2160;
             changed = true;
         }
+        var target = config.TargetSize();
+        if (target != new Size(config.TargetWidth, config.TargetHeight))
+        {
+            config.TargetWidth = target.Width;
+            config.TargetHeight = target.Height;
+            changed = true;
+        }
         changed |= NormalizeKey(config.ToggleHotkey, VirtualKey.F10, key => config.ToggleHotkey = key);
         changed |= NormalizeKey(config.PreviewRotationHotkey, VirtualKey.F9, key => config.PreviewRotationHotkey = key);
         changed |= NormalizeKey(config.PreviewHideHotkey, VirtualKey.F11, key => config.PreviewHideHotkey = key);
@@ -470,8 +479,7 @@ internal sealed class WindowSizer : IAsyncDisposable
             return;
         lock (sessionGate)
         {
-            var target = new Size(config.TargetWidth, config.TargetHeight);
-            if (session.DesiredSize == target)
+            if (session.DesiredSize == config.TargetSize())
                 session.Restore();
             else
                 SetTargetResolution();
@@ -489,7 +497,7 @@ internal sealed class WindowSizer : IAsyncDisposable
                 chat.Print(new XivChatEntry { Message = "[Instant Pose] Close HUD Layout before changing the window size." });
                 return;
             }
-            var target = new Size(config.TargetWidth, config.TargetHeight);
+            var target = config.TargetSize();
             frameLimit.Request(target, OriginalSize);
             session.Request(target, config.PreserveHudInVisibleArea);
         }

@@ -43,15 +43,15 @@ internal sealed class WindowSizeWindow : ToolWindow
     private readonly WindowSizer sizer;
     private readonly ReShadeAddonPanel addon;
     private readonly Action save;
-    private int targetWidth;
-    private int targetHeight;
     private Vector2? lastWindowPosition;
     private Vector2? lastWindowSize;
     private ScreenGeometry? lastGeometry;
     private Vector2 lastViewportOrigin;
     private Vector2 lastViewportSize;
     private uint windowId;
-    // The general cap as typed, applied once the field is left.
+    // Numbers as typed, applied once their field is left.
+    private int? widthDraft;
+    private int? heightDraft;
     private int? fpsDraft;
 
     public WindowSizeWindow(WindowSizer sizer, ReShadeAddonPanel addon, Action save)
@@ -60,8 +60,6 @@ internal sealed class WindowSizeWindow : ToolWindow
         this.sizer = sizer;
         this.addon = addon;
         this.save = save;
-        targetWidth = sizer.Settings.TargetWidth;
-        targetHeight = sizer.Settings.TargetHeight;
     }
 
     private WindowSizeSettings Config => sizer.Settings;
@@ -70,8 +68,7 @@ internal sealed class WindowSizeWindow : ToolWindow
 
     public override void OnOpen()
     {
-        targetWidth = Config.TargetWidth;
-        targetHeight = Config.TargetHeight;
+        widthDraft = heightDraft = null;
         addon.Refresh();
     }
 
@@ -145,26 +142,16 @@ internal sealed class WindowSizeWindow : ToolWindow
         ImGui.Spacing();
 
         Ui.SectionHeader("Target size");
-        ImGui.SetNextItemWidth(width);
-        bool widthChanged = ImGui.InputInt("Width", ref targetWidth, 1, 100);
-        ImGui.SetNextItemWidth(width);
-        bool heightChanged = ImGui.InputInt("Height", ref targetHeight, 1, 100);
-        if (widthChanged || heightChanged)
-            SaveTarget();
-        int selected = Array.FindIndex(ResolutionPresets, size => size.Width == targetWidth && size.Height == targetHeight);
+        if (NumberField("Width", ref widthDraft, Config.TargetWidth, 100, width, out int targetWidth))
+            SaveTarget(targetWidth, Config.TargetHeight);
+        if (NumberField("Height", ref heightDraft, Config.TargetHeight, 100, width, out int targetHeight))
+            SaveTarget(Config.TargetWidth, targetHeight);
+        int selected = Array.IndexOf(ResolutionPresets, Config.TargetSize());
         ImGui.SetNextItemWidth(width * 1.5f);
         if (ImGui.Combo("Preset", ref selected, ResolutionLabels, ResolutionLabels.Length))
-        {
-            targetWidth = ResolutionPresets[selected].Width;
-            targetHeight = ResolutionPresets[selected].Height;
-            SaveTarget();
-        }
-        var target = new Size(Config.TargetWidth, Config.TargetHeight);
-        if (Ui.PrimaryButton(current == target ? "Back to original size" : "Use target size"))
-        {
-            SaveTarget();
+            SaveTarget(ResolutionPresets[selected].Width, ResolutionPresets[selected].Height);
+        if (Ui.PrimaryButton(current == Config.TargetSize() ? "Back to original size" : "Use target size"))
             sizer.ToggleResolution();
-        }
         Ui.HintWrapped("The game must be in borderless or windowed mode. A larger window grows evenly past the monitor's edges.");
 
         ImGui.Spacing();
@@ -229,20 +216,8 @@ internal sealed class WindowSizeWindow : ToolWindow
                    "still caps on top of this.");
         if (!limitFps)
             return;
-        const string label = "FPS (5 to 360)##fps-limit";
-        int fps = fpsDraft ?? Config.FpsLimit;
-        ImGui.SetNextItemWidth(width);
-        bool changed = ImGui.InputInt(label, ref fps, 1, 10);
-        // InputInt groups its text field (the label's ID) with its step buttons, and the last item is the part that is active: typed digits stay
-        // a draft until Enter or leaving the field (so typing 60 never applies 6), the buttons apply at once.
-        if (ImGui.IsItemActive() && ImGuiP.GetItemID() == ImGui.GetID(label))
+        if (NumberField("FPS (5 to 360)##fps-limit", ref fpsDraft, Config.FpsLimit, 10, width, out int fps))
         {
-            if (changed)
-                fpsDraft = fps;
-        }
-        else if (changed || fpsDraft != null)
-        {
-            fpsDraft = null;
             Config.FpsLimit = FrameRateLimit.Normalize(fps);
             save();
         }
@@ -340,12 +315,35 @@ internal sealed class WindowSizeWindow : ToolWindow
         }
     }
 
-    private void SaveTarget()
+    /// <summary>
+    /// A number with step buttons, showing <paramref name="draft"/> while it is typed and <paramref name="saved"/> otherwise. True when
+    /// <paramref name="value"/> is to be applied: typed digits stay the draft until Enter or leaving the field (so typing 60 never applies 6),
+    /// the buttons apply at once.
+    /// </summary>
+    private static bool NumberField(string label, ref int? draft, int saved, int fastStep, float width, out int value)
     {
-        targetWidth = Math.Max(1, targetWidth);
-        targetHeight = Math.Max(1, targetHeight);
-        Config.TargetWidth = targetWidth;
-        Config.TargetHeight = targetHeight;
+        value = draft ?? saved;
+        ImGui.SetNextItemWidth(width);
+        bool changed = ImGui.InputInt(label, ref value, 1, fastStep);
+        // InputInt groups its text field (the label's ID) with its step buttons, and the last item is the part that is active.
+        if (ImGui.IsItemActive() && ImGuiP.GetItemID() == ImGui.GetID(label))
+        {
+            if (changed)
+                draft = value;
+            return false;
+        }
+        bool apply = changed || draft != null;
+        draft = null;
+        return apply;
+    }
+
+    private void SaveTarget(int width, int height)
+    {
+        Config.TargetWidth = width;
+        Config.TargetHeight = height;
+        var target = Config.TargetSize();
+        Config.TargetWidth = target.Width;
+        Config.TargetHeight = target.Height;
         save();
     }
 }

@@ -32,6 +32,7 @@ internal sealed class ResizeSessionCoordinator
     private readonly Action<string> _report;
     private readonly Func<long> _clock;
     private Size _desired;
+    // The size last set on the window; the original while it has none of ours.
     private Size _requested;
     private bool _preserve;
     private bool _captured;
@@ -40,6 +41,7 @@ internal sealed class ResizeSessionCoordinator
     private long _started;
     private bool _reported;
     private bool _hasRequest;
+    private bool _unloading;
 
     public ResizeSessionCoordinator(IResizeSurface surface, Size original, Action<string> report,
         params IUiPreservationParticipant[] participants)
@@ -49,7 +51,7 @@ internal sealed class ResizeSessionCoordinator
         Func<long> clock, params IUiPreservationParticipant[] participants)
     {
         _surface = surface;
-        OriginalSize = _desired = original;
+        OriginalSize = _desired = _requested = original;
         _participants = participants;
         _report = report;
         _clock = clock;
@@ -69,7 +71,7 @@ internal sealed class ResizeSessionCoordinator
     public void TakeOriginal()
     {
         if (AtOriginal && !_surface.IsResizePending && _surface.TryGetGeometry(out var geometry) && geometry.Matches(geometry.RenderSize))
-            OriginalSize = _desired = geometry.RenderSize;
+            OriginalSize = _desired = _requested = geometry.RenderSize;
     }
 
     public void Request(Size target, bool preserve)
@@ -92,6 +94,7 @@ internal sealed class ResizeSessionCoordinator
     // For unloading: a window nothing of ours is on stays as the user has it.
     public void RestoreOurs()
     {
+        _unloading = true;
         if (!AtOriginal) Restore();
     }
 
@@ -104,7 +107,10 @@ internal sealed class ResizeSessionCoordinator
             if (IsBusy && _clock() - _started > 10000)
                 throw new TimeoutException("Resolution/UI restoration did not complete. Original UI snapshots are retained; use Toggle Resolution Scaling to retry.");
             if (!_surface.TryGetGeometry(out var geometry))
+            {
+                if (_unloading) RestoreUnseen();
                 return;
+            }
 
             if (State == ResizeSessionState.Capturing)
             {
@@ -178,6 +184,24 @@ internal sealed class ResizeSessionCoordinator
             _hasRequest = false;
         }
         catch (Exception ex) { Fail(ex.Message); }
+    }
+
+    // Unloading with the window minimised, so without a geometry to settle by: the original size
+    // is set all the same, and the game taking it is enough. A captured UI can only go back with
+    // the window shown again, which the timeout waits for.
+    private void RestoreUnseen()
+    {
+        if (State is ResizeSessionState.Capturing or ResizeSessionState.RestorePending)
+            return;
+        if (_requested != OriginalSize)
+        {
+            StartResize(OriginalSize);
+            return;
+        }
+        if (_captured || (State == ResizeSessionState.ResizePending && _surface.IsResizePending))
+            return;
+        State = ResizeSessionState.Idle;
+        _hasRequest = false;
     }
 
     public void Fail(string message)

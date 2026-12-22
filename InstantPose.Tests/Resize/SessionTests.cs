@@ -179,6 +179,114 @@ public class SessionTests
     }
 
     [Fact]
+    public void UnloadingWhileMinimisedSetsTheOriginalSize()
+    {
+        var rig = new Rig();
+        rig.Session.Request(Target, false);
+        rig.Session.Update();
+        rig.Settle(Target);
+        rig.Session.Update();
+        rig.Surface.Minimised = true;
+        rig.Session.RestoreOurs();
+        rig.Session.Update();
+        Assert.Equal(new[] { Target, Original }, rig.Surface.Requests);
+        rig.Session.Update();
+        Assert.False(rig.Session.AtOriginal, "unfinished until the game has taken the size");
+        rig.Surface.IsResizePending = false;
+        rig.Session.Update();
+        Assert.True(rig.Session.AtOriginal, "finished once it has");
+        Assert.Equal(2, rig.Surface.Requests.Count);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void UnloadingWhileMinimisedKeepsTheCapturedUiUntilItCanGoBack(bool shownAgain)
+    {
+        var rig = new Rig();
+        rig.Start();
+        rig.Settle(Target);
+        rig.Surface.Minimised = true;
+        rig.Session.RestoreOurs();
+        rig.Session.Update();
+        Assert.Equal(new[] { Target, Original }, rig.Surface.Requests);
+        rig.Surface.IsResizePending = false;
+        rig.Session.Update();
+        Assert.True(rig.Session.HasBaseline);
+        if (!shownAgain)
+        {
+            rig.Clock = 11000;
+            rig.Session.Update();
+            Assert.Equal(ResizeSessionState.Failed, rig.Session.State);
+            return;
+        }
+        rig.Surface.Minimised = false;
+        rig.Settle(Original);
+        rig.Native.RestoreComplete = rig.ImGui.RestoreComplete = true;
+        rig.Session.Update();
+        rig.Session.Update();
+        Assert.True(rig.Session.AtOriginal);
+        Assert.Equal(1, rig.Native.FinishCalls);
+    }
+
+    [Fact]
+    public void MinimisingInTheMiddleOfTheResizeStillUnloadsToTheOriginalSize()
+    {
+        var rig = new Rig();
+        rig.Session.Request(Target, false);
+        rig.Session.Update();
+        rig.Session.RestoreOurs();
+        rig.Session.Update();
+        rig.Surface.Minimised = true;
+        rig.Session.Update();
+        Assert.Equal(new[] { Target, Original }, rig.Surface.Requests);
+        rig.Surface.IsResizePending = false;
+        rig.Session.Update();
+        Assert.True(rig.Session.AtOriginal);
+    }
+
+    [Fact]
+    public void UnloadingWhileMinimisedDropsATargetThatNeverReachedTheWindow()
+    {
+        var rig = new Rig();
+        rig.Surface.Geometry = Geometry(Users);
+        rig.Session.TakeOriginal();
+        rig.Surface.Minimised = true;
+        rig.Session.Request(Target, true);
+        rig.Session.Update();
+        rig.Session.RestoreOurs();
+        rig.Session.Update();
+        Assert.Empty(rig.Surface.Requests);
+        Assert.True(rig.Session.AtOriginal);
+    }
+
+    [Fact]
+    public void AMinimisedWindowKeepsItsSizeWhileNotUnloading()
+    {
+        var rig = new Rig();
+        rig.Session.Request(Target, false);
+        rig.Session.Update();
+        rig.Settle(Target);
+        rig.Session.Update();
+        rig.Surface.Minimised = true;
+        rig.Session.Restore();
+        for (int i = 0; i < 5; i++) rig.Session.Update();
+        Assert.Equal(new[] { Target }, rig.Surface.Requests);
+        rig.Surface.Minimised = false;
+        rig.Session.Update();
+        Assert.Equal(new[] { Target, Original }, rig.Surface.Requests);
+    }
+
+    [Theory]
+    [InlineData(3840, 2160, 3840, 2160)]
+    [InlineData(38400, 2160, 16384, 2160)]
+    [InlineData(7680, int.MaxValue, 7680, 16384)]
+    [InlineData(1, 1, 640, 360)]
+    [InlineData(-5, 0, 640, 360)]
+    public void TheTargetIsLimitedHoweverItGotIntoTheSettings(int width, int height, int expectedWidth, int expectedHeight)
+        => Assert.Equal(new Size(expectedWidth, expectedHeight), new WindowSizeSettings { TargetWidth = width, TargetHeight = height }.TargetSize());
+
+    [Fact]
     public void RestoringGoesToTheSizeTheUserHadBeforeOurs()
     {
         var rig = new Rig();
@@ -309,7 +417,9 @@ public class SessionTests
         public List<Size> Requests = new();
         public bool IsResizePending { get; set; }
         public bool ThrowOnResize;
-        public bool TryGetGeometry(out ScreenGeometry geometry) { geometry = Geometry; return true; }
+        // A minimised window has no client area, so no geometry.
+        public bool Minimised;
+        public bool TryGetGeometry(out ScreenGeometry geometry) { geometry = Minimised ? default : Geometry; return !Minimised; }
         public void SetWindowSize(int width, int height)
         {
             if (ThrowOnResize) throw new InvalidOperationException("Resize rejected");
