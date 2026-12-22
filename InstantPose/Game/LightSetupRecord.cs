@@ -1,6 +1,7 @@
 using System.Numerics;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using InstantPose.Posing;
 
 namespace InstantPose.Game;
 
@@ -190,6 +191,21 @@ internal static class LightSetupMath
         if (!(x * x + z * z >= Overhead * Overhead) || !float.IsFinite(x) || !float.IsFinite(z))
             return (CameraMaths.Wrap(float.IsFinite(facing) ? facing : 0), true);
         return (MathF.Atan2(x, z), false);
+    }
+
+    /// <summary>
+    /// A light on the other side of the upright plane through <paramref name="centre"/> that faces along <paramref name="yaw"/>: left and right
+    /// swap as seen from the front. Its texture and a flat light's skew stay as they are.
+    /// </summary>
+    public static LightValues Mirror(LightValues world, Vector3 centre, float yaw)
+    {
+        var front = ScenePlacement.Turn(yaw);
+        return world with
+        {
+            Position = centre + MotionMirror.Position(world.Position - centre, front),
+            // The turn in the front's frame, mirrored there: the light's own left and right swap too, so its beam and its upright stay true.
+            Rotation = Quaternion.Normalize(front * MotionMirror.Rotation(Quaternion.Inverse(front) * world.Rotation)),
+        };
     }
 
     /// <summary>A light in the setup's frame placed in the world by a frame at <paramref name="centre"/>, <paramref name="yaw"/> and <paramref name="size"/>.</summary>

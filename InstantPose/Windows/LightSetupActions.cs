@@ -157,6 +157,34 @@ internal sealed unsafe class LightSetupActions(PoseSession session, ActorRoster 
         return session.LightSetups.Save(setup, persist) is { } refused ? (null, refused) : (session.LightSetups.Find(setup.Name), null);
     }
 
+    /// <summary>
+    /// Puts the light, or with <paramref name="clone"/> a copy of it, on the subject's (<see cref="Subject"/>) other side as the camera sees it
+    /// (<see cref="LightSetupMath.Mirror"/>). The light, or null with why not.
+    /// </summary>
+    public (LightView? Light, string? Problem) Mirror(int id, bool clone)
+    {
+        if (!session.LightGame.InGPose)
+            return (null, LightList.NotInGPose);
+        var (actor, why) = Subject(null);
+        if (actor is not { } subject)
+            return (null, why);
+        if (Spot(subject, out var problem) is not { } spot)
+            return (null, problem);
+        if (session.Lights.Read(id) is not { } read)
+            return (null, "The light is gone.");
+        var target = id;
+        string? note = null;
+        if (clone)
+        {
+            (var made, note) = session.Lights.Clone(id);
+            if (made == null)
+                return (null, note);
+            target = made.Id;
+        }
+        var refused = session.Lights.Set(target, LightSetupMath.Mirror(read.Values, spot.Centre, spot.Yaw), LightFields.Position | LightFields.Rotation);
+        return (session.Lights.Find(target), refused ?? note);
+    }
+
     /// <summary>The camera's position now, or null when it can't be read.</summary>
     public Vector3? Camera() => session.LightGame.CameraPose is { } pose && FreeCameraMotion.Finite(pose) ? pose.Position : null;
 

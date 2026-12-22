@@ -189,6 +189,7 @@
     <Compile Include="..\InstantPose\Posing\ExpressionWeights.cs" Link="Plugin\ExpressionWeights.cs" />
     <Compile Include="..\InstantPose\Posing\ExpressionBlend.cs" Link="Plugin\ExpressionBlend.cs" />
     <Compile Include="..\InstantPose\Posing\PoseTargets.cs" Link="Plugin\PoseTargets.cs" />
+    <Compile Include="..\InstantPose\Posing\PoseBlend.cs" Link="Plugin\PoseBlend.cs" />
     <Compile Include="..\InstantPose\Posing\PoseSelection.cs" Link="Plugin\PoseSelection.cs" />
     <Compile Include="..\InstantPose\Posing\PoseChange.cs" Link="Plugin\PoseChange.cs" />
     <Compile Include="..\InstantPose\Posing\BoneTree.cs" Link="Plugin\BoneTree.cs" />

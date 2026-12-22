@@ -124,6 +124,23 @@ internal sealed class ImportPreview(PoseSession session, PoseEditor editor, Conf
     /// <summary>Whether a Make thumbnails run is under way (<see cref="BeginThumbnails"/>): every other source, export and stash is refused.</summary>
     public bool MakingThumbnails { get; private set; }
 
+    /// <summary>
+    /// How much of the source's pose the preview takes, 0 to 1 (<see cref="PoseBlend"/>), on the pose from before it. The actor's transform is
+    /// taken whole. Back to 1 with a new source and once a preview is kept, so a pose never comes in weak unasked.
+    /// </summary>
+    public float Strength { get; private set; } = 1;
+
+    /// <summary>Sets <see cref="Strength"/> and sends the open preview again.</summary>
+    public void SetStrength(float strength)
+    {
+        strength = Math.Clamp(strength, 0, 1);
+        if (MakingThumbnails || strength == Strength)
+            return;
+        Strength = strength;
+        if (Previewing)
+            Resend();
+    }
+
     /// <summary>Whether the options are a reapply's: changes to them aren't saved.</summary>
     public bool Reapplied => reapplied;
 
@@ -485,6 +502,7 @@ internal sealed class ImportPreview(PoseSession session, PoseEditor editor, Conf
         ModelProblem = null;
         modelLeftOut = false;
         droppedSlots.Clear();
+        Strength = 1;
     }
 
     /// <summary>The new source couldn't be read or copied: the source shown (and its open preview) stays, with its name and path; <see cref="Error"/> says why.</summary>
@@ -661,6 +679,7 @@ internal sealed class ImportPreview(PoseSession session, PoseEditor editor, Conf
         Message = changed ? "Pose applied." : "Applied. Nothing changed.";
         if (Source != null)
             session.LastImports[previewActor] = (Source, Options);
+        Strength = 1;
         group = null;
         return true;
     }
@@ -1034,8 +1053,10 @@ internal sealed class ImportPreview(PoseSession session, PoseEditor editor, Conf
             var start = member.StartOffsets;
             var sent = plan.Source.Live != null && key.Slot == SkeletonSlot.Body
                 ? session.Gestures.Update(key, pose => session.Captures.Latest(key) is { } capture
-                    ? ExpressionSliders.LiveTarget(plan, partial, capture.Base, start, pose, set, actor.Body.Face, group.WeightsStart, written) : null)
-                : session.Gestures.Update(key, pose => ExpressionSliders.ImportTarget(plan, key.Slot, partial, pose, set, actor.Body.Face, group.WeightsStart, written));
+                    ? PoseBlend.At(partial, pose, ExpressionSliders.LiveTarget(plan, partial, capture.Base, start, pose, set, actor.Body.Face, group.WeightsStart, written), Strength)
+                    : null)
+                : session.Gestures.Update(key, pose =>
+                    PoseBlend.At(partial, pose, ExpressionSliders.ImportTarget(plan, key.Slot, partial, pose, set, actor.Body.Face, group.WeightsStart, written), Strength));
             missed |= !sent;
         }
         dirty = missed;

@@ -21,6 +21,7 @@ internal static class LightSetupScenarios
     {
         Scenarios.Run(PlaceThenCapture);
         Scenarios.Run(PlusXIsTheShotsRight);
+        Scenarios.Run(MirroredAcrossTheShot);
         Scenarios.Run(AimHoldsOnTheCentre);
         Scenarios.Run(YawFallback);
         Scenarios.Run(RoundTrip);
@@ -112,6 +113,22 @@ internal static class LightSetupScenarios
             Assertions.Check(Vector3.Dot(LightSetupMath.Place(front, centre, yaw, 1).Position - centre, towards) > 0.999f,
                 $"frame: a light at +Z is towards the camera (camera at {camera})");
             Assertions.Check(Same(LightSetupMath.Place(up, centre, yaw, 1).Position - centre, Vector3.UnitY), $"frame: +Y is up (camera at {camera})");
+        }
+    }
+
+    static void MirroredAcrossTheShot()
+    {
+        var centre = new Vector3(10, 1.6f, -4);
+        foreach (var yaw in new[] { 0f, 1.1f, -2.7f })
+        {
+            var local = Shape(LightShapeId.SpotLight) with { Position = new Vector3(1.5f, 0.6f, 0.8f), Rotation = AimAlong(new Vector3(-1.5f, -0.6f, -0.8f)) };
+            var world = LightSetupMath.Place(local, centre, yaw, 1);
+            var mirrored = LightSetupMath.Mirror(world, centre, yaw);
+            Assertions.Check(Same(LightSetupMath.Capture(mirrored, centre, yaw, 1).Position, new Vector3(-1.5f, 0.6f, 0.8f)) && AimsAt(mirrored, centre),
+                $"mirror: a light on the shot's right goes as far to its left, still aimed at the head (yaw {yaw})");
+            Assertions.Check(Same(LightSetupMath.Mirror(mirrored, centre, yaw).Position, world.Position) && Same(LightSetupMath.Mirror(mirrored, centre, yaw).Rotation, world.Rotation) &&
+                             mirrored with { Position = world.Position, Rotation = world.Rotation } == world,
+                $"mirror: twice is where it was, and nothing but place and turn changes (yaw {yaw})");
         }
     }
 

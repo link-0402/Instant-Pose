@@ -1933,7 +1933,8 @@ internal sealed class PosingWindow : ToolWindow
         var save = poseFileView == 1;
         // The footer's buttons stay in view under the options; nothing is kept for it while it has none.
         var footer = !save && (import.Previewing || import.Pending || import.File != null);
-        var reserve = footer ? ImGui.GetFrameHeight() + ImGui.GetStyle().ItemSpacing.Y * 2 + 1 : 0;
+        var strength = footer && (import.Previewing || import.Pending);
+        var reserve = footer ? (ImGui.GetFrameHeight() + ImGui.GetStyle().ItemSpacing.Y) * (strength ? 2 : 1) + ImGui.GetStyle().ItemSpacing.Y + 1 : 0;
         if (ImGui.BeginChild("pose-file-body", new Vector2(0, -reserve)))
         {
             if (save)
@@ -2129,6 +2130,18 @@ internal sealed class PosingWindow : ToolWindow
     {
         ImGui.Separator();
         var open = import.Previewing || import.Pending;
+        if (open)
+        {
+            using var run = Ui.Disabled(import.MakingThumbnails);
+            ImGui.AlignTextToFramePadding();
+            ImGui.TextUnformatted("Strength");
+            ImGui.SameLine();
+            ImGui.SetNextItemWidth(-1);
+            var percent = import.Strength * 100;
+            if (ImGui.SliderFloat("##import-strength", ref percent, 0, 100, "%.0f%%", ImGuiSliderFlags.AlwaysClamp))
+                import.SetStrength(percent / 100);
+            Ui.Tooltip("How much of the pose to take. At 50% the actor ends up halfway between its own pose and the file's.");
+        }
         var spacing = ImGui.GetStyle().ItemSpacing.X;
         var buttons = open
             ? UiHelpers.ButtonWidth("Cancel") + spacing + IconTextWidth(FontAwesomeIcon.Check, "Apply")

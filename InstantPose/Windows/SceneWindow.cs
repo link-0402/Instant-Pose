@@ -1183,6 +1183,10 @@ internal sealed class SceneWindow : ToolWindow
             posing.CloseOnEscape();
             if (UiHelpers.MenuItem("Clone", null, "Duplicate this light, switched on."))
                 Picked(lights.Clone(light.Id));
+            if (UiHelpers.MenuItem("Clone to other side", null, "Duplicate this light on the actor's other side, left and right as the camera sees them."))
+                Picked(setups.Mirror(light.Id, clone: true));
+            if (UiHelpers.MenuItem("Move to other side", held, "Move it to the actor's other side, left and right as the camera sees them."))
+                problem = setups.Mirror(light.Id, clone: false).Problem;
             if (UiHelpers.MenuItem("Move to camera", held, "Move it to the camera, facing where it faces."))
                 problem = lights.MoveToCamera(light.Id);
             ImGui.Separator();

@@ -29,6 +29,7 @@ internal static class ImportScenarios
         Scenarios.Run(GroupYieldsAndRefuses);
         Scenarios.Run(GroupCommitsOnYield);
         Scenarios.Run(StartAfterCancelIsFresh);
+        Scenarios.Run(PartStrength);
     }
 
     static readonly PartialKey FaceKey = new(Key.ObjectIndex, SkeletonSlot.Body, 1);
@@ -79,6 +80,32 @@ internal static class ImportScenarios
     static bool Same(MotionTransform? a, MotionTransform? b) => a is { } x && b is { } y ? Same(x, y) : a == null && b == null;
 
     static PoseFile ParseText(string text) => PoseFiles.Parse(Encoding.UTF8.GetBytes(text));
+
+    static void PartStrength()
+    {
+        var face = FacePartial();
+        var from = MotionMath.ModelSpace(face.Description!, FaceReference);
+        // The root turns a quarter; the first bone turns too and grows; the second only follows.
+        var turned = FaceReference.ToArray();
+        turned[0] = turned[0] with { Rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitY, MathF.PI / 2) };
+        turned[1] = turned[1] with { Rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitY, 1.2f), Scale = new Vector3(2) };
+        var to = MotionMath.ModelSpace(face.Description!, turned);
+        Assertions.Check(ReferenceEquals(PoseBlend.At(face, from, to, 1), to) && ReferenceEquals(PoseBlend.At(face, from, to, 0), from),
+            "strength: all is the file's pose, none the actor's own, to the bit");
+        var half = PoseBlend.At(face, from, to, 0.5f);
+        var local = LocalsOf(face, half);
+        Assertions.Check(Near(local[0].Rotation, Quaternion.CreateFromAxisAngle(Vector3.UnitY, MathF.PI / 4)) && Near(local[1].Rotation, Quaternion.CreateFromAxisAngle(Vector3.UnitY, 0.7f)) &&
+                         Near(local[2].Rotation, FaceReference[2].Rotation) && half[1].Scale == new Vector3(1.5f) && half[2].Scale == Vector3.One,
+            "strength: at a half each bone turns and grows half its own way, and one below only follows");
+        Assertions.Check(Enumerable.Range(1, 2).All(b => MathF.Abs(Vector3.Distance(half[b].Position, half[0].Position) - FaceReference[b].Position.Length()) < 1e-6f),
+            "strength: the bones keep their length on the way");
+        turned = FaceReference.ToArray();
+        turned[1] = turned[1] with { Rotation = Quaternion.Identity };
+        to = from.ToArray();
+        to[1] = MotionMath.Compose(from[0], turned[1]);
+        half = PoseBlend.At(face, from, to, 0.5f);
+        Assertions.Check(half[0] == from[0] && half[2] == from[2] && half[1] != from[1], "strength: a bone the import leaves alone stays exactly as it is");
+    }
 
     // ---- Reading and writing ----
 
