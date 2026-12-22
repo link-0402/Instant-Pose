@@ -481,6 +481,93 @@ describe("rate limit", () => {
   });
 });
 
+describe("storage", () => {
+  const stored = (tag: string) =>
+    runInDurableObject(stub(), (_: Directory, state) => state.storage.kv.get<{ allow: string[]; lobby: boolean }>(`m:${tag}`));
+
+  /** Runs `action` and returns the tags whose entry was stored meanwhile, in order. */
+  async function storesDuring(action: () => Promise<void>): Promise<string[]> {
+    const tags: string[] = [];
+    let restore = () => {};
+    await runInDurableObject(stub(), (instance: Directory) => {
+      const target = instance as unknown as { storeNow(tag: string): void };
+      const real = target.storeNow;
+      target.storeNow = function (tag: string) {
+        tags.push(tag);
+        real.call(instance, tag);
+      };
+      restore = () => delete (target as { storeNow?: unknown }).storeNow;
+    });
+    await action();
+    await runInDurableObject(stub(), () => restore());
+    return tags;
+  }
+
+  it("stores nothing for hellos that change nothing", async () => {
+    const [a, b, c] = [newTag(), newTag(), newTag()];
+    const at = Date.now();
+    await setClock(() => at);
+    const { client: A } = await Client.player(a, [b, c]);
+    await setClock(() => at + 60_000); // long enough after the first to be stored if it counted as a change
+    const tags = await storesDuring(async () => {
+      for (let i = 0; i < 5; i++) await A.hello(a, [c, b, b, a]); // the same players in another order
+    });
+    expect(tags).toEqual([]);
+    expect(await stored(a)).toEqual({ key: A.key, allow: [b, c], lobby: false });
+  });
+
+  it("stores a player's changes at most once every 10 s, while the lists change at once", async () => {
+    const [a, b] = [newTag(), newTag()];
+    const at = Date.now();
+    await setClock(() => at);
+    const { client: A } = await Client.player(a, [b]);
+    const { client: B } = await Client.player(b, [a]);
+    expect(await A.next()).toEqual(peersOf(B));
+
+    const soon = await storesDuring(async () => {
+      for (const lobby of [true, false, true]) {
+        await A.hello(a, [b], lobby);
+        expect(await B.next()).toMatchObject({ t: "peers", list: [{ tag: a, lobby }] });
+      }
+    });
+    expect(soon).toEqual([]);
+    expect(await stored(a)).toMatchObject({ lobby: false });
+
+    await setClock(() => at + 10_000);
+    const later = await storesDuring(async () => {
+      await A.hello(a, [], true);
+    });
+    expect(later).toEqual([a]);
+    expect(await stored(a)).toMatchObject({ allow: [], lobby: true });
+  });
+
+  it("stores the newest of the changes made too soon once the 10 s have passed", async () => {
+    const [a, b] = [newTag(), newTag()];
+    const at = Date.now();
+    await setClock(() => at);
+    const { client: A } = await Client.player(a, [b]);
+    await setClock(() => at + 9_900);
+    await A.hello(a, [b], true);
+    await A.hello(a, [], true);
+    expect(await stored(a)).toMatchObject({ allow: [b], lobby: false });
+    await new Promise((r) => setTimeout(r, 300));
+    expect(await stored(a)).toMatchObject({ allow: [], lobby: true });
+  });
+
+  it("stores nothing for a player who left before the 10 s had passed", async () => {
+    const [a, b] = [newTag(), newTag()];
+    await Client.player(b, []); // keeps the directory from emptying
+    const at = Date.now();
+    await setClock(() => at);
+    const { client: A } = await Client.player(a, [b]);
+    await setClock(() => at + 9_800);
+    await A.hello(a, [b], true);
+    A.close();
+    await new Promise((r) => setTimeout(r, 400));
+    expect(await stored(a)).toBeUndefined();
+  });
+});
+
 describe("hibernation", () => {
   it("keeps players, entries and lists across hibernation", async () => {
     const [a, b, c] = [newTag(), newTag(), newTag()];

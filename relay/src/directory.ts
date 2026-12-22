@@ -14,6 +14,8 @@ const RATE_STRIKES = 10; // more than this many rate-limited errors within the w
 const RATE_STRIKE_WINDOW_MS = 10_000;
 // Clients send a bare `ping` every 30 s. A socket with no ping, frame or connect for this long is purged.
 const STALE_AFTER_MS = 75_000;
+// A player's entry is stored at most this often: every stored row counts towards the free plan's daily limit.
+const STORE_EVERY_MS = 10_000;
 
 const CLOSE_RATE_LIMITED = 4003;
 const CLOSE_TIMED_OUT = 4004;
@@ -32,7 +34,7 @@ interface Seat {
   at: number;
 }
 
-/** Durable KV `m:<tag>`, deleted when that tag's socket leaves. */
+/** Durable KV `m:<tag>` (for hibernation), deleted when that tag's socket leaves. */
 interface Entry {
   key: string;
   allow: string[];
@@ -56,6 +58,10 @@ export class Directory extends DurableObject<Env> {
   // Buckets start full again and liveness falls back to the ping timestamp the runtime keeps per socket.
   private index?: Map<string, WebSocket>;
   private readonly entries = new Map<string, Held>();
+  // When each connected tag's entry was last stored, and the timer that stores a change made too soon after it.
+  // A pending timer keeps the object from hibernating, so the change isn't lost.
+  private readonly storedAt = new Map<string, number>();
+  private readonly storing = new Map<string, ReturnType<typeof setTimeout>>();
   private readonly buckets = new WeakMap<WebSocket, Bucket>();
   private readonly lastFrameAt = new WeakMap<WebSocket, number>();
 
@@ -155,8 +161,10 @@ export class Directory extends DurableObject<Env> {
     const old = index.has(tag) ? this.entry(tag) : undefined;
     const before = this.listsOf([...(old?.allow ?? []), ...entry.allow], tag);
 
-    this.ctx.storage.kv.put(entryKey(tag), entry);
-    this.entries.set(tag, held(entry));
+    if (!old || !sameEntry(old, entry)) {
+      this.entries.set(tag, held(entry));
+      this.store(tag);
+    }
     index.set(tag, ws);
     if (seat.tag === undefined) ws.serializeAttachment({ tag, at: seat.at } satisfies Seat);
 
@@ -191,6 +199,9 @@ export class Directory extends DurableObject<Env> {
     const before = this.listsOf(this.entry(tag)?.allow ?? [], tag);
     index.delete(tag);
     this.entries.delete(tag);
+    clearTimeout(this.storing.get(tag) ?? null);
+    this.storing.delete(tag);
+    this.storedAt.delete(tag);
     if (index.size === 0) {
       await this.ctx.storage.deleteAll();
       return;
@@ -243,6 +254,25 @@ export class Directory extends DurableObject<Env> {
       this.entries.set(tag, e);
     }
     return e;
+  }
+
+  /** Stores the tag's entry now, or once STORE_EVERY_MS has passed since it was last stored (then as it is by that time). */
+  private store(tag: string): void {
+    const wait = (this.storedAt.get(tag) ?? -Infinity) + STORE_EVERY_MS - this.now();
+    if (wait > 0) {
+      if (!this.storing.has(tag)) this.storing.set(tag, setTimeout(() => this.storeNow(tag), wait));
+      return;
+    }
+    clearTimeout(this.storing.get(tag) ?? null);
+    this.storeNow(tag);
+  }
+
+  private storeNow(tag: string): void {
+    this.storing.delete(tag);
+    const e = this.entries.get(tag);
+    if (!e) return;
+    this.storedAt.set(tag, this.now());
+    this.ctx.storage.kv.put(entryKey(tag), { key: e.key, allow: e.allow, lobby: e.lobby } satisfies Entry);
   }
 
   private mutual(a: string, b: string): boolean {
@@ -330,6 +360,12 @@ function entryKey(tag: string): string {
 
 function held(e: Entry): Held {
   return { ...e, allowSet: new Set(e.allow) };
+}
+
+function sameEntry(old: Held, e: Entry): boolean {
+  return (
+    old.key === e.key && old.lobby === e.lobby && old.allow.length === e.allow.length && e.allow.every((t) => old.allowSet.has(t))
+  );
 }
 
 function isTag(v: unknown): v is string {

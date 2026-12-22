@@ -61,9 +61,11 @@ logs tags or payloads.
 
 - Socket attachment (survives hibernation): the socket's tag once it has said hello, and its connect time.
 - Durable storage: `m:<tag>` → `{key, allow, lobby}` per connected player, deleted when that player's socket leaves,
-  and all of it when the last player leaves or the first player says hello to an empty directory.
+  and all of it when the last player leaves or the first player says hello to an empty directory. A hello that changes
+  nothing stores nothing, and a changed entry is stored at most once every 10 s per player (the lists change at once).
 - Memory only: the tag to socket index (rebuilt from the sockets' attachments after hibernation), a cache of the
-  entries, the rate-limit buckets (10 frames a second, burst 20) and each socket's last frame time.
+  entries and when each was stored, the rate-limit buckets (10 frames a second, burst 20) and each socket's last frame
+  time.
 - Closes: 4003 `rate-limited`, 4004 `timed-out` (checked on every hello, as for lobbies), 4005 `superseded` (a new
   socket said hello with the same tag).
 
