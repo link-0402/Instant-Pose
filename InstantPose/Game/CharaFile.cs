@@ -538,13 +538,14 @@ internal static class CharaApply
         | ((parts & NpcParts.Face) != 0 ? HeldFields.LipColor | HeldFields.LeftEyeColor | HeldFields.RightEyeColor | HeldFields.FeatureColor : HeldFields.None)
         | ((parts & NpcParts.Body) != 0 ? HeldFields.SkinColor | HeldFields.MuscleTone : HeldFields.None);
 
-    /// <summary>The look's parts an apply asks the setter for: those <paramref name="parts"/> covers that the file has.</summary>
-    public static LookFields Mask(NpcParts parts, CharaFile file) => Fields(parts) & file.Present;
+    /// <summary>The look's parts an apply asks the setter for: those <paramref name="parts"/> covers that the file has, with the gear the toggles, which only a scene's look has (<see cref="SceneLooks"/>).</summary>
+    public static LookFields Mask(NpcParts parts, CharaFile file) =>
+        (Fields(parts) | ((parts & NpcParts.Gear) != 0 ? LookFields.Toggles : LookFields.None)) & file.Present;
 
-    /// <summary>The file's shader colours <paramref name="parts"/> covers.</summary>
+    /// <summary>The file's shader colours <paramref name="parts"/> covers, with the body the tints and wetness, which only a scene's look has (<see cref="SceneLooks"/>).</summary>
     public static Dictionary<HeldField, Vector4> Held(NpcParts parts, CharaFile file)
     {
-        var covered = Colours(parts);
+        var covered = Colours(parts) | ((parts & NpcParts.Body) != 0 ? HeldFields.Extended : HeldFields.None);
         return file.Held.Where(pair => (covered & HeldLayout.Bit(pair.Key)) != 0).ToDictionary(pair => pair.Key, pair => pair.Value);
     }
 
@@ -583,6 +584,9 @@ internal sealed class CharaPending(LookActor actor, CharaFile file, NpcParts par
     public CharaWait Wait { get; } = wait;
 
     public int Frames { get; set; }
+
+    /// <summary>Of those, the ones it waited for a weapon alone (<see cref="CharaApplies.WeaponFrames"/>).</summary>
+    public int WeaponFrames { get; set; }
 }
 
 /// <summary>
@@ -607,6 +611,9 @@ internal sealed class CharaApplies(ActorAppearances looks, LookHolds holds, Func
     /// <see cref="ActorSpawns.DrawFrames"/> each, then Glamourer's redraw), so only a spawn that never settles gives up.
     /// </summary>
     public const int MaxWaitFrames = 1500;
+
+    /// <summary>Frames the colours wait for a weapon whose tint is among them once the body's can be read: a scene's look may name a weapon the actor hasn't.</summary>
+    public const int WeaponFrames = 60;
 
     /// <summary>What a queued <c>.chara</c> file is to the user, in the messages.</summary>
     public const string FileWhat = "its .chara file";
@@ -650,12 +657,35 @@ internal sealed class CharaApplies(ActorAppearances looks, LookHolds holds, Func
         }
         if (colours.Count == 0)
             return Done(actor, outcome, null);
-        if (outcome is { Redrawing: true })
+        // A weapon put on in place has its new draw object some frames later, as after a redraw.
+        if (outcome is { Redrawing: true } || outcome != null && (outcome.Changed & LookFields.Weapons) != 0 && colours.Keys.Any(field => HeldLayout.Object(field) != HeldObject.Body))
         {
             pending.Add(new CharaPending(actor, file, parts, CharaWait.Colours));
             return Done(actor, outcome, null);
         }
-        return Done(actor, outcome, holds.Set(objectIndex, colours) is { } why ? $"The look was applied, but not its colours: {why}" : null);
+        return Done(actor, outcome, Hold(objectIndex, colours));
+    }
+
+    /// <summary>
+    /// Puts a scene's whole look on the actor at the index now. What is held on it and not in the look (<see cref="SceneLooks.Released"/>) is let
+    /// go first, as a release puts back the colour of the look the actor has then, and held again when the look is refused.
+    /// <paramref name="routed"/>: the toggles Glamourer took already, left out here, a hidden hat with them. Why something wasn't done, or null.
+    /// </summary>
+    public string? ApplyScene(int objectIndex, CharaFile look, LookFields routed, bool forceRedraw)
+    {
+        var kept = new Dictionary<HeldField, Vector4>();
+        if (looks.Resolve(objectIndex).Actor is { } actor && SceneLooks.Released(look, holds.HeldOn(objectIndex, actor.Address)) is var released and not HeldFields.None)
+        {
+            foreach (var field in HeldLayout.In(released))
+                kept[field] = holds.Find(objectIndex)!.Fields[field].Value;
+            holds.Release(objectIndex, released);
+        }
+        if (routed != LookFields.None)
+            look = look with { Present = look.Present & ~routed, Look = (routed & LookFields.HatHidden) != 0 ? look.Look.AsShown() : look.Look };
+        var (outcome, problem) = Apply(objectIndex, look, NpcParts.All, forceRedraw);
+        if (outcome == null && problem != null && kept.Count > 0)
+            Hold(objectIndex, kept);
+        return problem;
     }
 
     /// <summary>
@@ -711,9 +741,10 @@ internal sealed class CharaApplies(ActorAppearances looks, LookHolds holds, Func
                 continue;
             }
             var colours = CharaApply.Held(entry.Parts, entry.File);
-            var needed = colours.Keys.Aggregate(HeldFields.None, (all, field) => all | HeldLayout.Bit(field));
             // The new draw object's colours may be readable a frame after the redraw ends.
-            if (looks.Redrawing(index) != null || holds.Read(index) is not { } read || (read.Readable & needed) != needed)
+            var readable = looks.Redrawing(index) == null ? holds.Read(index)?.Readable : null;
+            var missing = colours.Keys.Where(field => ((readable ?? HeldFields.None) & HeldLayout.Bit(field)) == 0).ToList();
+            if (readable == null || missing.Any(field => HeldLayout.Object(field) == HeldObject.Body) || missing.Count > 0 && ++entry.WeaponFrames <= WeaponFrames)
             {
                 if (entry.Frames > MaxWaitFrames)
                 {
@@ -724,14 +755,26 @@ internal sealed class CharaApplies(ActorAppearances looks, LookHolds holds, Func
                 continue;
             }
             pending.Remove(entry);
-            if (holds.Set(index, colours) is { } refused)
+            if (Hold(index, colours) is { } partly)
             {
-                var partly = $"The look was applied, but not its colours: {refused}";
                 Last = new CharaResult(entry.Actor, Last?.Actor == entry.Actor ? Last.Outcome : null, partly);
                 warn?.Invoke($"Actor {index}: {partly}");
                 spawnNote?.Invoke(entry.Actor, partly);
             }
         }
+    }
+
+    /// <summary>
+    /// Holds the colours on the actor; what wasn't held and why, or null. The tint of a weapon that isn't there is left out, as the holds refuse
+    /// a set whole when one of its fields can't be read.
+    /// </summary>
+    private string? Hold(int index, Dictionary<HeldField, Vector4> colours)
+    {
+        var readable = holds.Read(index)?.Readable ?? HeldFields.None;
+        var there = colours.Where(pair => HeldLayout.Object(pair.Key) == HeldObject.Body || (readable & HeldLayout.Bit(pair.Key)) != 0).ToDictionary();
+        if (there.Count > 0 && holds.Set(index, there) is { } why)
+            return $"The look was applied, but not its colours: {why}";
+        return there.Count < colours.Count ? "The look was applied, but not the tint of a weapon that isn't there." : null;
     }
 
     /// <summary>The tracker dropped the actor at the index: what waits for it is forgotten.</summary>

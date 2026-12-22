@@ -49,6 +49,12 @@ public sealed record ImportOptions
     /// </summary>
     public bool EveryPosition { get; init; }
 
+    /// <summary>
+    /// As <see cref="EveryPosition"/>, for the body's partials with these indexes alone: a scene's pose going back on an actor whose face, hair or
+    /// gear may be others than it was saved on (<c>SceneLoads.Positions</c>). Null for none.
+    /// </summary>
+    public IReadOnlySet<int>? EveryPositionOf { get; init; }
+
     /// <summary>Brio's bone filters left out of the import; <c>ex</c> by default, as Brio's importer does.</summary>
     public string[] LeftOut { get; init; } = ["ex"];
 
@@ -342,9 +348,12 @@ internal static class ImportChoice
     /// gesture builds on). A fresh array; <paramref name="pose"/> copied unchanged when the plan doesn't take the partial or it has
     /// no rest pose of its length, or the plan's source is a .livepose (<see cref="LivePoses.Target"/> builds those).
     /// </summary>
-    public static MotionTransform[] Target(ImportPlan plan, PartialSkeleton partial, MotionTransform[] pose) =>
-        Build(plan, partial, pose, plan.Takes(partial.Index), plan.File.Bones, plan.Chooses,
-            (bone, import) => plan.Positions && (plan.Options.EveryPosition || import.Moved.Contains(bone.Name)) && !plan.Anchored(bone));
+    public static MotionTransform[] Target(ImportPlan plan, PartialSkeleton partial, MotionTransform[] pose)
+    {
+        var every = plan.Options.EveryPosition || plan.Options.EveryPositionOf?.Contains(partial.Index) == true;
+        return Build(plan, partial, pose, plan.Takes(partial.Index), plan.File.Bones, plan.Chooses,
+            (bone, import) => plan.Positions && (every || import.Moved.Contains(bone.Name)) && !plan.Anchored(bone));
+    }
 
     /// <summary>
     /// <see cref="Target(ImportPlan, PartialSkeleton, MotionTransform[])"/> for a partial of <paramref name="slot"/>. A weapon, prop or

@@ -3,6 +3,7 @@ using Dalamud.Interface;
 using Dalamud.Interface.ImGuiFileDialog;
 using Dalamud.Plugin.Services;
 using FFXIVClientStructs.FFXIV.Client.UI.Agent;
+using System.Numerics;
 using InstantPose.Game;
 using InstantPose.Posing;
 using LinkUi;
@@ -170,7 +171,8 @@ internal sealed unsafe class SceneSaver(PoseSession session, ImportPreview impor
             row.Member ?? (session.Names.Player(row.Id) ? session.Names.Get(row.Id) : null), row.Creator, Frozen(row.Id))).ToList();
         var lightList = session.Lights;
         // A studio set's matching lights belong to the set, a duty stage's lights to the stage, not the scene.
-        var lights = lightList.Views.Where(view => !view.Unsaved).Select(view =>new CaptureLight(view.Label, lightList.Read(view.Id), view.Hidden, view.Id, view.Gobo, view.Fixture)).ToList();
+        var lights = lightList.Views.Where(view => !view.Unsaved).Select(view =>new CaptureLight(view.Label, lightList.Read(view.Id), view.Hidden, view.Id, view.Gobo, view.Fixture,
+            view.Import is { } import ? new WorldLightSpot(import.Position, import.LightShape) : null)).ToList();
         var cameraList = session.Cameras;
         var cameras = cameraList.Cameras.Select(camera =>
         {
@@ -180,7 +182,7 @@ internal sealed unsafe class SceneSaver(PoseSession session, ImportPreview impor
         var map = AgentMap.Instance();
         return new SceneCaptureInput(session.WorldState.Territory, map != null ? map->CurrentMapId : 0, actors, session.Props.Views, lights, cameras,
             EnvironmentRecords.From(session.WorldLocks, session.WorldSections, session.WorldWaterHousing), session.Tree.Folders, session.BoneLinks.Links,
-            session.LightGroups.All, session.PostFx.CaptureRecord(), session.PostFx.HeightFog is { Enabled: true } fog ? fog : null);
+            session.LightGroups.All, session.PostFx.CaptureRecord(), session.PostFx.HeightFog is { Enabled: true } fog ? fog : null, lightList.WorldOff.Count);
     }
 
     /// <summary>Whether GPose's motion freeze holds the actor: its marker set, or cleared for a moment by a status add (<see cref="StatusGame.Thawing"/>).</summary>
@@ -367,8 +369,29 @@ internal sealed unsafe class SceneSaver(PoseSession session, ImportPreview impor
             return import.PoseOf(actor, out problem);
         }
 
+        public IReadOnlyDictionary<int, string>? Rests(int objectIndex) => session.Tracker.Find(objectIndex)?.Body.Model.Rests();
+
         // A GPose Together stand-in's look is read too: a read makes no call Glamourer could take for the member's.
-        public CharaFile? Look(int objectIndex, out string? problem) => charas.Build(objectIndex, out problem, standIns: true);
+        public CharaFile? Look(int objectIndex, out string? problem) =>
+            charas.Build(objectIndex, out problem, standIns: true) is { } look ? SceneLooks.With(look, Held(objectIndex), WeaponsHidden(objectIndex), session.Appearances.Read(objectIndex)?.Drawn.Gear[GearSlot.Head]) : null;
+
+        /// <summary>The tints and wetness held on the actor: the values held, as a weapon not drawn now can't be read.</summary>
+        private IEnumerable<KeyValuePair<HeldField, Vector4>> Held(int objectIndex) =>
+            session.Tracker.Find(objectIndex) is { } actor && session.Holds.Find(objectIndex) is { } entry && entry.Actor == new LookActor(objectIndex, actor.Address)
+                ? entry.Fields.Where(pair => (HeldLayout.Bit(pair.Key) & HeldFields.Extended) != 0).Select(pair => KeyValuePair.Create(pair.Key, pair.Value.Value))
+                : [];
+
+        /// <summary>
+        /// Whether the main hand's weapon is hidden by its slot's bit, which the game draws it by (the flag can say otherwise); on an actor hidden
+        /// here its own slot's. Null when it can't be read.
+        /// </summary>
+        private unsafe bool? WeaponsHidden(int objectIndex)
+        {
+            if (session.Tracker.Find(objectIndex) is not { } actor)
+                return null;
+            var character = session.Tracker.Validate(actor);
+            return character == null ? null : ((session.Actions.OwnWeaponSlots(objectIndex, actor.Address) ?? ActorActions.WeaponSlotsHidden(character)) & 1) != 0;
+        }
 
         // Glamourer's read makes a state for a name without one, so a switched-off Glamourer isn't asked (P8.7a): the spawn is saved with its look only.
         public bool GlamourerAvailable => session.Switches.Allowed(LinkPlugin.Glamourer) && session.Looks.Available;

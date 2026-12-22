@@ -135,7 +135,7 @@ internal sealed class CharaFileActions(PoseSession session, ActorRoster roster, 
         problem = null;
         // Never a game name in the file (p8-map decision 9): the rename, else "Actor N".
         var row = roster.Row(objectIndex);
-        return CharaFiles.From(read.Drawn, colours, SceneNames.ForIndex(row is { Renamed: true } ? row.Name : null, row?.GameName, objectIndex));
+        return CharaFiles.From(read.Drawn.AsShown(), colours, SceneNames.ForIndex(row is { Renamed: true } ? row.Name : null, row?.GameName, objectIndex));
     }
 
     /// <summary>Saves the actor's look as a .chara file at the path, checked by reading it back first. Why not, or null.</summary>

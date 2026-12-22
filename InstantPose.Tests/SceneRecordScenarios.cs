@@ -32,6 +32,11 @@ internal static class SceneRecordScenarios
         Scenarios.Run(LightSetups);
         Scenarios.Run(LightSetupFrame);
         Scenarios.Run(MotionFreeze);
+        Scenarios.Run(RestsKept);
+        Scenarios.Run(WornKept);
+        Scenarios.Run(WornAsShown);
+        Scenarios.Run(WorldLightKept);
+        Scenarios.Run(EffectLinksKept);
     }
 
     /// <summary>An actor's motion freeze: written only when set and read back so; an older file without the key reads as running; a value that isn't a bool leaves the actor out.</summary>
@@ -201,6 +206,141 @@ internal static class SceneRecordScenarios
         WriteRefused(tracked with { Cameras = [tracked.Cameras[0] with { Track = Guid.NewGuid() }, scene.Cameras[1]] }, "tracked bones of no actor");
         WriteRefused(tracked with { Cameras = [scene.Cameras[0], scene.Cameras[1] with { Track = Spawn, Camera = scene.Cameras[1].Camera with { Track = bones } }] },
             "a free camera tracking bones");
+    }
+
+    /// <summary>The rest poses an actor's pose was made on: the round trip, none in an older file, what is refused.</summary>
+    static void RestsKept()
+    {
+        var scene = Scene();
+        SceneRecord With(Dictionary<int, string>? rests) => scene with { Actors = [scene.Actors[0], scene.Actors[1] with { Rests = rests }, scene.Actors[2]] };
+        var bytes = Bytes(With(new Dictionary<int, string> { [2] = "FEDCBA9876543210", [0] = "0123456789ABCDEF" }));
+        var read = SceneRecords.Read(bytes);
+        Assertions.Check(read is { Scene: { } back, LeftOut.Count: 0 } && back.Actors[1].Rests is { Count: 2 } rests && rests[0] == "0123456789ABCDEF" && rests[2] == "FEDCBA9876543210" &&
+                         back.Actors[0].Rests == null && Bytes(back).AsSpan().SequenceEqual(bytes),
+            $"rest poses: they read back by partial, and the file is the same written again ({read.Problem}{string.Join(" / ", read.LeftOut)})");
+        Assertions.Check(!Encoding.UTF8.GetString(Bytes(scene)).Contains("\"Rests\"", StringComparison.Ordinal) && SceneRecords.Read(Bytes(scene)).Scene!.Actors.All(actor => actor.Rests == null),
+            "rest poses: an older file has none");
+        foreach (var (what, value) in new (string, JsonNode)[]
+                 {
+                     ("that aren't an object", 1), ("of a partial that isn't a number", new JsonObject { ["face"] = "0123456789ABCDEF" }), ("of a partial below 0", new JsonObject { ["-1"] = "0123456789ABCDEF" }),
+                     ("of one partial twice", new JsonObject { ["1"] = "0123456789ABCDEF", ["01"] = "0123456789ABCDEF" }), ("too short", new JsonObject { ["1"] = "0123" }),
+                     ("that isn't text", new JsonObject { ["1"] = 5 }), ("that isn't a fingerprint", new JsonObject { ["1"] = "not one, 16 long" }), ("that is null", new JsonObject { ["1"] = null }),
+                 })
+            LeftOut(Tampered(root => Actor(root, 2)["Rests"] = value), $"rest poses {what}", kept => kept.Actors.Count == 2 && kept.Actors.All(actor => actor.Id != Spawn2));
+        WriteRefused(With(new Dictionary<int, string> { [0] = "0123" }), "rest poses that aren't fingerprints");
+    }
+
+    /// <summary>The toggles a save keeps are what shows, not the game's flags, and a load lets go of what the look doesn't hold.</summary>
+    static void WornAsShown()
+    {
+        var bare = Look();
+        var hat = bare with { Look = bare.Look with { Gear = [new LookGear(100, 1, 0, 0), .. bare.Look.Gear[1..]] } };
+        CharaFile Flagged(CharaFile look) => look with { Look = look.Look with { HatHidden = true, WeaponHidden = true } };
+        Assertions.Check(SceneLooks.With(Flagged(hat), []).Look is { HatHidden: true, WeaponHidden: true } hidden && hidden.Gear[0] == hat.Look.Gear[0], "worn as shown: a hidden hat is saved with its toggle");
+        Assertions.Check(SceneLooks.With(Flagged(bare), [], hat: hat.Look.Gear[0]).Look is { HatHidden: true } filled && filled.Gear[0] == hat.Look.Gear[0], "worn as shown: the hat a .chara leaves out is put back");
+        Assertions.Check(!SceneLooks.With(bare, []).Look.HatHidden, "worn as shown: no hat at all isn't a hidden one");
+        Assertions.Check(!SceneLooks.With(Flagged(bare), [], false).Look.WeaponHidden && SceneLooks.With(bare, [], true).Look.WeaponHidden, "worn as shown: the weapons by the slot that draws them, not the flag");
+
+        var held = HeldFields.CharacterTint | HeldFields.MainHandTint | HeldFields.LipColor;
+        var tinted = SceneLooks.With(bare with { Held = new Dictionary<HeldField, Vector4> { [HeldField.LipColor] = Vector4.One } }, [KeyValuePair.Create(HeldField.CharacterTint, Vector4.One)]);
+        Assertions.Check(SceneLooks.Released(tinted, held) == HeldFields.MainHandTint && SceneLooks.Released(SceneLooks.With(bare, []), held) == held && SceneLooks.Released(tinted, HeldFields.None) == HeldFields.None,
+            "released: what is held now and the scene's look doesn't hold");
+        Assertions.Check(SceneLooks.Released(bare, held) == HeldFields.None && SceneLooks.Released(SceneLooks.HeldOnly(tinted)!, held) == HeldFields.None, "released: nothing for an older file's look, or beside an MCDF's");
+    }
+
+    /// <summary>The toggles, tints and wetness a scene keeps beside an actor's <c>.chara</c>: the round trip, off as well as on, older files without them, what is refused.</summary>
+    static void WornKept()
+    {
+        var held = new Dictionary<HeldField, Vector4>
+        {
+            [HeldField.CharacterTint] = new(Third, Tenth, 1, 0.75f), [HeldField.OffHandTint] = new(1, 0.5f, 0.25f, 1), [HeldField.ForcedWetness] = new(0.6f, 0, 0, 0),
+        };
+        var plain = Look();
+        SceneRecord With(CharaFile look) => Scene() with { Actors = [Scene().Actors[0], Scene().Actors[1] with { Look = look }, Scene().Actors[2]] };
+        var worn = With(SceneLooks.With(plain with { Look = plain.Look with { HatHidden = true, WeaponHidden = true } }, held));
+        var bytes = Bytes(worn);
+        var read = SceneRecords.Read(bytes);
+        Assertions.Check(read is { Scene: { } back, LeftOut.Count: 0 } && Bytes(back).AsSpan().SequenceEqual(bytes) && back.Actors[1].Look is { } look &&
+                         look.Look is { HatHidden: true, VisorToggled: false, WeaponHidden: true, VieraEarsHidden: false } && (look.Present & LookFields.Toggles) == LookFields.Toggles &&
+                         held.All(pair => look.Held[pair.Key] == pair.Value) && look.Held.Count == held.Count,
+            $"worn: the toggles, tints and wetness read back the same ({read.Problem}{string.Join(" / ", read.LeftOut)})");
+        var off = SceneRecords.Read(Bytes(With(SceneLooks.With(plain, []))));
+        Assertions.Check(off.Scene?.Actors[1].Look is { Look: { HatHidden: false, VisorToggled: false } } shown && (shown.Present & LookFields.Toggles) == LookFields.Toggles && shown.Held.Count == 0,
+            "worn: toggles that are off are kept as off, so a load puts a hat back on");
+        var older = SceneRecords.Read(Bytes(Scene()));
+        Assertions.Check(!Encoding.UTF8.GetString(Bytes(Scene())).Contains("\"Toggles\"", StringComparison.Ordinal) && older.Scene!.Actors[1].Look is { } old && (old.Present & LookFields.Toggles) == LookFields.None,
+            "worn: an older file's look says nothing of them");
+        Assertions.Check(CharaFiles.Read(Encoding.UTF8.GetBytes(CharaFiles.Write(worn.Actors[1].Look!)), out _) is { } exported && (exported.Present & LookFields.Toggles) == LookFields.None &&
+                         exported.Held.Count == 0,
+            "worn: a .chara file still holds none of them");
+
+        foreach (var (what, change) in new (string, Action<JsonObject>)[]
+                 {
+                     ("a toggle that isn't one", actor => actor["Toggles"] = new JsonArray("Cloak")),
+                     ("toggles that aren't a list", actor => actor["Toggles"] = 1),
+                     ("a held value that isn't a tint", actor => actor["Held"] = new JsonObject { ["LipColor"] = new JsonArray(1, 1, 1, 1) }),
+                     ("a tint of three numbers", actor => actor["Held"] = new JsonObject { ["CharacterTint"] = new JsonArray(1, 1, 1) }),
+                     ("a wetness that isn't finite", actor => actor["Held"] = new JsonObject { ["ForcedWetness"] = JsonNode.Parse("[1e39]") }),
+                 })
+        {
+            var root = JsonNode.Parse(bytes)!.AsObject();
+            change(Actor(root, 1));
+            var bad = SceneRecords.Read(Encoding.UTF8.GetBytes(root.ToJsonString()));
+            Assertions.Check(bad is { Scene.Actors.Count: 2, LeftOut.Count: > 0 }, $"worn: {what} leaves the actor out, listed ({bad.Problem}{string.Join(" / ", bad.LeftOut)})");
+        }
+        WriteRefused(With(SceneLooks.With(plain, new Dictionary<HeldField, Vector4> { [HeldField.CharacterTint] = new(float.NaN) })), "a tint that isn't finite");
+    }
+
+    static void WorldLightKept()
+    {
+        var at = new WorldLightSpot(new Vector3(Third, -12.5f, 300), (uint)LightShapeId.SpotLight);
+        var scene = Scene() with { Lights = [Scene().Lights[0] with { World = at }] };
+        var bytes = Bytes(scene);
+        var read = SceneRecords.Read(bytes);
+        Assertions.Check(read is { Scene: { } back, LeftOut.Count: 0 } && back.Lights[0].World is { } world && Bits(world.Position, at.Position) && world.LightShape == at.LightShape && Bytes(back).AsSpan().SequenceEqual(bytes),
+            $"world light: where the copied light stands reads back to the bit, with its shape ({read.Problem})");
+        Assertions.Check(SceneRecords.Read(Bytes(Scene())).Scene!.Lights[0].World == null && !JsonNode.Parse(Bytes(Scene()))!["Lights"]![0]!.AsObject().ContainsKey("World"),
+            "world light: a light that isn't a copy has none");
+        foreach (var (what, json) in new[]
+                 {
+                     ("a place that isn't finite", """{"Position": [1, 1e39, 0], "LightShape": 2}"""), ("no shape", """{"Position": [1, 2, 0]}"""), ("no place", """{"LightShape": 2}"""), ("a bare place", "[1, 2, 0]"),
+                 })
+        {
+            var bad = SceneRecords.Read(Tampered(root => root["Lights"]![0]!["World"] = JsonNode.Parse(json)));
+            Assertions.Check(bad is { Scene.Lights.Count: 0, LeftOut.Count: > 0 }, $"world light: {what} leaves the light out, listed ({bad.Problem}{string.Join(" / ", bad.LeftOut)})");
+        }
+        WriteRefused(Scene() with { Lights = [Scene().Lights[0] with { World = new WorldLightSpot(new Vector3(float.NaN), 2) }] }, "a world light's place that isn't finite");
+    }
+
+    static void EffectLinksKept()
+    {
+        var effects = new PostFxRecord(GodRaySettings.Default with { Enabled = true, SourceMode = GodRaySourceMode.Light }, DofSettings.Default with { Enabled = true });
+        var scene = Scene() with { Effects = effects, EffectLinks = new SceneEffectLinks(Light, Spawn) };
+        var bytes = Bytes(scene);
+        var read = SceneRecords.Read(bytes);
+        Assertions.Check(read is { Scene: { } back, LeftOut.Count: 0 } && back.EffectLinks == scene.EffectLinks && Bytes(back).AsSpan().SequenceEqual(bytes),
+            $"effect links: the light and the actor followed read back by the scene's ids ({read.Problem}{string.Join(" / ", read.LeftOut)})");
+        Assertions.Check(SceneRecords.Read(Bytes(scene with { EffectLinks = null })).Scene is { EffectLinks: null } && !JsonNode.Parse(Bytes(Scene()))!.AsObject().ContainsKey("EffectLinks"),
+            "effect links: none are written for a scene without them, as in an older file");
+
+        SceneRead Changed(Action<JsonObject> change)
+        {
+            var root = JsonNode.Parse(bytes)!.AsObject();
+            change(root);
+            return SceneRecords.Read(Encoding.UTF8.GetBytes(root.ToJsonString()));
+        }
+        var dropped = Changed(root =>
+        {
+            Actor(root, 1)["Yaw"] = 3.5f;
+            root["Lights"]![0]!["Light"]!.AsObject().Remove("Name");
+        });
+        Assertions.Check(dropped.Scene is { EffectLinks: null or { Light: null, Actor: null } } && Has(dropped.LeftOut, "god rays followed a skipped light") && Has(dropped.LeftOut, "focused on a skipped actor"),
+            $"effect links: with the light and actor skipped they go, listed ({dropped.Problem}{string.Join(" / ", dropped.LeftOut)})");
+        var broken = Changed(root => root["EffectLinks"] = 5);
+        Assertions.Check(broken.Scene is { EffectLinks: null, Effects: not null } && Has(broken.LeftOut, "Skipped what the effects follow"), "effect links: ones that can't be read are skipped, the effects kept");
+        Assertions.Check(Changed(root => root["EffectLinks"]!["Light"] = Guid.NewGuid().ToString()).Scene == null, "effect links: an id that is no light of the scene refuses the file");
+        WriteRefused(scene with { EffectLinks = new SceneEffectLinks(Spawn, null) }, "god rays following an actor's id");
+        WriteRefused(scene with { EffectLinks = new SceneEffectLinks(null, Light) }, "a focus on a light's id");
     }
 
     private const float Tolerance = 1e-4f;
@@ -564,7 +704,7 @@ internal static class SceneRecordScenarios
         var game = GameRecord with { Setup = GameRecord.Setup with { Fixed = spot } };
         var fixedAt = here.Camera(into.Camera(game));
         Assertions.Check(Near(fixedAt.Setup.Fixed!.Value, expected) && fixedAt.View == game.View && fixedAt.Setup.Offset == game.Setup.Offset && fixedAt.Free == null,
-            "frame: a game camera's fixed position moves; its angle and offset stay the world's (open check 3)");
+            "frame: a game camera's fixed position moves; the file's angle stays the world's (a load turns it) and its offset the camera's own");
         Assertions.Check(ScenePlacement.Grounded(new Vector3(1, 2, 3), new Vector3(0.1f, 0.25f, 0.3f)) == new Vector3(1, 1.75f, 3), "frame: grounded takes off the draw offset's height only");
         var scene = Scene();
         Assertions.Check(ScenePlacement.WhereSavedAllowed(scene, 132) && !ScenePlacement.WhereSavedAllowed(scene, 133) && !ScenePlacement.WhereSavedAllowed(scene with { Territory = 0 }, 0),

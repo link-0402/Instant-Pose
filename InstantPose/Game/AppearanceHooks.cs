@@ -168,13 +168,13 @@ internal sealed unsafe class AppearanceHooks : IDisposable
         return createHook!.OriginalDisposeSafe(modelId, customize, equipment, usage);
     }
 
-    /// <summary>The entry's parts written over the create call's arguments; the head yields where the game passed other than <c>DrawData</c>'s.</summary>
+    /// <summary>The entry's parts written over the create call's arguments; the head yields while the hat is hidden and where the game passed other than <c>DrawData</c>'s.</summary>
     private void Replay(Drawing current, ref uint modelId, CustomizeData* customize, EquipmentModelId* equipment)
     {
         Span<LookGear> gear = stackalloc LookGear[ActorLook.GearSlots];
         for (var slot = 0; slot < ActorLook.GearSlots; slot++)
             gear[slot] = Gear(equipment[slot]);
-        var headYields = gear[0] != Gear(current.Character->DrawData.EquipmentModelIds[0]);
+        var headYields = current.Character->DrawData.IsHatHidden || gear[0] != Gear(current.Character->DrawData.EquipmentModelIds[0]);
         var (written, differed) = LookReplay.Apply(current.Entry, ref modelId, customize->Data[..ActorLook.CustomizeSize], gear, headYields);
         for (var slot = 0; slot < ActorLook.GearSlots; slot++)
             if ((written & LookBits.GearSlot(slot)) != 0)

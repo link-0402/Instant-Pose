@@ -19,8 +19,8 @@ namespace InstantPose.Game;
 /// (<c>Editor/Characters/Handlers/CustomizeEditor.cs</c> and <c>EquipmentEditor.cs</c>, GPL-3.0): customize in place by
 /// <c>Human.UpdateDrawData</c> with equipment skipped, here with the new bytes handed in rather than written into <c>Human.Customize</c> first;
 /// gear by <c>SetEquipmentSlotModel</c>; weapons by <c>LoadWeapon</c> with their <c>DrawData</c> id written too (Brio's
-/// <c>Game/Actor/ActorAppearanceService.cs</c>, GPL-3.0); glasses by <c>SetGlasses</c>; hat by <c>HideHeadgear</c> (the head slot drawn again
-/// when shown, Ktisis's); visor by <c>SetVisor</c>; weapons hidden by <c>HideWeapons</c>; Viera ears hidden by <c>HideVieraEars</c> (Brio's
+/// <c>Game/Actor/ActorAppearanceService.cs</c>, GPL-3.0); glasses by <c>SetGlasses</c>; hat by <c>HideHeadgear</c> (the head slot drawn
+/// after it, as Ktisis does when shown); visor by <c>SetVisor</c>; weapons hidden by <c>HideWeapons</c>; Viera ears hidden by <c>HideVieraEars</c> (Brio's
 /// toggle); alpha by the field. A redraw by <c>DisableDraw</c>,
 /// <c>IsReadyToDraw</c> and <c>EnableDraw</c> (Brio's <c>Game/Actor/ActorRedrawService.cs</c>), or on unload Penumbra's <c>RedrawObject</c>,
 /// the only plugin call here. Every call first checks the object index is a GPose actor's (200 to 439) and refuses anything else; an object
@@ -100,18 +100,18 @@ internal sealed unsafe class AppearanceGame(ActorTracker tracker, IObjectTable o
             character->DrawData.SetGlasses(slot, id);
     }
 
-    public void SetHatHidden(LookActor actor, bool hidden)
+    public void SetHatHidden(LookActor actor, bool hidden, LookGear head)
     {
         var character = Writable(actor);
         if (character == null)
             return;
         character->DrawData.HideHeadgear(0, hidden);
-        // Ktisis draws the head slot again when the hat is shown.
-        var human = hidden ? null : HumanOf(character);
+        // Shown, the call draws DrawData's hat, not the look's; and it does nothing when the flag is so already, whatever is drawn.
+        var human = HumanOf(character);
         if (human != null)
         {
-            var head = human->EquipmentModels[(int)DrawDataContainer.EquipmentSlot.Head];
-            human->SetEquipmentSlotModel((uint)DrawDataContainer.EquipmentSlot.Head, &head);
+            var model = hidden ? default : Model(head);
+            human->SetEquipmentSlotModel((uint)DrawDataContainer.EquipmentSlot.Head, &model);
         }
     }
 

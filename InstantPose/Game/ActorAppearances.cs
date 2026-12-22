@@ -28,7 +28,8 @@ internal interface IAppearanceGame
 
     void SetGlasses(LookActor actor, int slot, ushort id);
 
-    void SetHatHidden(LookActor actor, bool hidden);
+    /// <summary>Hides the hat (an empty head slot is drawn) or shows it, drawn as <paramref name="head"/>: the game's own call draws <c>DrawData</c>'s.</summary>
+    void SetHatHidden(LookActor actor, bool hidden, LookGear head);
 
     void SetVisor(LookActor actor, bool toggled);
 
@@ -139,6 +140,9 @@ internal sealed class ActorAppearances(IAppearanceGame game, Action<string>? war
     /// <summary>Frames a redraw stage waits (Brio's 100 tries): then the actor is enabled anyway, or the wait for its draw object ends.</summary>
     public const int MaxWaitFrames = 100;
 
+    /// <summary>Frames after a hat was hidden here in which its slot may still name it: the empty head loads first.</summary>
+    public const int HatFrames = 60;
+
     public const string NotGPosing = "Look changes only work in GPose.";
 
     public const string StandInLook =
@@ -209,8 +213,28 @@ internal sealed class ActorAppearances(IAppearanceGame game, Action<string>? war
         return (actor, null);
     }
 
-    /// <summary>The look of the tracked actor at the index, read only (no baseline taken), or null.</summary>
-    public LookRead? Read(int objectIndex) => game.Tracked(objectIndex) is { } actor ? game.Read(actor) : null;
+    /// <summary>The look of the tracked actor at the index, read only (no baseline taken), a hidden hat in its head slot, or null.</summary>
+    public LookRead? Read(int objectIndex) => game.Tracked(objectIndex) is { } actor ? Read(actor, Baseline.Find(objectIndex)) : null;
+
+    /// <summary>
+    /// The actor's look with a hidden hat in its head slot, which the game draws empty: the hat hidden here (<see cref="LookBaseline.Hat"/>), else
+    /// <c>DrawData</c>'s, so whatever edits, redraws, saves or shows it again has it. A hat drawn though the game's flag hides it reads as shown
+    /// (Glamourer shows one without the flag), but for the <see cref="HatFrames"/> after one was hidden here, when the slot may still name it.
+    /// </summary>
+    private LookRead? Read(LookActor actor, LookBaseline? baseline)
+    {
+        if (game.Read(actor) is not { } read)
+            return null;
+        if (!read.Human || !read.Drawn.HatHidden)
+            return read;
+        var ours = baseline?.Actor == actor ? baseline : null;
+        return read with
+        {
+            Drawn = read.Drawn.Gear[GearSlot.Head].Id != 0 && ours is not { HatSettling: > 0 }
+                ? read.Drawn with { HatHidden = false }
+                : read.Drawn.WithHead(ours?.Hat ?? read.Data.Gear[GearSlot.Head]),
+        };
+    }
 
     /// <summary>
     /// Sets the actor's look to <paramref name="target"/> (a whole look: the parts not changed as they are drawn now), after the sanitizer for
@@ -230,7 +254,7 @@ internal sealed class ActorAppearances(IAppearanceGame game, Action<string>? war
             return (null, $"Transparency {target.Alpha} must be 0 to 1.");
         if ((asked & LookFields.ModelId) != 0 && target.ModelId < 0)
             return (null, $"Model id {target.ModelId} can't be negative.");
-        if (game.Read(actor) is not { } now)
+        if (Read(actor, Baseline.Find(objectIndex)) is not { } now)
             return (null, "Couldn't read the actor's look. It may still be loading.");
         var customize = (byte[])target.Customize.Clone();
         if (LookSanitizer.Sanitize(customize, asked) is { } unfit)
@@ -238,17 +262,24 @@ internal sealed class ActorAppearances(IAppearanceGame game, Action<string>? war
         if (LookFiles.Problem(customize, asked, target.ModelId, game.FileExists) is { } missing)
             return (null, missing);
         var fitted = target with { Customize = customize };
+        // A hat asked for without the toggle is put on to be seen.
+        var head = LookBits.GearSlot(GearSlot.Head);
+        if (fitted.HatHidden && (asked & (head | LookFields.HatHidden)) == head && fitted.Gear[GearSlot.Head].Id != 0)
+            fitted = fitted with { HatHidden = false };
         var changed = now.Drawn.Diff(fitted);
+        // The toggle asked for sets the game's flag too where a hat was drawn over it.
+        if ((asked & LookFields.HatHidden) != 0 && now.Data.HatHidden != fitted.HatHidden)
+            changed |= LookFields.HatHidden;
         // A change on our spawn still carrying its copied Glamourer state redraws, so the redraw drops the state before the change is drawn.
         var dropping = changed != LookFields.None && looked?.Invoke(actor) == true;
         var plan = LookPlanner.Plan(changed, now.Human, forceRedraw || dropping);
-        var gear = new List<(int, bool)>();
+        List<(int, bool)> gear = [];
         // Every part the table holds that this set asks for takes the set's value, changed or not (a full look's 0 or own gear over an NPC's,
         // the 2026-12-05 round's failure 3), so a later redraw never replays an older value than the one asked for.
         Overrides.Update(actor, fitted, asked);
         if (!plan.Redraw && changed == LookFields.None)
             return (Last = new LookOutcome(actor, changed, LookFields.None, LookFields.None, "nothing changed", null, gear, false), null);
-        Baseline.Touch(actor, now, changed, LookFields.None);
+        Baseline.Touch(actor, now, changed, LookFields.None).Hat = fitted.HatHidden ? fitted.Gear[GearSlot.Head] : null;
         var redraw = plan.Redraw;
         var path = forceRedraw && plan.RedrawCause == LookFields.None ? "redraw (asked for)"
             : dropping && plan.RedrawCause == LookFields.None ? "redraw (drops the copied Glamourer look)" : redraw ? "redraw" : "in place";
@@ -285,9 +316,7 @@ internal sealed class ActorAppearances(IAppearanceGame game, Action<string>? war
         }
         else
         {
-            for (var slot = 0; slot < ActorLook.GearSlots; slot++)
-                if ((changed & LookBits.GearSlot(slot)) != 0)
-                    gear.Add((slot, game.SetGear(actor, slot, fitted.Gear[slot])));
+            gear = DrawGear(actor, fitted, changed);
             Apply(actor, fitted, changed & Direct);
         }
         return (Last = new LookOutcome(actor, changed, target.Diff(fitted), plan.RedrawCause, path, updated, gear, redraw), null);
@@ -310,7 +339,7 @@ internal sealed class ActorAppearances(IAppearanceGame game, Action<string>? war
             return (null, "The actor is redrawing. Try again in a moment.");
         if (Baseline.Find(objectIndex) is not { } baseline || baseline.Actor != actor)
             return (null, "This actor has no look changes to revert.");
-        if (game.Read(actor) is not { } now)
+        if (Read(actor, baseline) is not { } now)
             return (null, "Couldn't read the actor's look. It may still be loading.");
         Overrides.Remove(objectIndex);
         Baseline.Forget(objectIndex);
@@ -330,7 +359,7 @@ internal sealed class ActorAppearances(IAppearanceGame game, Action<string>? war
                 path = "revert by redraw (UpdateDrawData refused the change)";
             }
         }
-        var gear = new List<(int, bool)>();
+        List<(int, bool)> gear = [];
         if (redraw)
         {
             Apply(actor, drawn, changed & LookFields.Alpha);
@@ -340,9 +369,7 @@ internal sealed class ActorAppearances(IAppearanceGame game, Action<string>? war
         }
         else
         {
-            for (var slot = 0; slot < ActorLook.GearSlots; slot++)
-                if ((changed & LookBits.GearSlot(slot)) != 0)
-                    gear.Add((slot, game.SetGear(actor, slot, drawn.Gear[slot])));
+            gear = DrawGear(actor, drawn, changed);
             Apply(actor, drawn, changed & Direct);
             if (dataChanged != LookFields.None)
                 game.WriteData(actor, data);
@@ -359,6 +386,9 @@ internal sealed class ActorAppearances(IAppearanceGame game, Action<string>? war
     /// </summary>
     public void Step()
     {
+        foreach (var baseline in Baseline.Entries)
+            if (baseline.HatSettling > 0)
+                baseline.HatSettling--;
         foreach (var redraw in redraws.Values.ToList())
         {
             var actor = redraw.Actor;
@@ -479,7 +509,7 @@ internal sealed class ActorAppearances(IAppearanceGame game, Action<string>? war
             warn?.Invoke($"Actor {actor.ObjectIndex} isn't the one whose look was changed ({exit}): its look was left as it is.");
             return new LookRestore(actor, "left: the actor changed or went", LookFields.None, LookFields.None);
         }
-        if (game.Read(actor) is not { } now)
+        if (Read(actor, baseline) is not { } now)
             return new LookRestore(actor, "left: the look can't be read", LookFields.None, LookFields.None);
         var (drawn, data) = baseline.Targets(now);
         var changed = now.Drawn.Diff(drawn);
@@ -491,9 +521,7 @@ internal sealed class ActorAppearances(IAppearanceGame game, Action<string>? war
             redraw = true;
         if (!redraw)
         {
-            for (var slot = 0; slot < ActorLook.GearSlots; slot++)
-                if ((changed & LookBits.GearSlot(slot)) != 0)
-                    game.SetGear(actor, slot, drawn.Gear[slot]);
+            DrawGear(actor, drawn, changed);
             Apply(actor, drawn, changed & Direct);
             if (dataChanged != LookFields.None)
                 game.WriteData(actor, data);
@@ -509,6 +537,16 @@ internal sealed class ActorAppearances(IAppearanceGame game, Action<string>? war
         return new LookRestore(actor, "redraw (disable and enable back to back)", changed, dataChanged);
     }
 
+    /// <summary>Draws the gear slots in <paramref name="fields"/> as <paramref name="look"/> has them, a hidden hat left undrawn; each slot's answer.</summary>
+    private List<(int Slot, bool Answer)> DrawGear(LookActor actor, ActorLook look, LookFields fields)
+    {
+        var answers = new List<(int, bool)>();
+        for (var slot = 0; slot < ActorLook.GearSlots; slot++)
+            if ((fields & LookBits.GearSlot(slot)) != 0 && !(slot == GearSlot.Head && look.HatHidden))
+                answers.Add((slot, game.SetGear(actor, slot, look.Gear[slot])));
+        return answers;
+    }
+
     /// <summary>Sets <paramref name="fields"/> of the parts with a game call of their own (weapons, glasses, toggles with the Viera ears, alpha) to <paramref name="look"/>'s.</summary>
     private void Apply(LookActor actor, ActorLook look, LookFields fields)
     {
@@ -519,7 +557,11 @@ internal sealed class ActorAppearances(IAppearanceGame game, Action<string>? war
             if ((fields & LookBits.GlassesSlot(slot)) != 0)
                 game.SetGlasses(actor, slot, look.Glasses[slot]);
         if ((fields & LookFields.HatHidden) != 0)
-            game.SetHatHidden(actor, look.HatHidden);
+        {
+            game.SetHatHidden(actor, look.HatHidden, look.Gear[GearSlot.Head]);
+            if (Baseline.Find(actor.ObjectIndex) is { } baseline)
+                baseline.HatSettling = look.HatHidden ? HatFrames : 0;
+        }
         if ((fields & LookFields.VisorToggled) != 0)
             game.SetVisor(actor, look.VisorToggled);
         if ((fields & LookFields.WeaponHidden) != 0)

@@ -73,8 +73,30 @@ internal readonly record struct SceneFrame(Vector3 Before, float Yaw, Vector3 Af
     public SceneLightSetup Setup(SceneLightSetup value) => value with { Centre = Point(value.Centre), Yaw = Facing(value.Yaw) };
 
     /// <summary>
+    /// The effects' places: the shader lights' positions and directions, the god rays' and the depth of field's world spots where one is set,
+    /// and an older record's fog (<see cref="Fog"/>). A scene keeps these as the world's (<see cref="SceneLoads.Effects"/>).
+    /// </summary>
+    public PostFxRecord Effects(PostFxRecord value)
+    {
+        var move = this;
+        return value with
+        {
+            GodRays = value.GodRays is { HasWorldPos: true } rays ? rays with { WorldPos = Point(rays.WorldPos) } : value.GodRays,
+            BokehDof = value.BokehDof is { HasWorldPos: true } dof ? dof with { WorldPos = Point(dof.WorldPos) } : value.BokehDof,
+            HeightFog = value.HeightFog is { } fog ? Fog(fog) : null,
+            ShaderLights = value.ShaderLights is { } lights
+                ? lights with { Lights = [.. lights.Lights.Select(light => light with { Position = move.Point(light.Position), Direction = ScenePlacement.ToWorld(light.Direction, move.Yaw) })] }
+                : null,
+        };
+    }
+
+    /// <summary>The fog's floor, a height in the world.</summary>
+    public HeightFogSettings Fog(HeightFogSettings value) => value with { FloorY = Point(new Vector3(0, value.FloorY, 0)).Y };
+
+    /// <summary>
     /// A camera's fixed position and a free camera's position and yaw (the free camera's yaw 0 faces +Z, as an actor's). The game camera's
-    /// angle and offset stay the world's: which way the game's horizontal angle turns is unmeasured (p8-map open check 3).
+    /// angle stays the world's, as every scene file holds it: a load turns it (<see cref="SceneLoads.Camera"/>), and its offset, in the
+    /// camera's own axes, goes with it.
     /// </summary>
     public CameraRecord Camera(CameraRecord value) => value with
     {

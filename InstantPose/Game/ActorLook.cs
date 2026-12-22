@@ -179,6 +179,12 @@ internal sealed record ActorLook
         };
     }
 
+    /// <summary>This look with <paramref name="head"/> in the head slot.</summary>
+    public ActorLook WithHead(LookGear head) => this with { Gear = [head, .. Gear[1..]] };
+
+    /// <summary>This look as it shows, for what keeps no toggles (a <c>.chara</c>, another GPose Together member): no head while the hat is hidden.</summary>
+    public ActorLook AsShown() => HatHidden ? WithHead(default) : this;
+
     public bool Equals(ActorLook? other) => other is not null && Diff(other) == LookFields.None;
 
     public override int GetHashCode()

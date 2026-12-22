@@ -20,7 +20,7 @@ namespace InstantPose.Windows;
 /// </summary>
 internal sealed class SceneLoading : ISceneLoadGame, IDisposable
 {
-    /// <summary>What a scene's pose takes: every bone and slot the file has, its positions and scales, no face guard (the pose was made on this look), no actor transform (the scene has its own).</summary>
+    /// <summary>What a scene's pose takes: every bone and slot the file has, its positions (<see cref="ScenePose.Every"/>) and scales, no face guard (the pose was made on this look), no actor transform (the scene has its own).</summary>
     private static readonly ImportOptions PoseOptions = new()
     {
         Position = true, Scale = true, LeftOut = [], FaceGuard = false, Weapons = true, Prop = true, Ornament = true, ModelTransform = false,
@@ -141,7 +141,13 @@ internal sealed class SceneLoading : ISceneLoadGame, IDisposable
             return refused;
         if (!Tracked(actor))
             return "the actor is gone";
-        return session.Charas.Apply(actor.ObjectIndex, look, NpcParts.All, redraw).Problem;
+        var index = actor.ObjectIndex;
+        // The toggles of an actor on the plugins route are Glamourer's, as the Appearance window's are.
+        var routed = session.Links.RouteOf(index) == LookRoute.Plugins ? look.Present & LookFields.Toggles : LookFields.None;
+        var refusal = routed != LookFields.None && session.SetLook(index, look.Look, routed).Problem is { } kept
+            ? $"Its hat, visor, weapon and ear toggles weren't set: {kept}" : null;
+        var problem = session.Charas.ApplyScene(index, look, routed, redraw);
+        return refusal != null && problem != null ? $"{refusal} {problem}" : refusal ?? problem;
     }
 
     public bool PoseReady(ActorId id)
@@ -155,7 +161,11 @@ internal sealed class SceneLoading : ISceneLoadGame, IDisposable
             session.Captures.Latest(key) is { } capture && capture.Partial == actor.Slots[(int)key.Slot].Model.Partial(key.Partial));
     }
 
-    public (bool Retry, string? Problem) ApplyPose(ActorId id, PoseFile? pose, ActorTransform? model, ExpressionWeights? expressions = null)
+    public IReadOnlyDictionary<int, string>? Rests(ActorId actor) => Actor(actor)?.Body.Model.Rests();
+
+    public ActorLook? Drawn(ActorId actor) => Tracked(actor) ? session.Appearances.Read(actor.ObjectIndex)?.Drawn : null;
+
+    public (bool Retry, string? Problem) ApplyPose(ActorId id, ScenePose scene)
     {
         if (Actor(id) is not { } actor)
             return (false, "the actor is gone");
@@ -166,40 +176,50 @@ internal sealed class SceneLoading : ISceneLoadGame, IDisposable
         if (keys.Count == 0)
             return (false, "it has no skeleton to pose");
         ImportPlan? plan = null;
-        if (pose != null)
+        if (scene.Pose is { } pose)
         {
-            plan = ImportChoice.Plan(ImportSource.Of(pose, "Scene"), PoseOptions, actor.Body.Model, [], editor.Filter.Categories, slot => LiveSlot(actor, slot),
-                session.Models.SetPositionHook.State == HookState.Installed);
+            plan = ImportChoice.Plan(ImportSource.Of(pose, "Scene"), PoseOptions with { EveryPositionOf = scene.Every }, actor.Body.Model, [], editor.Filter.Categories,
+                slot => LiveSlot(actor, slot), session.Models.SetPositionHook.State == HookState.Installed);
             keys.AddRange(plan.Slots.SelectMany(slot => Keys(actor, slot)));
         }
         if (keys.Any(key => session.Captures.Latest(key) == null) || !session.Gestures.BeginGroup(keys))
             return (true, null);
         if (plan != null)
-            foreach (var member in session.Gestures.Group!.Members)
+        {
+            var group = session.Gestures.Group!;
+            var written = ExpressionSliders.ImportWrites(plan, actor.Body.Model);
+            var set = session.ExpressionData.Sets.GetValueOrDefault(actor.Body.RaceSexId);
+            foreach (var member in group.Members)
             {
                 var partial = member.Partial;
                 var slot = member.Key.Slot;
-                if (session.Gestures.Update(member.Key, current => ImportChoice.Target(plan, slot, partial, current)))
+                if (session.Gestures.Update(member.Key, current =>
+                        ExpressionSliders.ImportTarget(plan, slot, partial, current, set, actor.Body.Face, group.WeightsStart, written)))
                     continue;
                 // Never held across ticks: an exit's reset would strand it.
                 session.Gestures.CancelGroup();
                 return (true, null);
             }
-        string? problem = null;
-        if (model is { } value && !session.Models.Set(actor, value))
-            problem = "its model transform was refused: invalid scale, or its model changed";
-        // The saved face already holds the sliders' deltas: the weights, each bone's included, come back with it in the same step. None saved:
-        // the face bones the pose writes hold no weight after, as any import's.
-        if (plan != null && ExpressionSliders.ImportWrites(plan, actor.Body.Model) is { Count: > 0 } written)
-        {
-            if (expressions != null)
-                session.Gestures.SetExpressions(actor.ObjectIndex, expressions);
-            else
-                session.Gestures.ExpressionsReplaced(actor.ObjectIndex, written.Contains);
+            // The saved face already holds the sliders' deltas: the weights, each bone's included, come back with it in the same step. None
+            // saved, or another face: the face bones the pose writes hold no weight after, as any import's.
+            if (written.Count > 0)
+            {
+                if (scene.Expressions is { } weights && weights.RaceSexId == actor.Body.RaceSexId && weights.Face == actor.Body.Face)
+                    session.Gestures.SetExpressions(actor.ObjectIndex, weights);
+                else
+                    session.Gestures.ExpressionsReplaced(actor.ObjectIndex, written.Contains);
+            }
         }
+        string? problem = null;
+        if (scene.Model is { } value && !session.Models.Set(actor, value))
+            problem = "its model transform was refused: invalid scale, or its model changed";
+        if (scene.ResetModel)
+            session.Transforms.Reset(actor.ObjectIndex);
         session.Gestures.EndGroup();
         return (false, problem);
     }
+
+    public bool Hidden(ActorId actor) => Tracked(actor) && session.Actions.Hidden(actor.ObjectIndex);
 
     public string? SetHidden(ActorId actor, bool hidden) =>
         actor.ObjectIndex != session.YourCopy.Index && Ours(actor) is { } refused ? refused
@@ -237,6 +257,8 @@ internal sealed class SceneLoading : ISceneLoadGame, IDisposable
         var (view, problem) = session.Lights.Load(light.Values, light.Visible, light.Name, light.Gobo, fixture: light.Fixture);
         return (view?.Id, problem);
     }
+
+    public IReadOnlyDictionary<int, string> HideOriginals(IReadOnlyList<(int Light, WorldLightSpot Original)> copies) => session.Lights.Adopt(copies);
 
     public string? Attach(BoneLinkTarget target, ActorId actor, BoneLinkRecord link) =>
         !Tracked(actor) ? "the actor is gone" : session.BoneLinks.Restore(target, actor, link.Bone, link.Offset, link.Turn);

@@ -40,6 +40,8 @@ internal static class CharaScenarios
         Scenarios.Run(ApplyColoursOnly);
         Scenarios.Run(ApplyNothingToTake);
         Scenarios.Run(ApplyColourRefused);
+        Scenarios.Run(ApplySceneLook);
+        Scenarios.Run(ApplySceneHeld);
         Scenarios.Run(ApplyGuard);
         Scenarios.Run(ApplyGlasses);
         Scenarios.Run(ColoursDroppedWhenActorChanges);
@@ -473,6 +475,9 @@ internal static class CharaScenarios
         public readonly Dictionary<(int Index, HeldField Field), Vector4> Written = [];
         public bool ShaderReadable = true;
 
+        /// <summary>The tints and wetness that read, beside the shader colours: a weapon's only while the actor has one.</summary>
+        public HeldFields Worn;
+
         public bool InGPose => game.InGPose;
 
         public LookActor? Tracked(int objectIndex) => game.Tracked(objectIndex);
@@ -484,7 +489,7 @@ internal static class CharaScenarios
             if (!game.Exists(actor))
                 return null;
             var held = game.Actors[actor.ObjectIndex];
-            var readable = held.DrawObject != 0 && held.Human && ShaderReadable ? HeldFields.Shader : HeldFields.None;
+            var readable = held.DrawObject != 0 && held.Human && ShaderReadable ? HeldFields.Shader | Worn : HeldFields.None;
             var values = new Vector4[HeldLayout.Count];
             foreach (var ((index, field), value) in Written)
                 if (index == actor.ObjectIndex && (readable & HeldLayout.Bit(field)) != 0)
@@ -626,6 +631,71 @@ internal static class CharaScenarios
         var (outcome, problem) = rig.Charas.Apply(You, FileOf(LookFields.Gear, new() { [HeldField.HairColor] = Hair }), NpcParts.Gear | NpcParts.Hair);
         Check(outcome != null && problem?.StartsWith("The look was applied, but not its colours", StringComparison.Ordinal) == true, "the gear went on, the colour refused");
         Check(rig.Game.Actors[You].Drawn.Gear[0] == Other().Gear[0] && rig.Held.Written.Count == 0, "gear changed, no colour written");
+    }
+
+    /// <summary>A scene's look (<see cref="SceneLooks"/>): its toggles go on with the gear, its tints and wetness with the body; a tint for a weapon the actor hasn't is left out alone.</summary>
+    private static void ApplySceneLook()
+    {
+        var tint = new Vector4(.5f, .25f, 1, 1);
+        var worn = new Dictionary<HeldField, Vector4> { [HeldField.CharacterTint] = tint, [HeldField.SwimmingWetness] = new(.6f, 0, 0, 0) };
+        var file = SceneLooks.With(FileOf(LookFields.Gear) with { Look = Other() with { HatHidden = true } }, worn);
+        Check((CharaApply.Mask(NpcParts.Gear, file) & LookFields.Toggles) == LookFields.Toggles && (CharaApply.Mask(NpcParts.All & ~NpcParts.Gear, file) & LookFields.Toggles) == LookFields.None &&
+              CharaApply.Held(NpcParts.Body, file).Count == 2 && CharaApply.Held(NpcParts.Equipment, file).Count == 0,
+            "a scene's look: toggles with the gear, tints and wetness with the body");
+        var rig = new Rig();
+        rig.Held.Worn = HeldFields.CharacterTint | HeldFields.Wetness;
+        var (_, problem) = rig.Charas.Apply(You, file, NpcParts.All);
+        rig.Frames();
+        Check(problem == null && rig.Game.Actors[You].Data.HatHidden && rig.Held.Written.Count == 2 && rig.Held.Written[(You, HeldField.CharacterTint)] == tint, "applied: the hat hidden, the tint and wetness held");
+        Check(rig.Game.Actors[You].Drawn.Gear[GearSlot.Head] == default && rig.Looks.Read(You)!.Drawn.Gear[GearSlot.Head] == Other().Gear[GearSlot.Head], "its head bare, with the scene's hat under it");
+        rig.Charas.Apply(You, SceneLooks.With(FileOf(LookFields.Gear), []), NpcParts.All);
+        rig.Frames();
+        Check(!rig.Game.Actors[You].Data.HatHidden && rig.Game.Actors[You].Drawn.Gear[GearSlot.Head] == Other().Gear[GearSlot.Head], "one saved with the hat shown shows its own hat again");
+
+        var armed = SceneLooks.With(FileOf(LookFields.Customize), new Dictionary<HeldField, Vector4>(worn) { [HeldField.OffHandTint] = tint });
+        var bare = new Rig();
+        bare.Held.Worn = HeldFields.CharacterTint | HeldFields.Wetness;
+        bare.Charas.Apply(You, armed, NpcParts.All, true);
+        bare.Frames();
+        Check(bare.Held.Written.Count == 0 && bare.Charas.Pending.Count == 1, "a weapon's tint waits a moment for the weapon after a redraw");
+        bare.Frames(CharaApplies.WeaponFrames);
+        Check(bare.Held.Written.Count == 2 && bare.Charas.Pending.Count == 0 && bare.Charas.Last?.Problem?.Contains("tint of a weapon that isn't there", StringComparison.Ordinal) == true,
+            $"no weapon: the rest goes on without it, said ({bare.Charas.Last?.Problem})");
+        var late = new Rig();
+        late.Held.Worn = HeldFields.CharacterTint | HeldFields.Wetness;
+        late.Charas.Apply(You, armed, NpcParts.All, true);
+        late.Frames(20);
+        late.Held.Worn |= HeldFields.OffHandTint;
+        late.Frame();
+        Check(late.Held.Written.Count == 3 && late.Charas.Last?.Problem == null, "a weapon that comes in time gets its tint");
+        var drawn = new Rig();
+        drawn.Held.Worn = HeldFields.CharacterTint | HeldFields.Wetness;
+        drawn.Charas.Apply(You, FileOf(LookFields.Weapons, new Dictionary<HeldField, Vector4> { [HeldField.MainHandTint] = tint }), NpcParts.All);
+        Check(drawn.Game.Count($"DisableDraw {You}") == 0 && drawn.Held.Written.Count == 0 && drawn.Charas.Pending.Count == 1, "a weapon put on in place: its tint waits for it too");
+        drawn.Held.Worn |= HeldFields.MainHandTint;
+        drawn.Frame();
+        Check(drawn.Held.Written.Count == 1 && drawn.Charas.Last?.Problem == null, "and goes on with it");
+    }
+
+    /// <summary>A scene's look on your character (<see cref="CharaApplies.ApplyScene"/>): what is held and not in it is let go, unless the look is refused; toggles Glamourer took are left to it.</summary>
+    private static void ApplySceneHeld()
+    {
+        var look = SceneLooks.With(FileOf(LookFields.Customize | LookFields.Gear) with { Look = Other() with { HatHidden = true } }, []);
+        var rig = new Rig();
+        rig.Holds.Set(You, new Dictionary<HeldField, Vector4> { [HeldField.LipColor] = Lips });
+        rig.Game.Files = [];
+        Check(rig.Charas.ApplyScene(You, look, LookFields.None, false) != null && rig.Holds.HeldOn(You, YourAddress) == HeldFields.LipColor && rig.Held.Written[(You, HeldField.LipColor)] == Lips,
+            "a look refused: the colour held stays held");
+        rig.Game.Files = null;
+        var problem = rig.Charas.ApplyScene(You, look, LookFields.None, false);
+        rig.Frames();
+        Check(problem == null && rig.Holds.HeldOn(You, YourAddress) == HeldFields.None && rig.Game.Actors[You].Data.HatHidden,
+            "one that goes on: the colour let go, the hat hidden");
+        var routed = new Rig();
+        problem = routed.Charas.ApplyScene(You, look, LookFields.Toggles, false);
+        routed.Frames();
+        Check(problem == null && !routed.Game.Calls.Any(call => call.StartsWith("SetHatHidden", StringComparison.Ordinal)) &&
+              routed.Game.Actors[You].Drawn.Gear[GearSlot.Head] == default, "toggles Glamourer took: not set again, and the hidden hat not drawn");
     }
 
     private static void ApplyGuard()

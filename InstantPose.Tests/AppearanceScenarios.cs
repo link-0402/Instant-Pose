@@ -25,6 +25,7 @@ internal static class AppearanceScenarios
         Scenarios.Run(SanitizerOnlyWhenAsked);
         Scenarios.Run(GuardRefuses);
         Scenarios.Run(SetInPlace);
+        Scenarios.Run(HatShownAgain);
         Scenarios.Run(SetNothing);
         Scenarios.Run(UpdateRefusedRedraws);
         Scenarios.Run(RedrawWritesDrawnLook);
@@ -109,7 +110,16 @@ internal static class AppearanceScenarios
         {
             DrawnCustomize = Data.Customize;
             DrawnGear = Data.Gear;
+            if (Data.HatHidden)
+                DrawHead(default);
             DrawObject += 0x1000;
+        }
+
+        /// <summary>The head slot drawn: as the game draws it, empty while the hat is hidden.</summary>
+        public void DrawHead(LookGear head)
+        {
+            DrawnGear = (LookGear[])DrawnGear.Clone();
+            DrawnGear[GearSlot.Head] = head;
         }
     }
 
@@ -178,10 +188,11 @@ internal static class AppearanceScenarios
             held.Data = held.Data with { Glasses = all };
         }
 
-        public void SetHatHidden(LookActor actor, bool hidden)
+        public void SetHatHidden(LookActor actor, bool hidden, LookGear head)
         {
             Calls.Add($"SetHatHidden {actor.ObjectIndex} {hidden}");
             At(actor).Data = At(actor).Data with { HatHidden = hidden };
+            At(actor).DrawHead(hidden ? default : head);
         }
 
         public void SetVisor(LookActor actor, bool toggled)
@@ -450,7 +461,114 @@ internal static class AppearanceScenarios
         Check(hat.Path == "in place" && game.Count("SetHatHidden 201 True") == 1 && game.Count("SetAlpha 201") == 1, "Hat and alpha: their own calls");
     }
 
-    private static void SetNothing()
+    /// <summary>A hidden hat is drawn as an empty head slot and stays in the look read: picked, redrawn, put back or shown, it is the one that was hidden.</summary>
+    private static void HatShownAgain()
+    {
+        var head = LookBits.GearSlot(GearSlot.Head);
+        LookGear mine = Look().Gear[GearSlot.Head], other = new(77, 1, 0, 0);
+        LookGear Drawn(FakeGame game) => game.Actors[You].Drawn.Gear[GearSlot.Head];
+        ActorLook Now(ActorAppearances looks) => looks.Read(You)!.Drawn;
+        void Toggle(ActorAppearances looks, bool hidden) => looks.Set(You, Now(looks) with { HatHidden = hidden }, LookFields.HatHidden);
+        void Redrawn(ActorAppearances looks)
+        {
+            for (var frame = 0; frame < 5; frame++)
+                looks.Step();
+            Check(looks.Redrawing(You) == null, "The redraw ended");
+        }
+        (FakeGame, ActorAppearances) Hatless(LookGear? worn = null)
+        {
+            var (game, looks, _) = Make();
+            if (worn is { } hat)
+                looks.Set(You, WithGear(Now(looks), 0, hat), head);
+            Toggle(looks, true);
+            Check(game.Actors[You].Data.HatHidden && Drawn(game) == default, "Hidden: the head drawn bare");
+            Check(Now(looks) is { HatHidden: true } read && read.Gear[GearSlot.Head] == (worn ?? mine), "and the hat hidden stays in the look read");
+            return (game, looks);
+        }
+
+        var (game, looks) = Hatless();
+        Toggle(looks, false);
+        Check(Drawn(game) == mine && !Now(looks).HatHidden, "The toggle alone: the actor's own hat is back");
+        (game, looks) = Hatless(other);
+        Toggle(looks, false);
+        Check(Drawn(game) == other && Now(looks).Gear[GearSlot.Head] == other, "One picked before it was hidden: that one is back, not DrawData's");
+        (game, looks) = Hatless(default(LookGear));
+        Toggle(looks, false);
+        Check(Drawn(game) == default, "The slot emptied before: still bare, though the toggle draws DrawData's");
+        (game, looks) = Hatless();
+        looks.Set(You, WithGear(Now(looks), 0, other) with { HatHidden = false }, LookFields.HatHidden | LookFields.Gear);
+        Check(Drawn(game) == other, "A look with a hat shown, in place: its own hat");
+        (game, looks) = Hatless();
+        looks.Set(You, WithGear(Now(looks), 0, other), head);
+        Check(Drawn(game) == other && !game.Actors[You].Data.HatHidden && !Now(looks).HatHidden, "A hat picked while one is hidden: shown");
+        (game, looks) = Hatless();
+        looks.Set(You, WithGear(Now(looks), 0, other), LookFields.HatHidden | head);
+        Check(Drawn(game) == default && Now(looks) is { HatHidden: true } kept && kept.Gear[GearSlot.Head] == other, "A look with another hat hidden: still bare, that hat read");
+        Toggle(looks, false);
+        Check(Drawn(game) == other, "and shown with the toggle");
+        (game, looks) = Hatless();
+        looks.Set(You, WithGear(Now(looks), 0, other) with { HatHidden = false }, LookFields.HatHidden | LookFields.Gear, forceRedraw: true);
+        Redrawn(looks);
+        Check(Drawn(game) == other && !game.Actors[You].Data.HatHidden, "And by a redraw, drawn bare until the toggle");
+
+        (game, looks) = Hatless(other);
+        looks.Set(You, WithByte(Now(looks), 6, 9), LookBits.CustomizeByte(6), forceRedraw: true);
+        Redrawn(looks);
+        Check(Drawn(game) == default && game.Actors[You].Data.Gear[GearSlot.Head] == other && Now(looks).Gear[GearSlot.Head] == other, "Redrawn while hidden: bare, the hat kept in DrawData");
+        Toggle(looks, false);
+        Check(Drawn(game) == other, "and shown again");
+
+        // Glamourer shows a hat without the game's flag. A hat just hidden is still named by its slot for some frames.
+        (game, looks) = Hatless();
+        game.Actors[You].DrawHead(mine);
+        Check(Now(looks).HatHidden, "Just hidden, the slot still naming it: hidden");
+        for (var frame = 0; frame < ActorAppearances.HatFrames; frame++)
+            looks.Step();
+        Check(!Now(looks).HatHidden && Now(looks).Gear[GearSlot.Head] == mine, "Drawn later than that: another plugin shows it");
+        game.Actors[You].DrawHead(other);
+        Check(!Now(looks).HatHidden && Now(looks).Gear[GearSlot.Head] == other && Now(looks).AsShown().Gear[GearSlot.Head] == other, "and whichever it draws is the one read, exported too");
+        looks.Set(You, WithByte(Now(looks), 6, 9), LookBits.CustomizeByte(6));
+        Check(Drawn(game) == other && Now(looks).Gear[GearSlot.Head] == other, "Another part changed: that hat stays");
+        game.Actors[You].DrawHead(default);
+        Check(Now(looks) is { HatHidden: true } under && under.Gear[GearSlot.Head] == mine, "Hidden by that plugin again: the actor's own hat under it");
+        (game, looks, _) = Make();
+        game.Actors[You].Data = game.Actors[You].Data with { HatHidden = true };
+        game.Actors[You].DrawHead(default);
+        looks.Set(You, WithByte(Now(looks), 6, 9), LookBits.CustomizeByte(6));
+        game.Actors[You].DrawHead(other);
+        Check(!Now(looks).HatHidden && Now(looks).Gear[GearSlot.Head] == other, "One that came hidden and wasn't touched here, shown by a plugin: read as shown at once");
+        (game, looks, _) = Make();
+        game.Actors[You].Data = game.Actors[You].Data with { HatHidden = true };
+        Check(!Now(looks).HatHidden && Now(looks).Gear[GearSlot.Head] == mine, "Drawn over the flag: read as shown");
+        Toggle(looks, true);
+        Check(Drawn(game) == default && Now(looks).HatHidden, "and hidden all the same where no plugin vetoes it, though the flag doesn't change");
+        looks.Set(You, Now(looks) with { HatHidden = false }, LookFields.HatHidden);
+        Check(Drawn(game) == mine && !game.Actors[You].Data.HatHidden, "and shown again");
+
+        (game, looks) = Hatless();
+        looks.Set(You, WithByte(Now(looks), 6, 9), LookBits.CustomizeByte(6));
+        Check(Drawn(game) == default, "Another part changed: the hat stays hidden");
+        Check(looks.Revert(You).Problem == null && Drawn(game) == mine && !game.Actors[You].Data.HatHidden, "Reverted: the hat it had is back");
+        (game, looks) = Hatless(other);
+        Check(looks.Revert(You).Problem == null && Drawn(game) == mine, "Reverted after another hat was picked and hidden: the hat it had");
+        (game, looks) = Hatless();
+        looks.Set(You, WithGear(Now(looks), 0, other) with { HatHidden = false }, LookFields.HatHidden | head);
+        looks.Exit(LookExit.Unload);
+        Check(Drawn(game) == mine, "Put back after another hat was shown: the hat it had");
+        foreach (var unload in new[] { false, true })
+        {
+            (game, looks, _) = Make();
+            game.Actors[You].Data = game.Actors[You].Data with { HatHidden = true };
+            game.Actors[You].DrawHead(default);
+            looks.Set(You, WithGear(Now(looks), 0, other), head);
+            Check(Drawn(game) == other, "One that came with its hat hidden, given another: shown");
+            if (unload)
+                looks.Exit(LookExit.Unload);
+            else
+                looks.Revert(You);
+            Check(Drawn(game) == default && game.Actors[You].Data.HatHidden && Now(looks).Gear[GearSlot.Head] == mine, $"{(unload ? "Put back" : "Reverted")}: hidden again, its own hat under it");
+        }
+    }    private static void SetNothing()
     {
         var (game, looks, _) = Make();
         var (outcome, _) = looks.Set(You, Look(), LookBits.CustomizeByte(6));
@@ -605,7 +723,7 @@ internal static class AppearanceScenarios
         var results = looks.Exit(LookExit.Unload);
         var actor = game.Actors[You];
         Check(results.Single().Path == "in place" && results.Single().Drawn == (LookBits.CustomizeByte(6) | LookFields.HatHidden), "In place: the hair and hat");
-        Check(actor.Drawn.Customize[6] == 5 && !actor.Data.HatHidden, "The hair and the hat back");
+        Check(actor.Drawn.Customize[6] == 5 && !actor.Data.HatHidden && actor.Drawn.Gear[GearSlot.Head] == Look().Gear[GearSlot.Head], "The hair and the hat back");
         Check(actor.Drawn.Customize[9] == 2 && actor.Drawn.Gear[1].Id == 55, "The game's own changes stay");
         Check(game.Count("DisableDraw 201") == 0 && game.Count("WriteData 201") == 0, "No redraw and no DrawData write");
         Check(looks.Baseline.Count == 0 && looks.Exit(LookExit.Unload).Count == 0, "The baseline is gone: a second exit does nothing");

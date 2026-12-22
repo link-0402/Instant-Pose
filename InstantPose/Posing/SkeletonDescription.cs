@@ -1,5 +1,7 @@
 using System.Collections.Immutable;
 using System.Numerics;
+using System.Security.Cryptography;
+using System.Text;
 
 namespace InstantPose.Posing;
 
@@ -12,7 +14,7 @@ internal sealed record SkeletonBone(string Name, short Parent, BoneTransform Ref
 /// <summary>
 /// One partial skeleton as the solvers see it: bone names, parents before their children, and the reference pose (the
 /// skeleton's bind pose in local space, not the character's Customize+-scaled one). A slim copy of Instant Edit's
-/// <c>SkeletonDescription</c> (<c>Models/AnimationEdit.cs</c>) without its fingerprint, float slots and partitions,
+/// <c>SkeletonDescription</c> (<c>Models/AnimationEdit.cs</c>) without its float slots and partitions,
 /// with <see cref="RestModel"/> from its <c>MotionSymmetry</c>. No game access: the offline tests compile this file.
 /// </summary>
 internal sealed record SkeletonDescription(string Name, ImmutableArray<SkeletonBone> Bones)
@@ -20,6 +22,25 @@ internal sealed record SkeletonDescription(string Name, ImmutableArray<SkeletonB
     /// <summary>Every bone's model-space transform in the skeleton's rest pose.</summary>
     public MotionTransform[] RestModel() =>
         MotionMath.ModelSpace(this, Bones.Select(bone => MotionTransform.From(bone.Reference)).ToArray());
+
+    /// <summary>
+    /// A fingerprint of the rest pose, 16 hex digits: the bones' names, parents and reference transforms in order, to the bit. The same one means
+    /// the same bones resting in the same places, whatever file or mod they come from.
+    /// </summary>
+    public string RestHash()
+    {
+        using var bytes = new MemoryStream();
+        using var writer = new BinaryWriter(bytes, Encoding.UTF8);
+        foreach (var (name, parent, (position, rotation, scale)) in Bones)
+        {
+            writer.Write(name);
+            writer.Write(parent);
+            foreach (var value in (ReadOnlySpan<float>)[position.X, position.Y, position.Z, rotation.X, rotation.Y, rotation.Z, rotation.W, scale.X, scale.Y, scale.Z])
+                writer.Write(value);
+        }
+        writer.Flush();
+        return Convert.ToHexString(SHA256.HashData(bytes.ToArray()), 0, 8);
+    }
 
     /// <summary>
     /// A skeleton from its bone names, parent indices and reference pose, as Instant Edit's

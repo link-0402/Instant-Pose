@@ -22,6 +22,12 @@ internal sealed class LookBaseline(LookActor actor, LookRead first)
     /// </summary>
     public bool CopiedLookDropped { get; set; }
 
+    /// <summary>The hat the last set left hidden, which the game draws as an empty head slot; null while none is hidden here.</summary>
+    public LookGear? Hat { get; set; }
+
+    /// <summary>Frames left in which the head slot may still name the hat just hidden here (<see cref="ActorAppearances.HatFrames"/>).</summary>
+    public int HatSettling { get; set; }
+
     /// <summary>The split parts a put back aims <c>DrawData</c> at: those this baseline's writes changed, and the touched ones too once the copied look is dropped.</summary>
     public LookFields DataAimed => (CopiedLookDropped ? DataWritten | Touched : DataWritten) & LookPlanner.Split;
 

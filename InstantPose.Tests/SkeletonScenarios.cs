@@ -17,6 +17,7 @@ internal static class SkeletonScenarios
         Scenarios.Run(Relink);
         Scenarios.Run(SkippedLinks);
         Scenarios.Run(Truncate);
+        Scenarios.Run(RestPoses);
         Scenarios.Run(Flags);
         Scenarios.Run(FlagsIgnoreHiddenBones);
         Scenarios.Run(Projection);
@@ -29,6 +30,26 @@ internal static class SkeletonScenarios
     // A face partial with one root, j_kao, hung on body bone 4 (j_kao).
     static PartialSkeleton Face(uint id = 2) => PartialSkeleton.Build(1, new PartialIdentity(id, 0x200, 3), "face.sklb",
         ["j_kao", "j_f_face", "j_f_bero_01"], [-1, 0, 1], 4, 0);
+
+    /// <summary>The rest pose's fingerprint: the same for the same bones in the same places, another for anything moved, renamed or hung elsewhere.</summary>
+    static void RestPoses()
+    {
+        string[] names = ["j_kao", "j_ex_met_a", "j_ex_met_b"];
+        static MotionTransform At(float x, float y = 0) => new(new Vector3(x, y, 0), Quaternion.Identity, Vector3.One);
+        PartialSkeleton Hat(uint id, string[] bones, short[] parents, params MotionTransform[] rest) => PartialSkeleton.Build(3, new PartialIdentity(id, 0x300, 3), "met.sklb", bones, parents, 4, 0, rest);
+        string Hash(PartialSkeleton partial) => partial.Description!.RestHash();
+        var hat = Hash(Hat(1, names, [-1, 0, 1], At(0), At(1), At(2)));
+        Assertions.Check(hat.Length == 16 && hat == Hash(Hat(9, names, [-1, 0, 1], At(0), At(1), At(2))), $"the same bones resting in the same places, loaded again, read the same ({hat})");
+        string[] others =
+        [
+            Hash(Hat(1, names, [-1, 0, 1], At(0), At(1), At(2, 0.0001f))), Hash(Hat(1, names, [-1, 0, 0], At(0), At(1), At(2))), Hash(Hat(1, ["j_kao", "j_ex_met_a", "j_ex_met_c"], [-1, 0, 1], At(0), At(1), At(2))),
+        ];
+        Assertions.Check(others.Append(hat).Distinct().Count() == 4, "a bone moved, hung elsewhere or named otherwise reads as another");
+        var skeleton = new Skeleton();
+        skeleton.Set(Body());
+        skeleton.Set(Hat(1, names, [-1, 0, 1], At(0), At(1), At(2)));
+        Assertions.Check(skeleton.Rests() is { Count: 1 } rests && rests[3] == hat, "a skeleton names each partial's by its index, one without a rest pose left out");
+    }
 
     static void BoneTree()
     {

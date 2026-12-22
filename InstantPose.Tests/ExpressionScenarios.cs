@@ -33,6 +33,9 @@ internal static class ExpressionScenarios
         Scenarios.Run(ResetToReferenceOnSomeBones);
         Scenarios.Run(SelectedImportOnSomeBones);
         Scenarios.Run(PreviewWeightsFollowEachSend);
+        Scenarios.Run(ImportsTakeTheSlidersOff);
+        Scenarios.Run(LivePosesTakeTheSlidersOff);
+        Scenarios.Run(FacePositionsGoOn);
         Scenarios.Run(ClearAllWithoutEdits);
         Scenarios.Run(Refusals);
         Scenarios.Run(SceneKeepsWeights);
@@ -892,9 +895,10 @@ internal static class ExpressionScenarios
         // The import preview's send (ImportPreview.SendWeights): the targets, then the weights from the group's start with the bones it writes at 0.
         bool Send(ImportPlan plan)
         {
-            var sent = rig.Gestures.Update(FaceKey, pose => ImportChoice.Target(plan, rig.Gestures.Group!.Members[0].Partial, pose));
+            var written = ExpressionSliders.ImportWrites(plan, rig.Skeleton);
+            var sent = rig.Gestures.Update(FaceKey, pose => Import(rig, plan, pose, written));
             rig.Gestures.SetExpressions(rig.Index, rig.Gestures.Group!.WeightsStart);
-            rig.Gestures.ExpressionsReplaced(rig.Index, ExpressionSliders.ImportWrites(plan, rig.Skeleton).Contains);
+            rig.Gestures.ExpressionsReplaced(rig.Index, written.Contains);
             return sent;
         }
 
@@ -910,6 +914,105 @@ internal static class ExpressionScenarios
         Assertions.Check(rig.Gestures.BeginGroup([FaceKey], yields: true) && Send(brow) && Send(brow) && rig.Gestures.EndGroup() &&
                          rig.Weights.Get(rig.Index)!.At(browUp, "j_f_mayu_l") == 0, "sent twice and kept: the brow at 0 in the step, not applied twice");
         Assertions.Check(rig.Gestures.Undo(rig.Index) && rig.Weights.Get(rig.Index) == start, "its undo gives the weights back");
+    }
+
+    /// <summary>An import's target in the open group, as the preview, a scene load and the pose IPC build it.</summary>
+    static MotionTransform[] Import(Rig rig, ImportPlan plan, MotionTransform[] pose, IReadOnlySet<string> written) =>
+        ExpressionSliders.ImportTarget(plan, SkeletonSlot.Body, rig.Gestures.Group!.Members[0].Partial, pose, rig.Set, rig.FaceByte, rig.Gestures.Group!.WeightsStart, written);
+
+    /// <summary>A pose file of a body and the face's model pose <paramref name="face"/>, planned as a scene load plans it.</summary>
+    static ImportPlan ScenePlan(Rig rig, MotionTransform[] face, bool every = false, params int[] everyOf)
+    {
+        var body = PoseFixture.Model(PoseFixture.Locals(5));
+        var bones = PoseFixture.Names.Select((name, b) => (Name: name, Transform: body[b])).ToDictionary(bone => bone.Name, bone => bone.Transform, StringComparer.Ordinal);
+        for (var b = 0; b < face.Length; b++)
+            bones[rig.Face.Bones[b].Name] = face[b];
+        return ImportChoice.Plan(new PoseFile("Test", bones.ToImmutableDictionary(StringComparer.Ordinal)),
+            new ImportOptions { Position = true, Scale = true, LeftOut = [], FaceGuard = false, EveryPosition = every, EveryPositionOf = everyOf.ToHashSet() }, rig.Skeleton, [], Categories);
+    }
+
+    static float Farthest(Rig rig, MotionTransform[] a, MotionTransform[] b)
+    {
+        var (first, second) = (MotionMath.LocalSpace(rig.Face.Description!, a), MotionMath.LocalSpace(rig.Face.Description!, b));
+        return first.Zip(second).Skip(1).Max(pair => Vector3.Distance(pair.First.Position, pair.Second.Position));
+    }
+
+    /// <summary>Review finding 4: a face import puts the weights at 0, so the moves the sliders made have to go too, though the file's positions don't replace them.</summary>
+    static void ImportsTakeTheSlidersOff()
+    {
+        var rig = new Rig();
+        rig.Drag(Move(("BrowUpL", 1), ("JawOpen", 0.5f)));
+        var slid = rig.Frame();
+        var plan = ScenePlan(rig, rig.Base);
+        var written = ExpressionSliders.ImportWrites(plan, rig.Skeleton);
+        Assertions.Check(Farthest(rig, ImportChoice.Target(plan, rig.Face, slid), rig.Base) > 1e-3f, "the import alone keeps the sliders' moves: a face bone's position isn't one the file moved");
+        Assertions.Check(rig.Gestures.BeginGroup([FaceKey]), "the import's group begins");
+        // Sent twice, as the preview does while its options change.
+        for (var send = 0; send < 2; send++)
+            Assertions.Check(rig.Gestures.Update(FaceKey, pose => Import(rig, plan, pose, written)), "the import is sent");
+        rig.Gestures.ExpressionsReplaced(rig.Index, written.Contains);
+        Assertions.Check(rig.Gestures.EndGroup() && Near(rig.Frame(), rig.Base) && rig.Now.All(weight => weight == 0), "with the sliders' share off first, the face is the file's and every slider at 0");
+        rig.Drag(Move(("BrowUpL", 1), ("JawOpen", 0.5f)));
+        Assertions.Check(Near(rig.Frame(), slid), "the sliders moved again give the same face, not twice the move");
+        Assertions.Check(rig.Gestures.Undo(rig.Index) && rig.Gestures.Undo(rig.Index) && Near(rig.Frame(), slid) && rig.Now[Slider("BrowUpL")] == 1, "undone: the face and the weights as before the import");
+    }
+
+    /// <summary>The same for a .livepose: its adjustments keep the parts they don't set as the edits had them, the sliders' moves among them.</summary>
+    static void LivePosesTakeTheSlidersOff()
+    {
+        var rig = new Rig();
+        rig.Drag(Move(("BrowUpL", 1), ("JawOpen", 0.5f)));
+        var slid = rig.Frame();
+        var brow = rig.Face.IndexOf("j_f_mayu_l");
+        var turn = Quaternion.CreateFromAxisAngle(Vector3.UnitZ, 0.2f);
+        PoseBone Turned(string bone) => new(new PoseBoneId(bone, rig.Face.Index), [new PoseStack(Vector3.Zero, turn, Vector3.Zero, PoseComponents.Position | PoseComponents.Rotation, false)]);
+        var plan = ImportChoice.Plan(LivePoses.Source("x", [Turned("j_f_mayu_l")]), new ImportOptions(), rig.Skeleton, [], Categories);
+        var written = ExpressionSliders.ImportWrites(plan, rig.Skeleton);
+        Assertions.Check(written.SetEquals(["j_f_mayu_l"]) && rig.Gestures.BeginGroup([FaceKey]), "the .livepose writes the brow alone, and its group begins");
+        IReadOnlySet<string> Writes(ImportOptions options, params PoseStack[] stacks) => ExpressionSliders.ImportWrites(
+            ImportChoice.Plan(LivePoses.Source("x", [Turned("j_f_mayu_l"), new PoseBone(new PoseBoneId("j_f_ago", rig.Face.Index), [.. stacks])]), options, rig.Skeleton, [], Categories), rig.Skeleton);
+        PoseStack scaled = new(Vector3.Zero, Quaternion.Identity, new Vector3(0.1f), PoseComponents.Scale, false), ik = new(Vector3.Zero, turn, Vector3.Zero, PoseComponents.Rotation, true);
+        Assertions.Check(Writes(new ImportOptions(), scaled).SetEquals(["j_f_mayu_l"]) && Writes(new ImportOptions { Scale = true }, scaled).SetEquals(["j_f_mayu_l", "j_f_ago"]) &&
+                         Writes(new ImportOptions(), ik).SetEquals(["j_f_mayu_l"]) && Writes(new ImportOptions()).SetEquals(["j_f_mayu_l"]),
+            "a bone it only scales, with scale not taken, only has IK for, or sets nothing on keeps its slider");
+        for (var send = 0; send < 2; send++)
+            Assertions.Check(rig.Gestures.Update(FaceKey, pose => ExpressionSliders.LiveTarget(plan, rig.Face, rig.Captures.Latest(FaceKey)!.Base, rig.Gestures.Group!.Members[0].StartOffsets, pose,
+                rig.Set, rig.FaceByte, rig.Gestures.Group!.WeightsStart, written)), "the .livepose is sent");
+        rig.Gestures.ExpressionsReplaced(rig.Index, written.Contains);
+        Assertions.Check(rig.Gestures.EndGroup(), "it leaves a step");
+        MotionTransform Local(MotionTransform[] model, int bone) => MotionMath.LocalSpace(rig.Face.Description!, model)[bone];
+        var (rest, was, now) = (Local(rig.Base, brow), Local(slid, brow), Local(rig.Frame(), brow));
+        Assertions.Check(Vector3.Distance(was.Position, rest.Position) > 1e-3f && Vector3.Distance(now.Position, rest.Position) < 1e-4f,
+            $"the brow keeps none of the slider's move, as its weight is 0 now ({Vector3.Distance(now.Position, rest.Position)})");
+        var jaw = rig.Face.IndexOf("j_f_ago");
+        Assertions.Check(jaw >= 0 && Vector3.Distance(Local(rig.Frame(), jaw).Position, Local(slid, jaw).Position) < 1e-4f && MathF.Abs(Quaternion.Dot(Local(rig.Frame(), jaw).Rotation, Local(slid, jaw).Rotation)) > 0.99999f,
+            "a bone it doesn't write keeps its slider's");
+        var plain = new Rig();
+        var unslid = plain.Frame();
+        Assertions.Check(plain.Gestures.BeginGroup([FaceKey]) && plain.Gestures.Update(FaceKey, pose => ExpressionSliders.LiveTarget(plan, plain.Face, plain.Captures.Latest(FaceKey)!.Base,
+                             plain.Gestures.Group!.Members[0].StartOffsets, pose, plain.Set, plain.FaceByte, plain.Gestures.Group!.WeightsStart, written)) && plain.Gestures.EndGroup() &&
+                         Near(plain.Frame(), LivePoses.Target(plan, plain.Face, plain.Base, new BoneOffset[plain.Face.Bones.Length].Select(_ => BoneOffset.Identity).ToArray(), unslid)),
+            "with no slider used it is the .livepose's own target");
+        Assertions.Check(Vector3.Distance(Local(plain.Frame(), brow).Position, now.Position) < 1e-4f && MathF.Abs(Quaternion.Dot(Local(plain.Frame(), brow).Rotation, now.Rotation)) > 0.99999f,
+            "and the brow ends the same either way");
+    }
+
+    /// <summary>Review finding 3: a face bone moved by hand is in the scene's pose, and goes back on the face it was saved on.</summary>
+    static void FacePositionsGoOn()
+    {
+        var rig = new Rig();
+        var locals = MotionMath.LocalSpace(rig.Face.Description!, rig.Base);
+        var brow = rig.Face.IndexOf("j_f_mayu_l");
+        locals[brow] = locals[brow] with { Position = locals[brow].Position + new Vector3(0.01f, 0.02f, 0) };
+        var shaped = MotionMath.ModelSpace(rig.Face.Description!, locals);
+        Assertions.Check(Farthest(rig, ImportChoice.Target(ScenePlan(rig, shaped), rig.Face, rig.Base), rig.Base) < 1e-5f, "by the ordinary import's rule the moved brow stays where the face has it");
+        Assertions.Check(Near(ImportChoice.Target(ScenePlan(rig, shaped, everyOf: rig.Face.Index), rig.Face, rig.Base), shaped), "with every position of the face the brow goes where it was saved");
+        Assertions.Check(Farthest(rig, ImportChoice.Target(ScenePlan(rig, shaped, everyOf: 2), rig.Face, rig.Base), rig.Base) < 1e-5f, "with another partial's it stays");
+        Assertions.Check(Near(ImportChoice.Target(ScenePlan(rig, shaped, every: true), rig.Face, rig.Base), shaped), "with every position too");
+        var body = PoseFixture.Partial();
+        var pose = PoseFixture.Model(PoseFixture.Locals(9));
+        Assertions.Check(ImportChoice.Target(ScenePlan(rig, shaped, everyOf: rig.Face.Index), body, pose).AsSpan().SequenceEqual(ImportChoice.Target(ScenePlan(rig, shaped), body, pose)),
+            "the face's positions change nothing on the body");
     }
 
     static void ClearAllWithoutEdits()

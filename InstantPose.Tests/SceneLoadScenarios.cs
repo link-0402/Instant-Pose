@@ -14,7 +14,7 @@ namespace InstantPose.Tests;
 /// stage leaving what is done and listing the rest; Replace deleting only Instant Pose's own; the territory rules; the camera orbit remap; the
 /// MCDF found by name and size or the <c>.chara</c> look instead, or picked by the user (P9.4); that 201 never gets a plugin call or a placement; the exits; the refusals.
 /// </summary>
-internal static class SceneLoadScenarios
+internal static partial class SceneLoadScenarios
 {
     public static void Run()
     {
@@ -44,6 +44,7 @@ internal static class SceneLoadScenarios
         Scenarios.Run(PureRules);
         Scenarios.Run(FolderRemap);
         Scenarios.Run(LightSetupsRestored);
+        RunRoundTrips();
     }
 
     private const uint SavedIn = 132, Elsewhere = 133;
@@ -794,19 +795,19 @@ internal static class SceneLoadScenarios
         var now = new Rig();
         now.Start(Scene() with { Fog = fog }, options);
         now.Run();
-        Assertions.Check(now.Calls.SequenceEqual(["environment", "fog 2"]) && Has(now.Loader.Report.Done, "Applied the fog"),
-            "fog: a scene's fog goes on with the environment part" + now.Log);
+        Assertions.Check(now.Calls.SequenceEqual(["environment", "fog 0"]) && Has(now.Loader.Report.Done, "Applied the fog"),
+            "fog: a scene's fog goes on with the environment part, its floor as far below you as it was saved" + now.Log);
 
         var older = new Rig();
         older.Start(Scene() with { Effects = new PostFxRecord(HeightFog: fog with { FloorY = 3 }) }, options);
         older.Run();
-        Assertions.Check(older.Calls.SequenceEqual(["environment", "fog 3"]),
+        Assertions.Check(older.Calls.SequenceEqual(["environment", "fog 1"]),
             "fog: an older scene's fog, kept with its effects, goes on with the environment part" + older.Log);
 
         var both = new Rig();
         both.Start(Scene() with { Fog = fog, Effects = new PostFxRecord(HeightFog: fog with { FloorY = 3 }) }, options);
         both.Run();
-        Assertions.Check(both.Calls.Contains("fog 2") && !both.Calls.Contains("fog 3"), "fog: the scene's own fog wins over the effects' older one" + both.Log);
+        Assertions.Check(both.Calls.Contains("fog 0") && !both.Calls.Contains("fog 1"), "fog: the scene's own fog wins over the effects' older one" + both.Log);
 
         var effectsOnly = new Rig();
         effectsOnly.Start(Scene() with { Fog = fog }, new SceneLoadOptions(SceneParts.Effects));
@@ -1310,6 +1311,24 @@ internal static class SceneLoadScenarios
         public readonly Dictionary<int, (Vector3 Spot, float Yaw)> Placed = [];
         public readonly Dictionary<int, ActorTransform?> Models = [];
         public readonly Dictionary<int, ExpressionWeights?> Expressions = [];
+        /// <summary>What the load put on and made, as a capture would find it (<see cref="LoadedAndSaved"/>); the looks actors are drawn with, their rest poses, and who is hidden, set by a test.</summary>
+        public readonly Dictionary<int, ScenePose> Poses = [];
+        public readonly Dictionary<int, CharaFile> Worn = [];
+        public readonly Dictionary<int, ActorLook> DrawnLooks = [];
+        public readonly Dictionary<int, Dictionary<int, string>> RestsNow = [];
+        public readonly Dictionary<int, (string? Name, bool Player)> Renames = [];
+        public readonly Dictionary<int, PartnerLink> Collected = [];
+        public readonly HashSet<int> Concealed = [], FrozenActors = [];
+        public readonly List<PropRecord> PropsMade = [];
+        public readonly List<LightRecord> LightsMade = [];
+        public readonly List<(CameraRecord Camera, ActorId? Orbit, ActorId? Track)> CamerasMade = [];
+        public readonly Dictionary<BoneLinkTarget, BoneLink> Attached = [];
+        public readonly Dictionary<int, WorldLightSpot> Originals = [];
+        public EnvironmentRecord? EnvironmentOn;
+        public PostFxRecord? EffectsOn;
+        public HeightFogSettings? FogOn;
+        public int Selected;
+        public string? OriginalRefused;
         public bool ReadsDone = true, ApplyFails, ThrowOnProp;
         public string? ReadProblem;
         public int Retries;
@@ -1355,13 +1374,18 @@ internal static class SceneLoadScenarios
             return null;
         }
 
-        public void Rename(ActorId actor, string name, bool player) => calls.Add($"rename {actor.ObjectIndex} {name}{(player ? " (player)" : "")}");
+        public void Rename(ActorId actor, string name, bool player)
+        {
+            calls.Add($"rename {actor.ObjectIndex} {name}{(player ? " (player)" : "")}");
+            Renames[actor.ObjectIndex] = (name, player);
+        }
 
         public bool HidePlayerNames { get; set; }
 
         public string? SetCollection(ActorId spawn, PartnerLink collection)
         {
             calls.Add($"collection {spawn.ObjectIndex} {collection.Name}");
+            Collected[spawn.ObjectIndex] = collection;
             return null;
         }
 
@@ -1378,12 +1402,17 @@ internal static class SceneLoadScenarios
         public string? ApplyLook(ActorId actor, CharaFile look, bool redraw)
         {
             calls.Add($"look {actor.ObjectIndex} redraw={redraw}");
+            Worn[actor.ObjectIndex] = look;
             return null;
         }
 
         public bool PoseReady(ActorId actor) => !Unready.Contains(actor.ObjectIndex);
 
-        public (bool Retry, string? Problem) ApplyPose(ActorId actor, PoseFile? pose, ActorTransform? model, ExpressionWeights? expressions = null)
+        public IReadOnlyDictionary<int, string>? Rests(ActorId actor) => RestsNow.GetValueOrDefault(actor.ObjectIndex);
+
+        public ActorLook? Drawn(ActorId actor) => DrawnLooks.GetValueOrDefault(actor.ObjectIndex);
+
+        public (bool Retry, string? Problem) ApplyPose(ActorId actor, ScenePose pose)
         {
             if (Retries > 0)
             {
@@ -1391,18 +1420,29 @@ internal static class SceneLoadScenarios
                 return (true, null);
             }
             calls.Add($"pose {actor.ObjectIndex}");
-            Models[actor.ObjectIndex] = model;
-            Expressions[actor.ObjectIndex] = expressions;
+            Poses[actor.ObjectIndex] = pose;
+            Models[actor.ObjectIndex] = pose.Model;
+            Expressions[actor.ObjectIndex] = pose.Expressions;
             return (false, null);
         }
+
+        public bool Hidden(ActorId actor) => Concealed.Contains(actor.ObjectIndex);
 
         public string? SetHidden(ActorId actor, bool hidden)
         {
             calls.Add($"hidden {actor.ObjectIndex} {hidden}");
+            if (hidden)
+                Concealed.Add(actor.ObjectIndex);
+            else
+                Concealed.Remove(actor.ObjectIndex);
             return null;
         }
 
-        public void Freeze(ActorId actor) => calls.Add($"freeze {actor.ObjectIndex}");
+        public void Freeze(ActorId actor)
+        {
+            calls.Add($"freeze {actor.ObjectIndex}");
+            FrozenActors.Add(actor.ObjectIndex);
+        }
 
         public void StopWatching() => calls.Add("stop watching");
 
@@ -1411,13 +1451,25 @@ internal static class SceneLoadScenarios
             if (ThrowOnProp)
                 throw new InvalidOperationException("prop");
             calls.Add($"prop {prop.Label}");
+            PropsMade.Add(prop);
             return (++props, null);
         }
 
         public (int? Light, string? Problem) AddLight(LightRecord light)
         {
             calls.Add($"light {light.Name}");
+            LightsMade.Add(light);
             return (++lights, null);
+        }
+
+        public IReadOnlyDictionary<int, string> HideOriginals(IReadOnlyList<(int Light, WorldLightSpot Original)> copies)
+        {
+            if (OriginalRefused is { } why)
+                return copies.ToDictionary(copy => copy.Light, _ => why);
+            calls.Add($"hide originals {string.Join(",", copies.Select(copy => copy.Light))}");
+            foreach (var (light, original) in copies)
+                Originals[light] = original;
+            return new Dictionary<int, string>();
         }
 
         public string? AttachRefused;
@@ -1425,24 +1477,30 @@ internal static class SceneLoadScenarios
         public string? Attach(BoneLinkTarget target, ActorId actor, BoneLinkRecord link)
         {
             calls.Add($"attach {target} {actor.ObjectIndex} {link.Bone}");
+            Attached[target] = new BoneLink(actor, link.Bone, link.Offset, link.Turn);
             return AttachRefused;
         }
 
         public (int? Camera, string? Problem) AddCamera(CameraRecord camera, ActorId? orbit, ActorId? track)
         {
             calls.Add($"camera {camera.Name} orbit={orbit?.ObjectIndex.ToString() ?? "none"}{(track is { } tracked ? $" track={tracked.ObjectIndex}" : string.Empty)}");
-            return (++cameras, null);
+            CamerasMade.Add((camera, orbit, track));
+            // As in the game, a camera added is the current one.
+            Selected = ++cameras;
+            return (cameras, null);
         }
 
         public string? SelectCamera(int camera)
         {
             calls.Add($"select {camera}");
+            Selected = camera;
             return null;
         }
 
         public EnvironmentApplied ApplyEnvironment(EnvironmentRecord environment)
         {
             calls.Add("environment");
+            EnvironmentOn = environment;
             return new EnvironmentApplied(WorldParts.Weather, ["a note"]);
         }
 
@@ -1451,7 +1509,15 @@ internal static class SceneLoadScenarios
         public string? ApplyFog(HeightFogSettings fog)
         {
             calls.Add($"fog {fog.FloorY.ToString(System.Globalization.CultureInfo.InvariantCulture)}");
+            FogOn = fog;
             return FogRefusal;
+        }
+
+        public string? ApplyEffects(PostFxRecord effects)
+        {
+            calls.Add("effects");
+            EffectsOn = effects;
+            return null;
         }
 
         /// <summary>The Scene tab's folders, made again by the real tree; the parts the load handed over, and the hides asked for.</summary>

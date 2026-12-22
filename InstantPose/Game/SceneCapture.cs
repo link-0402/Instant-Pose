@@ -18,8 +18,8 @@ internal readonly record struct ActorPlace(Vector3 Drawn, Vector3 DrawOffset, fl
 internal sealed record CaptureActor(ActorId Id, ActorKind Kind, string GameName, string? Rename, ActorPlace? Place, ModelPose? Model, bool Hidden,
     SpawnView? Spawn = null, ExpressionWeights? Expressions = null, string? Member = null, string? Creator = null, bool Frozen = false);
 
-/// <summary>One of Instant Pose's lights: its label, the game's values for it now (null when the game no longer holds it), whether it is turned off, its list's id, its texture path and its fixture's name.</summary>
-internal sealed record CaptureLight(string Label, LightRead? Read, bool Hidden, int Id = 0, string? Gobo = null, string? Fixture = null);
+/// <summary>One of Instant Pose's lights: its label, the game's values for it now (null when the game no longer holds it), whether it is turned off, its list's id, its texture path, its fixture's name, and the world light it was copied from while it keeps that one hidden.</summary>
+internal sealed record CaptureLight(string Label, LightRead? Read, bool Hidden, int Id = 0, string? Gobo = null, string? Fixture = null, WorldLightSpot? World = null);
 
 /// <summary>One camera of the camera editor: its name and kind, its setup and view as a switch would save them (null when they can't be read), its free state, whether it is current, and its list's id.</summary>
 internal sealed record CaptureCamera(string Name, CameraKind Kind, CameraSetup? Setup, CameraView? View, FreeState Free, bool Current, int Id = 0);
@@ -27,12 +27,13 @@ internal sealed record CaptureCamera(string Name, CameraKind Kind, CameraSetup? 
 /// <summary>
 /// The live session a capture reads: the territory and map, the tracked actors in the actor list's order, our props, lights and cameras, the
 /// environment held, the Scene window's folders (<see cref="SceneTree.Folders"/>), the lights and props attached to bones (<see cref="BoneLinkList.Links"/>)
-/// and the Lights folders' lighting setup centres by folder id (<see cref="LightSetupGroups.All"/>), the effects and the height fog held.
+/// and the Lights folders' lighting setup centres by folder id (<see cref="LightSetupGroups.All"/>), the effects and the height fog held, and how
+/// many world lights are turned off without a copy (<see cref="LightList.WorldOff"/>).
 /// </summary>
 internal sealed record SceneCaptureInput(uint Territory, uint Map, IReadOnlyList<CaptureActor> Actors, IReadOnlyList<PropView> Props, IReadOnlyList<CaptureLight> Lights,
     IReadOnlyList<CaptureCamera> Cameras, EnvironmentRecord? Environment, IReadOnlyList<SceneTreeFolder>? Folders = null,
     IReadOnlyDictionary<BoneLinkTarget, BoneLink>? Links = null, IReadOnlyDictionary<Guid, LightSetupGroup>? Setups = null, PostFxRecord? Effects = null,
-    HeightFogSettings? Fog = null);
+    HeightFogSettings? Fog = null, int WorldOff = 0);
 
 /// <summary>The reads a capture makes per actor, only for the actors it keeps. None writes to the game or to a plugin.</summary>
 internal interface ISceneReads
@@ -40,7 +41,10 @@ internal interface ISceneReads
     /// <summary>The actor's final pose as the pose export writes it, or null with why.</summary>
     PoseFile? Pose(int objectIndex, out string? problem);
 
-    /// <summary>The actor's drawn look as the <c>.chara</c> export writes it, or null with why.</summary>
+    /// <summary>The rest poses the actor's pose is on (<see cref="Skeleton.Rests"/>), or null when it isn't tracked.</summary>
+    IReadOnlyDictionary<int, string>? Rests(int objectIndex);
+
+    /// <summary>The actor's drawn look as the <c>.chara</c> export writes it, with its toggles and the tints and wetness held on it (<see cref="SceneLooks"/>), or null with why.</summary>
     CharaFile? Look(int objectIndex, out string? problem);
 
     bool GlamourerAvailable { get; }
@@ -80,7 +84,9 @@ internal sealed record SceneCaptured(SceneRecord? Scene, IReadOnlyList<string> L
 /// is asked about, so never on your character or an actor Glamourer ties to anyone but the spawn's own name (decision 3). An MCDF is kept by its file
 /// name and size, never its path, and left out when the file is gone or its name holds a game name. Props, lights and cameras (not the
 /// default camera, the game's own) are kept with anchor None in the frame; a camera orbit, and a light's or prop's bone link (P9.5), becomes
-/// the actor's id, or is dropped, listed, when that actor isn't saved. The environment is kept when it holds anything. The Scene window's folders are kept with their names, parents and
+/// the actor's id, or is dropped, listed, when that actor isn't saved. A copy of a world light keeps where that light stands, so a load turns it
+/// off again; world lights turned off without a copy aren't kept, listed. The environment is kept when it holds anything, and so are the effects,
+/// what they follow by the scene's ids (<see cref="SceneEffectLinks"/>) and their places the world's. The Scene window's folders are kept with their names, parents and
 /// hides, each child by the id the scene gave its part (<see cref="SceneTree.Record"/>), a part the scene leaves out left out of its folder
 /// too (P8.4); a Lights folder with a lighting setup centre keeps it (L5) in the frame, its centre as a light's position and its yaw turned as a
 /// light's rotation, its actor by the scene's id or, listed, none when the scene leaves that actor out. Each part is checked as it is built, and one
@@ -184,7 +190,7 @@ internal static class SceneCapture
                 links = Links(actor, spawn, label, reads, gameNames, left, you.Id.ObjectIndex);
             var scene = new SceneActor(Guid.NewGuid(), actor == you, name, into.Point(ScenePlacement.Grounded(actor.Model?.Original.Position ?? place.Drawn, place.DrawOffset)),
                 into.Facing(place.Yaw), actor.Model is { } model ? into.Model(model) : null, pose, look is { } drawn ? SceneNames.Look(drawn, name) : null, actor.Hidden,
-                links, pose != null ? actor.Expressions : null, actor.Member != null, actor.Frozen);
+                links, pose != null ? actor.Expressions : null, actor.Member != null, actor.Frozen, pose != null && reads.Rests(index) is { Count: > 0 } rests ? rests : null);
             if (SceneRecords.ActorProblem(scene) is { } why)
             {
                 left.Add($"Skipped {label}: {why}");
@@ -233,9 +239,11 @@ internal static class SceneCapture
                 left.Add($"Skipped {light.Label}: {why}");
                 continue;
             }
-            lights.Add(new SceneLightEntry(Guid.NewGuid(), record));
+            lights.Add(new SceneLightEntry(Guid.NewGuid(), record, light.World));
             items[SceneItem.Light(light.Id)] = lights[^1].Id;
         }
+        if (input.WorldOff > 0)
+            left.Add(input.WorldOff == 1 ? "1 world light turned off isn't saved, so it's on again after a load." : $"{input.WorldOff} world lights turned off aren't saved, so they're on again after a load.");
 
         var cameras = new List<SceneCameraEntry>();
         foreach (var camera in input.Cameras)
@@ -286,12 +294,13 @@ internal static class SceneCapture
         }
 
         PostFxRecord? effects = null;
+        SceneEffectLinks? effectLinks = null;
         if (input.Effects is { HoldsAnything: true } heldFx)
         {
             if (PostFxRecords.Problem(heldFx) is { } why)
                 left.Add($"Skipped effects: {why}");
             else
-                effects = heldFx;
+                (effects, effectLinks) = Followed(heldFx, items, ids, left);
         }
 
         HeightFogSettings? fog = null;
@@ -308,7 +317,7 @@ internal static class SceneCapture
             folders = [.. folders.Select(folder => setups.TryGetValue(folder.Id, out var group) && folder.Kind == SceneGroup.Lights
                 ? folder with { Setup = Setup(folder.Name, group, into, ids, left) }
                 : folder)];
-        var captured = new SceneRecord(saved, input.Territory, input.Map, origin, actors, props, lights, cameras, environment, folders, Effects: effects, Fog: fog);
+        var captured = new SceneRecord(saved, input.Territory, input.Map, origin, actors, props, lights, cameras, environment, folders, Effects: effects, Fog: fog, EffectLinks: effectLinks);
         return SceneRecords.Problem(captured) is { } problem
             ? new SceneCaptured(null, left, $"The scene can't be saved: {problem}")
             : new SceneCaptured(captured, left, null);
@@ -327,6 +336,32 @@ internal static class SceneCapture
             return new BoneLinkRecord(id, link.Bone, link.Offset, link.Turn);
         left.Add($"{label} is attached to an actor the scene doesn't include, so it's saved where it is, unattached.");
         return null;
+    }
+
+    /// <summary>
+    /// The effects without the session's ids of the light and the actor they follow, and those by the ids the scene gave them (null for neither);
+    /// one in use that the scene leaves out is listed.
+    /// </summary>
+    private static (PostFxRecord Effects, SceneEffectLinks? Links) Followed(PostFxRecord effects, Dictionary<SceneItem, Guid> items, Dictionary<ActorId, Guid> ids, List<string> left)
+    {
+        Guid? light = null, actor = null;
+        if (effects.GodRays is { LinkedLightId: { } lamp } rays)
+        {
+            if (items.TryGetValue(SceneItem.Light(lamp), out var id))
+                light = id;
+            else if (rays is { Enabled: true, SourceMode: GodRaySourceMode.Light })
+                left.Add("The god rays follow a light the scene doesn't include, so they're saved without it.");
+            effects = effects with { GodRays = rays with { LinkedLightId = null } };
+        }
+        if (effects.BokehDof is { TargetActorIndex: { } index } dof)
+        {
+            if (ids.Where(pair => pair.Key.ObjectIndex == index).Select(pair => (Guid?)pair.Value).FirstOrDefault() is { } id)
+                actor = id;
+            else if (dof is { Enabled: true, FocusMode: DofFocusMode.TargetEyeAF })
+                left.Add("The depth of field focuses on an actor the scene doesn't include, so it's saved without a target.");
+            effects = effects with { BokehDof = dof with { TargetActorIndex = null } };
+        }
+        return (effects, light == null && actor == null ? null : new SceneEffectLinks(light, actor));
     }
 
     /// <summary>

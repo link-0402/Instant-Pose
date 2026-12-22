@@ -88,6 +88,13 @@ internal interface ISceneFileRead
 }
 
 /// <summary>
+/// What a load puts on an actor as one undo step: the pose's bones (null for none), with every position on the partials <paramref name="Every"/>
+/// names (<see cref="SceneLoads.Positions"/>; elsewhere only those off the body's rest pose), and the expression weights they hold (null: all 0),
+/// and the model transform's value in the world, or with <paramref name="ResetModel"/> the one it has taken off.
+/// </summary>
+internal sealed record ScenePose(PoseFile? Pose, ActorTransform? Model, ExpressionWeights? Expressions = null, IReadOnlySet<int>? Every = null, bool ResetModel = false);
+
+/// <summary>
 /// The game and the services a scene load drives besides <see cref="ActorSpawns"/> (the adapter's: <c>SceneLoading</c>). Every call names an
 /// actor by index and address and is checked again against them. Framework thread only.
 /// </summary>
@@ -142,12 +149,17 @@ internal interface ISceneLoadGame
     /// <summary>Watches the actor's partials; whether each has its copy from the writer's latest frame.</summary>
     bool PoseReady(ActorId actor);
 
-    /// <summary>
-    /// The pose's bones and the model transform's value (world) on the actor, as one undo step. Retry: not now (a gesture under way, a copy
-    /// missed), try next frame; else why not, or null. With a pose, <paramref name="expressions"/> become the actor's expression weights in
-    /// the same step (null: all 0).
-    /// </summary>
-    (bool Retry, string? Problem) ApplyPose(ActorId actor, PoseFile? pose, ActorTransform? model, ExpressionWeights? expressions = null);
+    /// <summary>The rest poses of the actor's body now (<see cref="Skeleton.Rests"/>), or null when it isn't tracked.</summary>
+    IReadOnlyDictionary<int, string>? Rests(ActorId actor) => null;
+
+    /// <summary>The look the actor is drawn with now, or null when it can't be read.</summary>
+    ActorLook? Drawn(ActorId actor) => null;
+
+    /// <summary>The pose on the actor, as one undo step. Retry: not now (a gesture under way, a copy missed), try next frame; else why not, or null.</summary>
+    (bool Retry, string? Problem) ApplyPose(ActorId actor, ScenePose pose);
+
+    /// <summary>Whether Instant Pose hides the actor now.</summary>
+    bool Hidden(ActorId actor) => false;
 
     string? SetHidden(ActorId actor, bool hidden);
 
@@ -165,6 +177,9 @@ internal interface ISceneLoadGame
 
     /// <summary>A new light with the record's values (world), on or off: its id, or null with why not.</summary>
     (int? Light, string? Problem) AddLight(LightRecord light);
+
+    /// <summary>The world light at each spot hidden again as the one the light was copied from (<see cref="LightList.Adopt"/>). Why not, by the light, for those that weren't.</summary>
+    IReadOnlyDictionary<int, string> HideOriginals(IReadOnlyList<(int Light, WorldLightSpot Original)> copies) => new Dictionary<int, string>();
 
     /// <summary>
     /// The light or prop this load made attached to the actor's body bone with the saved offset and turn (<see cref="BoneLinkList.Restore"/>),
@@ -290,6 +305,78 @@ internal static class SceneLoads
         };
     }
 
+    /// <summary>The body's partials with the face's and the hair's bones; those after them are gear's.</summary>
+    private const int FacePartial = 1, HairPartial = 2;
+
+    private static readonly LookFields FaceBytes = LookFiles.FaceAsks | LookBits.CustomizeByte(ActorLook.BodyType) | LookFields.ModelId;
+
+    /// <summary>
+    /// The body's partials the actor's saved pose goes back on with every position, <c>Every</c>: those that rest as they did when it was saved
+    /// (<see cref="SceneActor.Rests"/> and <paramref name="rests"/>), as a bone's place means another shape on another face, hairstyle, piece of
+    /// gear or modded skeleton. <c>Others</c>: those that rest otherwise now, so on another face the saved expression weights aren't its. An older
+    /// file kept no rest poses: there the face alone, by the look <paramref name="now"/> and the saved one (without one, by the face its expression
+    /// weights name).
+    /// </summary>
+    public static (IReadOnlySet<int> Every, IReadOnlyList<int> Others) Positions(SceneActor saved, IReadOnlyDictionary<int, string>? rests, ActorLook? now)
+    {
+        if (saved.Rests is { } were)
+        {
+            var same = were.Where(rest => rests?.ContainsKey(rest.Key) == true).ToLookup(rest => rests![rest.Key] == rest.Value, rest => rest.Key);
+            return (same[true].ToHashSet(), [.. same[false].Order()]);
+        }
+        if (now == null)
+            return (new HashSet<int>(), []);
+        var face = FaceOf(now, LookFields.All);
+        bool? kept = saved.Look is { } look && FaceOf(look.Look, look.Present) is { } was ? was == face
+            : saved.Expressions is { } weights ? face is { } drawn && (drawn.RaceSexId, drawn.Face) == (weights.RaceSexId, weights.Face)
+            : null;
+        return (kept == true ? new HashSet<int> { FacePartial } : [], kept == false ? [FacePartial] : []);
+    }
+
+    /// <summary>Whether <see cref="Positions"/> found another face than the saved one.</summary>
+    public static bool OtherFace(IReadOnlyList<int> others) => others.Contains(FacePartial);
+
+    /// <summary>The line for hair and gear that rest otherwise than when the pose was saved, whose bones' positions stay off; null without any.</summary>
+    public static string? OtherParts(IReadOnlyList<int> others) => (others.Contains(HairPartial), others.Any(partial => partial > HairPartial)) switch
+    {
+        (true, true) => "its hair and gear aren't the ones the pose was saved on, so their bones were only turned and scaled.",
+        (true, false) => "its hair isn't the one the pose was saved on, so its hair bones were only turned and scaled.",
+        (false, true) => "its gear isn't the one the pose was saved on, so its gear bones were only turned and scaled.",
+        _ => null,
+    };
+
+    /// <summary>
+    /// A player race's look's race and sex id, as its model's (<c>Human.RaceSexId</c>: 801 for a Miqo'te F, 3 more for a young body), its raw face
+    /// byte, and its tribe, whose faces are its own; null for another model, or a look without them.
+    /// </summary>
+    private static (ushort RaceSexId, byte Face, byte Tribe)? FaceOf(ActorLook look, LookFields present)
+    {
+        var customize = look.Customize;
+        if ((present & FaceBytes) != FaceBytes || look.ModelId != 0 || customize[ActorLook.Race] is < LookSanitizer.Hyur or > LookSanitizer.Viera ||
+            customize[ActorLook.Tribe] is < 1 or > 16 || customize[ActorLook.Sex] > LookSanitizer.Feminine)
+            return null;
+        return ((ushort)(LookFiles.DataId(customize[ActorLook.Tribe], customize[ActorLook.Sex]) + (customize[ActorLook.BodyType] == LookSanitizer.Young ? 3 : 0)),
+            customize[ActorLook.Face], customize[ActorLook.Tribe]);
+    }
+
+    /// <summary>
+    /// The camera placed by <paramref name="frame"/>, a game camera's angle turned with the scene: the file holds the world's as it was saved at
+    /// <paramref name="saved"/>, and the game's horizontal angle turns by the same amount as a yaw.
+    /// </summary>
+    public static CameraRecord Camera(CameraRecord camera, SceneOrigin saved, SceneFrame frame)
+    {
+        var placed = frame.Camera(camera);
+        var angle = placed.View.Angle;
+        return placed.Kind != CameraKind.Game ? placed
+            : placed with { View = placed.View with { Angle = angle with { X = frame.Facing(ScenePlacement.Into(saved).Facing(angle.X)) } } };
+    }
+
+    /// <summary>The effects placed by <paramref name="frame"/> (<see cref="SceneFrame.Effects"/>): the file holds the world's places as they were at <paramref name="saved"/>.</summary>
+    public static PostFxRecord Effects(PostFxRecord effects, SceneOrigin saved, SceneFrame frame) => frame.Effects(ScenePlacement.Into(saved).Effects(effects));
+
+    /// <summary>The fog placed as <see cref="Effects"/> places the effects.</summary>
+    public static HeightFogSettings Fog(HeightFogSettings fog, SceneOrigin saved, SceneFrame frame) => frame.Fog(ScenePlacement.Into(saved).Fog(fog));
+
     /// <summary>The live actor a camera orbits, by the scene actor's id; null when it orbits none or that actor wasn't loaded.</summary>
     public static ActorId? Orbit(Guid? orbit, IReadOnlyDictionary<Guid, ActorId> live) => orbit is { } id && live.TryGetValue(id, out var actor) ? actor : null;
 
@@ -328,13 +415,17 @@ internal static class SceneLoads
 /// were saved, the state holds the design), else its design, its profile (a temporary one), then its MCDF file once read: the file the user
 /// picked for it (P9.4), else found beside the scene file by name and size (else its <c>.chara</c> look is used, listed); then the redraws are waited for, quiet for
 /// <see cref="QuietFrames"/> frames (<see cref="LinkFrames"/>).</item>
-/// <item>Looking: each spawn's look (not one whose MCDF went on) with a redraw, and your character's when ticked, then quiet again
-/// (<see cref="LookFrames"/>).</item>
+/// <item>Looking: each spawn's look with a redraw (only its tints and wetness when its MCDF went on), and your character's when ticked, then
+/// quiet again (<see cref="LookFrames"/>).</item>
 /// <item>Posing, once everything is drawn: each actor's pose and model transform (in the frame) as one undo step once its pose copies are
-/// there (<see cref="PoseFrames"/>), then its motion freeze when it was saved frozen (<see cref="SceneActor.Frozen"/>, with the poses part:
-/// one saved frozen without a pose or model is frozen at once), and its hidden state.</item>
-/// <item>Placing: props and lights (one attached to a bone attached again, P9.5, on the actor loaded for its scene actor id), cameras (an
-/// orbit by the scene actor's id goes to the actor loaded for it; the current camera last) and the environment.</item>
+/// there (<see cref="PoseFrames"/>), with the positions and expression weights its face, hair and gear allow (<see cref="SceneLoads.Positions"/>), then
+/// its motion freeze when it was saved frozen (<see cref="SceneActor.Frozen"/>, with the poses part:
+/// one saved frozen without a pose or model is frozen at once), and its hidden state. Your character, saved without a model transform or shown,
+/// loses the transform or the hide it has now.</item>
+/// <item>Placing: props and lights (one attached to a bone attached again, P9.5, on the actor loaded for its scene actor id; one copied from a
+/// world light hides that light again in the zone it was saved in), cameras (an
+/// orbit by the scene actor's id goes to the actor loaded for it; the current camera last), the environment with the fog, and the effects, the
+/// light and actor they follow those loaded for the scene's.</item>
 /// <item>Done: the scene's folders made again in the Scene window with new ids, holding the parts this load made or posed (P8.4): placed last,
 /// as the parts must be there to go in them (the map's order put them third); then each Lights folder's lighting setup centre (L5), placed in
 /// the frame as its lights are, set on the actor loaded for it (listed when that actor wasn't loaded).</item>
@@ -360,6 +451,9 @@ internal sealed class SceneLoader(ISceneLoadGame game, ActorSpawns spawns)
 
     /// <summary>Frames the poses wait for their copies.</summary>
     public const int PoseFrames = 60;
+
+    /// <summary>Of those, the frames your pose waits for the skeletons of a hairstyle or gear just put on in place.</summary>
+    public const int DressFrames = 30;
 
     /// <summary>Frames in a row with no redraw under way and every spawn settled that end a wait: a redraw asked for starts within a frame or two.</summary>
     public const int QuietFrames = ActorSpawns.RedrawFrames;
@@ -735,6 +829,9 @@ internal sealed class SceneLoader(ISceneLoadGame game, ActorSpawns spawns)
                     if (entry.McdfApplied)
                     {
                         done.Add($"{entry.Label}: its look comes from its MCDF file.");
+                        // An MCDF holds no tints or wetness. Nothing else of the look goes on: a redraw would drop the MCDF's.
+                        if (SceneLooks.HeldOnly(entry.Scene.Look!) is { } held)
+                            Record(entry, game.ApplyLook(entry.Live!.Value, held, false), "its tints and wetness");
                         continue;
                     }
                     Record(entry, game.ApplyLook(entry.Live!.Value, entry.Scene.Look!, true), "its look");
@@ -747,8 +844,8 @@ internal sealed class SceneLoader(ISceneLoadGame game, ActorSpawns spawns)
     private void Posing()
     {
         if (frames == 1 && options.Takes(SceneParts.Actors))
-            foreach (var entry in entries.Where(entry => entry.Ready && entry.Scene.Hidden))
-                Record(entry, game.SetHidden(entry.Live!.Value, true), "its hidden state");
+            foreach (var entry in entries.Where(Hides))
+                Record(entry, game.SetHidden(entry.Live!.Value, entry.Scene.Hidden), "its hidden state");
         foreach (var entry in Posed())
         {
             var actor = entry.Live!.Value;
@@ -757,8 +854,9 @@ internal sealed class SceneLoader(ISceneLoadGame game, ActorSpawns spawns)
                 Fail(entry, "it was gone before its pose was applied");
                 continue;
             }
+            var reset = ResetsModel(entry);
             // Saved frozen with nothing to pose: only the freeze goes on.
-            if (entry.Scene.Pose == null && entry.Scene.Model == null)
+            if (entry.Scene.Pose == null && entry.Scene.Model == null && !reset)
             {
                 entry.Posed = true;
                 game.Freeze(actor);
@@ -767,11 +865,19 @@ internal sealed class SceneLoader(ISceneLoadGame game, ActorSpawns spawns)
             if (!game.PoseReady(actor))
                 continue;
             var model = entry.Scene.Model is { } saved ? frame.Model(saved).Value : (ActorTransform?)null;
-            var (retry, why) = game.ApplyPose(actor, entry.Scene.Pose, model, entry.Scene.Expressions);
+            var (every, others) = SceneLoads.Positions(entry.Scene, game.Rests(actor), game.Drawn(actor));
+            if (Dressing(entry, every))
+                continue;
+            var otherFace = SceneLoads.OtherFace(others);
+            var (retry, why) = game.ApplyPose(actor, new ScenePose(entry.Scene.Pose, model, otherFace ? null : entry.Scene.Expressions, every, reset));
             if (retry)
                 continue;
             entry.Posed = true;
-            Record(entry, why, entry.Scene.Pose != null && model != null ? "its pose and model transform" : entry.Scene.Pose != null ? "its pose" : "its model transform");
+            Record(entry, why, entry.Scene.Pose != null && (model != null || reset) ? "its pose and model transform" : entry.Scene.Pose != null ? "its pose" : "its model transform");
+            if (otherFace && entry.Scene.Pose?.Bones.Keys.Any(name => name.StartsWith(ImportChoice.FacePrefix, StringComparison.Ordinal)) == true)
+                left.Add($"{entry.Label}: its face isn't the one the pose was saved on, so its face bones were only turned and scaled, and its expression sliders are at 0.");
+            if (entry.Scene.Pose != null && SceneLoads.OtherParts(others) is { } parts)
+                left.Add($"{entry.Label}: {parts}");
             // Right after its pose, before its animation carries it off.
             if (entry.Scene.Frozen)
                 game.Freeze(actor);
@@ -799,6 +905,8 @@ internal sealed class SceneLoader(ISceneLoadGame game, ActorSpawns spawns)
                 Attach(BoneLinkTarget.Prop(id), entry.Prop.Link, $"Prop '{entry.Prop.Label}'");
             }
         if (options.Takes(SceneParts.Lights))
+        {
+            var copies = new List<(int Light, WorldLightSpot Original)>();
             foreach (var entry in loading.Lights)
             {
                 var (light, why) = game.AddLight(frame.Light(entry.Light));
@@ -807,7 +915,15 @@ internal sealed class SceneLoader(ISceneLoadGame game, ActorSpawns spawns)
                     continue;
                 items[entry.Id] = SceneItem.Light(id);
                 Attach(BoneLinkTarget.Light(id), entry.Light.Link, $"Light '{entry.Light.Name}'");
+                // Elsewhere the zone hasn't the light it was copied from.
+                if (entry.World is { } original && ScenePlacement.WhereSavedAllowed(loading, territory))
+                    copies.Add((id, original));
             }
+            if (copies.Count > 0 && game.HideOriginals(copies) is { Count: > 0 } lit)
+                foreach (var entry in loading.Lights)
+                    if (items.TryGetValue(entry.Id, out var item) && lit.TryGetValue(item.Id, out var on))
+                        left.Add($"Light '{entry.Light.Name}': the world light it was copied from wasn't turned off: {on.TrimEnd('.')}.");
+        }
         if (options.Takes(SceneParts.Cameras) && loading.Cameras.Count > 0)
         {
             // Each camera loaded becomes current: the scene's current one last.
@@ -819,7 +935,7 @@ internal sealed class SceneLoader(ISceneLoadGame game, ActorSpawns spawns)
                 var track = SceneLoads.Orbit(entry.Track, live);
                 if (entry.Track != null && track == null)
                     left.Add($"Camera '{entry.Camera.Name}' tracked an actor that wasn't loaded, so it no longer tracks anything.");
-                var (camera, why) = game.AddCamera(frame.Camera(entry.Camera), orbit, track);
+                var (camera, why) = game.AddCamera(SceneLoads.Camera(entry.Camera, loading.Origin, frame), orbit, track);
                 if (camera is { } id)
                     items[entry.Id] = SceneItem.Camera(id);
                 Part(why, $"Camera '{entry.Camera.Name}'");
@@ -834,17 +950,16 @@ internal sealed class SceneLoader(ISceneLoadGame game, ActorSpawns spawns)
                 done.Add($"Applied the environment ({EnvFields.Titles(applied.Applied).ToLowerInvariant()}).");
             left.AddRange(applied.Notes.Select(note => $"The environment: {note}"));
         }
-        // The fog goes with the environment; an older scene kept it with the effects. A scene without fog leaves it as it is.
-        if (options.Takes(SceneParts.Environment) && (loading.Fog ?? loading.Effects?.HeightFog) is { Enabled: true } fog)
+        if (Fog is { } fog)
         {
-            if (game.ApplyFog(fog) is { } fogErr)
+            if (game.ApplyFog(SceneLoads.Fog(fog, loading.Origin, frame)) is { } fogErr)
                 left.Add($"The fog: {fogErr}");
             else
                 done.Add("Applied the fog.");
         }
-        if (options.Takes(SceneParts.Effects) && loading.Effects is { HoldsAnything: true } effects)
+        if (Effects is { } effects)
         {
-            if (game.ApplyEffects(effects) is { } fxErr)
+            if (game.ApplyEffects(Linked(SceneLoads.Effects(effects, loading.Origin, frame))) is { } fxErr)
                 left.Add($"Effects: {fxErr}");
             else
                 done.Add("Applied native post-processing effects.");
@@ -853,6 +968,49 @@ internal sealed class SceneLoader(ISceneLoadGame game, ActorSpawns spawns)
     }
 
     // ---- Steps ----
+
+    /// <summary>The fog this load puts on: it goes with the environment; an older scene kept it with the effects. Null leaves the fog as it is.</summary>
+    private HeightFogSettings? Fog => options.Takes(SceneParts.Environment) && (scene!.Fog ?? scene.Effects?.HeightFog) is { Enabled: true } fog ? fog : null;
+
+    /// <summary>The effects this load puts on, or null.</summary>
+    private PostFxRecord? Effects => options.Takes(SceneParts.Effects) && scene!.Effects is { HoldsAnything: true } effects ? effects : null;
+
+    /// <summary>
+    /// The effects following the light and the actor this load made or posed for the scene's (<see cref="SceneEffectLinks"/>). Without one the
+    /// effect follows none, listed: an older file holds only the ids of the session it was saved in, which name something else now.
+    /// </summary>
+    private PostFxRecord Linked(PostFxRecord effects)
+    {
+        var links = scene!.EffectLinks;
+        if (effects.GodRays is { } rays && (links?.Light != null || rays.LinkedLightId != null))
+        {
+            int? light = links?.Light is { } id && items.TryGetValue(id, out var item) ? item.Id : null;
+            effects = effects with { GodRays = rays with { LinkedLightId = light } };
+            if (light == null && rays is { Enabled: true, SourceMode: GodRaySourceMode.Light })
+                left.Add("Effects: the light the god rays followed wasn't loaded, or the file doesn't say which it was. Pick one again.");
+        }
+        if (effects.BokehDof is { } dof && (links?.Actor != null || dof.TargetActorIndex != null))
+        {
+            var target = SceneLoads.Orbit(links?.Actor, live)?.ObjectIndex;
+            effects = effects with { BokehDof = dof with { TargetActorIndex = target } };
+            if (target == null && dof is { Enabled: true, FocusMode: DofFocusMode.TargetEyeAF })
+                left.Add("Effects: the actor the depth of field focused on wasn't loaded, or the file doesn't say who it was. Pick one again.");
+        }
+        return effects;
+    }
+
+    /// <summary>Whether the actor's hidden state changes: it was saved hidden, or it is your character, saved shown and hidden now (a spawn is new, so shown).</summary>
+    private bool Hides(Entry entry) => entry.Ready && (entry.Scene.Hidden || entry.Scene.You && game.Hidden(entry.Live!.Value));
+
+    /// <summary>
+    /// Whether the skeleton of a hairstyle or gear your look just put on may still be loading: it goes on in place, with no redraw to wait for,
+    /// and some of the partials the pose was saved on aren't there yet. For <see cref="DressFrames"/> frames at most.
+    /// </summary>
+    private bool Dressing(Entry entry, IReadOnlySet<int> every) => frames <= DressFrames && options.Takes(SceneParts.YourLook) &&
+        entry.Scene is { You: true, Look: not null, Pose: not null, Rests: { } rests } && !rests.Keys.All(every.Contains);
+
+    /// <summary>Whether your character, saved without a model transform, has one to take off: the scene is placed around where it stands without it.</summary>
+    private bool ResetsModel(Entry entry) => entry.Scene is { You: true, Model: null } && game.You is { Model: not null };
 
     /// <summary>
     /// Whether a wait ends now: nothing <paramref name="busy"/> and none of <paramref name="actors"/> redrawing or unsettled for
@@ -884,7 +1042,7 @@ internal sealed class SceneLoader(ISceneLoadGame game, ActorSpawns spawns)
     private IEnumerable<Entry> Spawned() => entries.Where(entry => !entry.Scene.You && entry.Ready);
 
     private IEnumerable<Entry> Posed() => options.Takes(SceneParts.Poses)
-        ? entries.Where(entry => entry.Ready && !entry.Posed && (entry.Scene.Pose != null || entry.Scene.Model != null || entry.Scene.Frozen))
+        ? entries.Where(entry => entry.Ready && !entry.Posed && (entry.Scene.Pose != null || entry.Scene.Model != null || entry.Scene.Frozen || ResetsModel(entry)))
         : [];
 
     private SpawnView? View(Entry entry) =>
@@ -1001,10 +1159,10 @@ internal sealed class SceneLoader(ISceneLoadGame game, ActorSpawns spawns)
             SceneLoadStage.Linking => options.Takes(SceneParts.Links) && Spawned().Any(entry => entry.Scene.Links != null),
             SceneLoadStage.Looking => options.Takes(SceneParts.Looks) && Spawned().Any(entry => entry.Scene.Look != null) ||
                                       options.Takes(SceneParts.YourLook) && entries.Any(entry => entry.Scene.You && entry.Scene.Look != null),
-            SceneLoadStage.Posing => Posed().Any() || options.Takes(SceneParts.Actors) && entries.Any(entry => entry.Ready && entry.Scene.Hidden),
+            SceneLoadStage.Posing => Posed().Any() || options.Takes(SceneParts.Actors) && entries.Any(Hides),
             SceneLoadStage.Placing => options.Takes(SceneParts.Props) && loading.Props.Count > 0 || options.Takes(SceneParts.Lights) && loading.Lights.Count > 0 ||
                                       options.Takes(SceneParts.Cameras) && loading.Cameras.Count > 0 ||
-                                      options.Takes(SceneParts.Environment) && loading.Environment != null,
+                                      options.Takes(SceneParts.Environment) && loading.Environment != null || Fog != null || Effects != null,
             _ => true,
         };
     }
@@ -1037,9 +1195,9 @@ internal sealed class SceneLoader(ISceneLoadGame game, ActorSpawns spawns)
             SceneLoadStage.Linking when options.Takes(SceneParts.Links) && entries.Any(entry => !entry.Scene.You && entry.Scene.Links != null && !entry.Failed) =>
                 "some plugin links and MCDF files weren't applied.",
             SceneLoadStage.Looking when options.Takes(SceneParts.Looks) || options.Takes(SceneParts.YourLook) => "some looks weren't applied.",
-            SceneLoadStage.Posing when options.Takes(SceneParts.Poses) && entries.Any(entry => !entry.Posed && (entry.Scene.Pose != null || entry.Scene.Model != null || entry.Scene.Frozen)) =>
+            SceneLoadStage.Posing when options.Takes(SceneParts.Poses) && entries.Any(entry => !entry.Posed && (entry.Scene.Pose != null || entry.Scene.Model != null || entry.Scene.Frozen || ResetsModel(entry))) =>
                 "some poses, model transforms and motion freezes weren't applied.",
-            SceneLoadStage.Placing when Needed(SceneLoadStage.Placing) => "the props, lights, cameras and environment weren't loaded.",
+            SceneLoadStage.Placing when Needed(SceneLoadStage.Placing) => "the props, lights, cameras, environment and effects weren't loaded.",
             _ => null,
         };
     }

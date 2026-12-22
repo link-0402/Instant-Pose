@@ -1011,9 +1011,9 @@ internal sealed class ImportPreview(PoseSession session, PoseEditor editor, Conf
 
     /// <summary>
     /// Sends every partial its target from the source, worked out on the pose it had before the preview: a .livepose's adjustments played
-    /// on the newest base pose in place of the edits they replace (<see cref="LivePoses.Target"/>), any other source's pose chosen bone by
-    /// bone (<see cref="ImportChoice.Target(ImportPlan, SkeletonSlot, PartialSkeleton, MotionTransform[])"/>), the weapons and props from
-    /// the file's slots. Then the face expression weights (<see cref="SendWeights"/>) and the actor's transform (<see cref="SendModel"/>).
+    /// on the newest base pose in place of the edits they replace (<see cref="ExpressionSliders.LiveTarget"/>), any other source's pose chosen bone
+    /// by bone (<see cref="ExpressionSliders.ImportTarget"/>), both with the sliders' share off the face bones they write, the weapons and props
+    /// from the file's slots. Then the face expression weights (<see cref="SendWeights"/>) and the actor's transform (<see cref="SendModel"/>).
     /// </summary>
     private void Send()
     {
@@ -1023,7 +1023,9 @@ internal sealed class ImportPreview(PoseSession session, PoseEditor editor, Conf
         previewSelection = Selected();
         Plan = PlanFor(Source, actor, previewSelection);
         var plan = Plan;
-        SendWeights(actor, plan);
+        var written = ExpressionSliders.ImportWrites(plan, actor.Body.Model);
+        SendWeights(actor, written);
+        var set = session.ExpressionData.Sets.GetValueOrDefault(actor.Body.RaceSexId);
         var missed = false;
         foreach (var member in group.Members)
         {
@@ -1031,8 +1033,9 @@ internal sealed class ImportPreview(PoseSession session, PoseEditor editor, Conf
             var key = member.Key;
             var start = member.StartOffsets;
             var sent = plan.Source.Live != null && key.Slot == SkeletonSlot.Body
-                ? session.Gestures.Update(key, pose => session.Captures.Latest(key) is { } capture ? LivePoses.Target(plan, partial, capture.Base, start, pose) : null)
-                : session.Gestures.Update(key, pose => ImportChoice.Target(plan, key.Slot, partial, pose));
+                ? session.Gestures.Update(key, pose => session.Captures.Latest(key) is { } capture
+                    ? ExpressionSliders.LiveTarget(plan, partial, capture.Base, start, pose, set, actor.Body.Face, group.WeightsStart, written) : null)
+                : session.Gestures.Update(key, pose => ExpressionSliders.ImportTarget(plan, key.Slot, partial, pose, set, actor.Body.Face, group.WeightsStart, written));
             missed |= !sent;
         }
         dirty = missed;
@@ -1044,10 +1047,10 @@ internal sealed class ImportPreview(PoseSession session, PoseEditor editor, Conf
     /// the sliders made, so what shows, an export or a scene saved now and the step all agree. The weights start again from the group's start
     /// each send, so a bone the import no longer writes (an option changed) gets its weight back; a cancel puts back all of them.
     /// </summary>
-    private void SendWeights(ActorPose actor, ImportPlan plan)
+    private void SendWeights(ActorPose actor, IReadOnlySet<string> written)
     {
         session.Gestures.SetExpressions(actor.ObjectIndex, group!.WeightsStart);
-        if (ExpressionSliders.ImportWrites(plan, actor.Body.Model) is { Count: > 0 } written)
+        if (written.Count > 0)
             session.Gestures.ExpressionsReplaced(actor.ObjectIndex, written.Contains);
     }
 

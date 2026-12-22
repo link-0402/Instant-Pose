@@ -137,6 +137,34 @@ internal static class LivePoses
     /// <summary>A whole number, or null for anything else (TryGetInt32 throws on a string).</summary>
     private static int? Int(JsonElement value) => value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out var number) ? number : null;
 
+    /// <summary>The bones of <paramref name="partial"/> that <see cref="Target"/> changes: those with a stack that sets a component the plan takes.</summary>
+    public static IEnumerable<string> Written(ImportPlan plan, PartialSkeleton partial)
+    {
+        if (plan.Source.Live is not { } live || !plan.Takes(partial.Index) || !OffsetConverter.Fits(partial))
+            return [];
+        var stacks = Stacks(live, partial.Index);
+        return partial.Bones.Where((bone, b) => stacks.TryGetValue(bone.Name, out var list) && OffsetConverter.Keyable(partial, b) && plan.Chooses(bone) &&
+                                                Parts(plan, bone, list) != (false, false, false)).Select(bone => bone.Name);
+    }
+
+    /// <summary>The body's stacks that change something on the partial at the index, IK aside, by bone.</summary>
+    private static Dictionary<string, List<PoseStack>> Stacks(IEnumerable<PoseBone> live, int partial)
+    {
+        var stacks = new Dictionary<string, List<PoseStack>>(StringComparer.Ordinal);
+        foreach (var bone in live)
+            if (bone.Id.Slot == 0 && bone.Id.Partial == partial)
+                foreach (var stack in bone.Stacks)
+                    if (!stack.Ik && Changes(stack))
+                        (stacks.TryGetValue(bone.Id.Name, out var list) ? list : stacks[bone.Id.Name] = []).Add(stack);
+        return stacks;
+    }
+
+    /// <summary>Which components of the bone its stacks set and the plan takes. An anchored bone (the top of a selected run) keeps its position and only turns, as <see cref="ImportChoice"/> keeps it.</summary>
+    private static (bool Move, bool Turn, bool Scale) Parts(ImportPlan plan, Bone bone, List<PoseStack> list) =>
+        (plan.Positions && !plan.Anchored(bone) && list.Any(stack => stack.Position != Vector3.Zero),
+            plan.Options.Rotation && list.Any(stack => !IsIdentity(stack.Rotation)),
+            plan.Options.Scale && list.Any(stack => stack.Scale != Vector3.Zero));
+
     // ── As an import source ──────────────────────────────────────────────────
 
     /// <summary>
@@ -204,12 +232,7 @@ internal static class LivePoses
         if (plan.Source.Live is not { } live || !plan.Takes(partial.Index) || bones.Length != pose.Length || basePose.Length != pose.Length ||
             current.Length != pose.Length || !OffsetConverter.Fits(partial))
             return target;
-        var stacks = new Dictionary<string, List<PoseStack>>(StringComparer.Ordinal);
-        foreach (var bone in live)
-            if (bone.Id.Slot == 0 && bone.Id.Partial == partial.Index)
-                foreach (var stack in bone.Stacks)
-                    if (!stack.Ik && Changes(stack))
-                        (stacks.TryGetValue(bone.Id.Name, out var list) ? list : stacks[bone.Id.Name] = []).Add(stack);
+        var stacks = Stacks(live, partial.Index);
         var below = new bool[bones.Length];
         // The frame an imported bone's children see: its place and turn with only the parts its stacks pass on. A bone not imported shows
         // its children its own place (target), so an imported child under it starts from that.
@@ -219,10 +242,7 @@ internal static class LivePoses
             var bone = bones[b];
             if (!stacks.TryGetValue(bone.Name, out var list) || !OffsetConverter.Keyable(partial, b) || !plan.Chooses(bone))
                 continue;
-            // An anchored bone (the top of a selected run) keeps its position and only turns, as ImportChoice.Target keeps it.
-            var move = plan.Positions && !plan.Anchored(bone) && list.Any(stack => stack.Position != Vector3.Zero);
-            var turn = plan.Options.Rotation && list.Any(stack => !IsIdentity(stack.Rotation));
-            var scale = plan.Options.Scale && list.Any(stack => stack.Scale != Vector3.Zero);
+            var (move, turn, scale) = Parts(plan, bone, list);
             if (!move && !turn && !scale)
                 continue;
             var parent = bone.ParentIndex;

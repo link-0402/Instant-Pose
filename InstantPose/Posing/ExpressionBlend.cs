@@ -132,7 +132,7 @@ internal static class ExpressionSliders
     /// <summary>
     /// The face partial's bones an import with <paramref name="plan"/> writes, whose weights go to 0 (row 89): when it takes the face (a face
     /// import, or a full one the face guard let through) and some component, each bone of the file it chooses (by its categories, the selection
-    /// when one is asked for, the ears). Empty when it writes none. A component the import doesn't take keeps the expression's part of it.
+    /// when one is asked for, the ears). Empty when it writes none. <see cref="ImportTarget"/> takes the sliders' share off them first.
     /// </summary>
     public static IReadOnlySet<string> ImportWrites(ImportPlan plan, Skeleton body)
     {
@@ -140,10 +140,39 @@ internal static class ExpressionSliders
         if (FacePartial(body) is not { } face || !plan.Takes(face) || body.Partial(face) is not { Description: not null } partial ||
             !(plan.Options.Rotation || plan.Positions || plan.Options.Scale))
             return written;
+        // A .livepose leaves the bones it only sets untaken components of as they are.
+        if (plan.Source.Live != null)
+            return LivePoses.Written(plan, partial).ToHashSet(StringComparer.Ordinal);
         foreach (var bone in partial.Bones)
             if (plan.File.Bones.ContainsKey(bone.Name) && plan.Chooses(bone))
                 written.Add(bone.Name);
         return written;
+    }
+
+    /// <summary>
+    /// An import's target (<see cref="ImportChoice.Target(ImportPlan, SkeletonSlot, PartialSkeleton, MotionTransform[])"/>) for a partial whose
+    /// <paramref name="pose"/> holds the sliders at <paramref name="weights"/>: their share comes off the bones the import writes
+    /// (<paramref name="written"/>, <see cref="ImportWrites"/>, face bones alone) first, as those bones' weights go to 0, so a component the
+    /// import doesn't take, the positions the file doesn't move included, keeps nothing no slider could take off. <paramref name="weights"/> are
+    /// those <paramref name="pose"/> was made with: a group's from its start (<see cref="GestureGroup.WeightsStart"/>), as each send builds on
+    /// the pose it began on. <paramref name="set"/>: the actor's race and sex's data, null when there is none.
+    /// </summary>
+    public static MotionTransform[] ImportTarget(ImportPlan plan, SkeletonSlot slot, PartialSkeleton partial, MotionTransform[] pose, ExpressionSet? set, byte face,
+        ExpressionWeights? weights, IReadOnlySet<string> written) =>
+        ImportChoice.Target(plan, slot, partial, set != null && slot == SkeletonSlot.Body && written.Count > 0
+            ? TakeOff(partial, pose, set, face, weights, b => written.Contains(partial.Bones[b].Name))
+            : pose);
+
+    /// <summary>
+    /// <see cref="ImportTarget"/> for a .livepose (<see cref="LivePoses.Target"/>): its adjustments keep the components they don't set as the
+    /// partial's edits (<paramref name="current"/>, on <paramref name="basePose"/>) have them, so with the sliders' share off the edits are those
+    /// that make the pose left.
+    /// </summary>
+    public static MotionTransform[] LiveTarget(ImportPlan plan, PartialSkeleton partial, ReadOnlySpan<MotionTransform> basePose, BoneOffset[] current, MotionTransform[] pose,
+        ExpressionSet? set, byte face, ExpressionWeights? weights, IReadOnlySet<string> written)
+    {
+        var bare = set != null && written.Count > 0 ? TakeOff(partial, pose, set, face, weights, b => written.Contains(partial.Bones[b].Name)) : pose;
+        return LivePoses.Target(plan, partial, basePose, ReferenceEquals(bare, pose) ? current : OffsetConverter.ToOffsets(partial, basePose, bare), bare);
     }
 
     /// <summary>Whether a reset to the reference pose on <paramref name="key"/> replaces face bones (its bones' weights go to 0): it is on the body's face partial.</summary>
@@ -151,7 +180,8 @@ internal static class ExpressionSliders
 
     /// <summary>
     /// <paramref name="pose"/> (the face partial's) with the weights <paramref name="weights"/> give each bone <paramref name="bones"/> picks taken
-    /// off, those bones alone: what a reset to the reference pose does first, so the expression's scale, which that reset keeps, goes too.
+    /// off, those bones alone: what a reset to the reference pose and an import do first, so the parts they keep, the scale for one, hold no
+    /// expression.
     /// Nothing for weights made on another face than <paramref name="set"/>'s and <paramref name="face"/>.
     /// </summary>
     public static MotionTransform[] TakeOff(PartialSkeleton partial, MotionTransform[] pose, ExpressionSet set, byte face, ExpressionWeights? weights,

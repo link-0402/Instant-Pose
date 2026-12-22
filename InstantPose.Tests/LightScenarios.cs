@@ -57,6 +57,8 @@ internal static class LightScenarios
         Scenarios.Run(ImportCopiesAndHides);
         Scenarios.Run(ImportRefusals);
         Scenarios.Run(ImportHideFails);
+        Scenarios.Run(AdoptsTheOriginal);
+        Scenarios.Run(AdoptsAtOneSpot);
         Scenarios.Run(KeepHiddenSameLightOnly);
         Scenarios.Run(DeleteShowsBackAfterFreshWalk);
         Scenarios.Run(ShowBackOnlyWhenFoundAndVisible);
@@ -935,7 +937,7 @@ internal static class LightScenarios
         Assertions.Check(f.Game.Live[copy!.Address] == WorldValues && f.Game.CreatedFields == LightFields.All, "every field the world light's: flags, falloff type, skew, place and turn included");
         Assertions.Check(f.Game.Hidden.Contains(original) && f.Game.Calls[^1] == Shown(original, false), "the original hidden by its visibility");
         Assertions.Check(f.Game.Live[original] == WorldValues, "and not otherwise written");
-        Assertions.Check(copy.Import == new LightImport(original, WorldValues.Position, true, 0), "the import kept: the original, its place and that it was visible");
+        Assertions.Check(copy.Import == new LightImport(original, WorldValues.Position, true, 0, WorldValues.LightShape), "the import kept: the original, its place and that it was visible");
         Assertions.Check(f.Lights.ImportedBy(original)?.Id == copy.Id && f.Lights.ImportedBy(copy.Address) == null, "the original marked as imported by the copy");
         Assertions.Check(f.Lights.Views.Count(view => view.Imported) == 1, "only the copy is an import");
         var calls = f.Game.Calls.Count;
@@ -978,6 +980,70 @@ internal static class LightScenarios
         var walks = f.Game.Walks;
         Assertions.Check(f.Lights.Import(f.Game.WorldOn(WorldValues)).Problem == LightList.NotInGPose && f.Game.Walks == walks, "outside GPose: refused, no walk");
         Assertions.Check(f.Game.Violations.Count == 0, "nothing but a world light hidden");
+    }
+
+    private static WorldLightSpot Spot(Vector3? position = null, uint? shape = null) => new(position ?? WorldValues.Position, shape ?? WorldValues.LightShape);
+
+    /// <summary>One light's <see cref="LightList.Adopt"/>: why not, or null.</summary>
+    private static string? Adopt(Fixture f, int id, WorldLightSpot original) => f.Lights.Adopt([(id, original)]).GetValueOrDefault(id);
+
+    /// <summary>A lamp's bulb and its cone stand at one spot: each copy takes the one it was made from, whatever its own shape is now.</summary>
+    static void AdoptsAtOneSpot()
+    {
+        var f = new Fixture();
+        const uint Cone = (uint)LightShapeId.SpotLight, Bulb = (uint)LightShapeId.PointLight;
+        var cone = f.Game.WorldOn(WorldValues with { LightShape = Cone });
+        var bulb = f.Game.WorldOn(WorldValues with { LightShape = Bulb });
+        LightView first = f.Add(Cone), second = f.Add((uint)LightShapeId.FlatLight);
+        var walks = f.Game.Walks;
+        Assertions.Check(f.Lights.Adopt([(first.Id, Spot(shape: Bulb)), (second.Id, Spot(shape: Cone)), (99, Spot(shape: Cone))]) is { Count: 1 } left && left.ContainsKey(99) &&
+                         f.Lights.Views[0].Import?.Original == bulb && f.Lights.Views[1].Import?.Original == cone && f.Game.Hidden.SetEquals([bulb, cone]) && f.Game.Walks == walks + 1,
+            "each copy takes the light of the shape saved, in one walk; an id that is no light is said");
+        var again = f.Add(Bulb);
+        f.Lights.Delete(second.Id);
+        Assertions.Check(Adopt(f, again.Id, Spot(shape: Bulb)) == null && !f.Game.Hidden.Contains(cone) && f.Lights.Views[^1].Import?.Original == bulb, "the bulb hidden for its copy already: shared, the cone beside it stays on");
+
+        var twins = new Fixture();
+        nint one = twins.Game.WorldOn(WorldValues), two = twins.Game.WorldOn(WorldValues);
+        LightView a = twins.Add((uint)LightShapeId.FlatLight), b = twins.Add((uint)LightShapeId.FlatLight);
+        Assertions.Check(twins.Lights.Adopt([(a.Id, Spot()), (b.Id, Spot())]).Count == 0 && twins.Game.Hidden.SetEquals([one, two]), "two alike: each copy takes one");
+    }
+
+    /// <summary>A scene's copy of a world light, made again: the light at the saved place is hidden as an import hides it, and shown again with the last copy's end.</summary>
+    static void AdoptsTheOriginal()
+    {
+        var f = new Fixture();
+        f.Game.WorldOn(WorldValues with { Position = WorldValues.Position + new Vector3(0.5f, 0, 0) });
+        var original = f.Game.WorldOn(WorldValues);
+        var copy = f.Add();
+        Assertions.Check(Adopt(f, copy.Id, Spot(WorldValues.Position + new Vector3(0.001f, 0, 0))) == null && f.Game.Hidden.SetEquals([original]), "the light at the place is hidden, its neighbour isn't");
+        Assertions.Check(f.Lights.Views[0] is { Imported: true, Import: { } import } && import == new LightImport(original, WorldValues.Position, true, 0, WorldValues.LightShape), "and kept as the copy's original");
+        var again = f.Add();
+        var calls = f.Game.Calls.Count;
+        Assertions.Check(Adopt(f, again.Id, Spot()) == null && f.Game.Calls.Skip(calls).SequenceEqual(["walk"]) && f.Lights.Views[1].Import is { WasVisible: true, Original: var shared } && shared == original,
+            "a second copy of it: hidden already, nothing written, and its original too");
+        f.Lights.Delete(copy.Id);
+        Assertions.Check(f.Game.Hidden.SetEquals([original]), "deleting one copy leaves it hidden for the other");
+        f.Lights.Delete(again.Id);
+        Assertions.Check(!f.Game.Hidden.Contains(original), "deleting the last shows it again");
+        LightView both = f.Add(), pair = f.Add();
+        f.Lights.Adopt([(both.Id, Spot()), (pair.Id, Spot())]);
+        calls = f.Game.Calls.Count;
+        f.Lights.DeleteAll();
+        Assertions.Check(f.Game.Hidden.Count == 0 && f.Game.Calls.Skip(calls).Count(call => call == Shown(original, true)) == 1, "two deleted at once: shown again, once");
+        again = f.Add();
+        Assertions.Check(Adopt(f, again.Id, Spot(shape: (uint)LightShapeId.FlatLight)) != null, "one of another shape there: not the one");
+        Assertions.Check(Adopt(f, again.Id, Spot(new Vector3(90, 0, 0))) is { } gone && gone.Contains("isn't in the zone", StringComparison.Ordinal) && f.Lights.Views[0] is { Import: null, Imported: false },
+            "no light there: refused, the copy a light like any other");
+        f.Game.FailWorldVisible = true;
+        Assertions.Check(Adopt(f, again.Id, Spot()) != null && f.Lights.Views[0] is { Import: null }, "a hide the game refuses: refused, the copy kept");
+        f.Game.FailWorldVisible = false;
+        f.Lights.SetWorldOn(original, false);
+        Assertions.Check(Adopt(f, again.Id, Spot()) == null && f.Lights.WorldOff.Count == 0 && f.Lights.Views[0].Import is { WasVisible: true },
+            "one turned off here: taken over, as visible");
+        Assertions.Check(Adopt(f, 99, Spot()) != null, "no such light: refused");
+        f.Game.InGPose = false;
+        Assertions.Check(Adopt(f, again.Id, Spot()) == LightList.NotInGPose && f.Game.Violations.Count == 0, "outside GPose: refused");
     }
 
     static void ImportHideFails()
@@ -1321,7 +1387,7 @@ internal static class LightScenarios
         var (copy, problem) = f.Lights.Import(lamp);
         Assertions.Check(copy != null && problem == null, "a world light turned off here can be imported");
         Assertions.Check(!f.Game.Calls.Skip(start).Any(call => call.StartsWith("world-visible", StringComparison.Ordinal)), "hidden already: no write");
-        Assertions.Check(copy!.Import == new LightImport(lamp, WorldValues.Position, true, 0) && f.Lights.WorldOff.Count == 0, "the copy takes it over, as visible when copied");
+        Assertions.Check(copy!.Import == new LightImport(lamp, WorldValues.Position, true, 0, WorldValues.LightShape) && f.Lights.WorldOff.Count == 0, "the copy takes it over, as visible when copied");
         start = f.Game.Calls.Count;
         f.Lights.Delete(copy.Id);
         Assertions.Check(f.Game.Calls.Skip(start).SequenceEqual(["walk", Shown(lamp, true), $"destroy 0x{copy.Address:X}"]) && !f.Game.Hidden.Contains(lamp), "deleting the copy turns it back on");

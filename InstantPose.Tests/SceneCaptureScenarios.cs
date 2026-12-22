@@ -25,6 +25,7 @@ internal static class SceneCaptureScenarios
         Scenarios.Run(Names);
         Scenarios.Run(OriginAndFrame);
         Scenarios.Run(OtherParts);
+        Scenarios.Run(EffectsAndWorldLights);
         Scenarios.Run(Refusals);
         Scenarios.Run(SavePathRule);
         Scenarios.Run(AtomicWrite);
@@ -60,6 +61,8 @@ internal static class SceneCaptureScenarios
             $"stand-ins: the clone and the adopted copy are saved under the member's name (not a list name, not Actor N), with pose, look and hide, no links ({string.Join(", ", scene.Actors.Select(actor => actor.Name))})");
         Assertions.Check(reads.Poses.Order().SequenceEqual([201, 209, 210]) && reads.Looks.Order().SequenceEqual([201, 209, 210]) && reads.Glamourers.Count == 0,
             $"stand-ins: pose and look read off both, Glamourer never asked ({string.Join(",", reads.Glamourers)})");
+        Assertions.Check(scene.Actors[0].Rests is { Count: 1 } rests && rests[0] == "0123456789ABCDEF" && scene.Actors.Skip(1).All(actor => actor.Rests == null),
+            "rest poses: kept with the pose, none for an actor whose skeleton has none");
         Assertions.Check(captured.LeftOut.Count(item => item == SceneCapture.StandInsNote(2)) == 1 && !Has(captured, "Penumbra links it") && !Has(captured, "Glamourer") &&
                          Has(captured, "Skipped an actor that's still loading") &&
                          captured.LeftOut.All(item => !item.Contains("Rivers", StringComparison.Ordinal) && !item.Contains("Garlond", StringComparison.Ordinal)),
@@ -250,6 +253,8 @@ internal static class SceneCaptureScenarios
                 ["j_kosi"] = new(new Vector3(0.1f, 0.2f, 0), Quaternion.Identity, Vector3.One),
             }));
         }
+
+        public IReadOnlyDictionary<int, string>? Rests(int objectIndex) => objectIndex == 201 ? new Dictionary<int, string> { [0] = "0123456789ABCDEF" } : new Dictionary<int, string>();
 
         public CharaFile? Look(int objectIndex, out string? problem)
         {
@@ -490,6 +495,34 @@ internal static class SceneCaptureScenarios
         turned[1] = turned[1] with { Place = Place(SpawnAt, -3.1f) };
         var wrapped = Capture(Input(turned), Fake()).Scene!;
         Assertions.Check(wrapped.Actors.All(actor => MathF.Abs(actor.Yaw) <= MathF.PI) && SameAngle(wrapped.Actors[1].Yaw, -6.2f), "frame: yaws are wrapped to -pi to pi");
+    }
+
+    /// <summary>What the effects follow is kept by the scene's ids, never the session's; a copy of a world light keeps where that light stands and its shape.</summary>
+    static void EffectsAndWorldLights()
+    {
+        var effects = new PostFxRecord(GodRaySettings.Default with { Enabled = true, SourceMode = GodRaySourceMode.Light, LinkedLightId = 4 },
+            DofSettings.Default with { Enabled = true, FocusMode = DofFocusMode.TargetEyeAF, TargetActorIndex = OneId.ObjectIndex });
+        var original = new WorldLightSpot(new Vector3(20, 5, -7), (uint)LightShapeId.SpotLight);
+        var values = LightDefaults.For((uint)LightShapeId.PointLight)!.Value with { Position = LightAt };
+        var input = Input() with
+        {
+            Effects = effects, WorldOff = 2,
+            Lights = [new CaptureLight("Key", new LightRead(values, 0, true), false, 4), new CaptureLight("World light 5", new LightRead(values, 0, true), false, 5, World: original)],
+        };
+        var captured = Capture(input, Fake());
+        var scene = captured.Scene!;
+        Assertions.Check(scene.EffectLinks == new SceneEffectLinks(scene.Lights[0].Id, scene.Actors[1].Id) && scene.Effects is { GodRays.LinkedLightId: null, BokehDof.TargetActorIndex: null } &&
+                         !Has(captured, "god rays") && !Has(captured, "depth of field"),
+            "effects: the light and actor they follow are kept by the ids the scene gave them, the session's own left out");
+        Assertions.Check(scene.Lights[0].World == null && scene.Lights[1].World == original && Has(captured, "2 world lights turned off aren't saved"),
+            "world lights: a copy keeps the place of its original as the world's; those turned off without one are listed");
+
+        var outside = Capture(input with { Lights = [], WorldOff = 0, Effects = effects with { BokehDof = effects.BokehDof! with { TargetActorIndex = OtherId.ObjectIndex } } }, Fake());
+        Assertions.Check(outside.Scene is { EffectLinks: null, Effects: { GodRays.LinkedLightId: null, BokehDof.TargetActorIndex: null } } && Has(outside, "The god rays follow a light the scene doesn't include") &&
+                         Has(outside, "The depth of field focuses on an actor the scene doesn't include") && !Has(outside, "world light"),
+            "effects: following a light or actor the scene leaves out, they are saved following none, listed");
+        var idle = Capture(input with { Lights = [], Effects = new PostFxRecord(GodRaySettings.Default with { Enabled = true, LinkedLightId = 9 }) }, Fake());
+        Assertions.Check(idle.Scene is { EffectLinks: null, Effects.GodRays.LinkedLightId: null } && !Has(idle, "god rays"), "effects: a light picked but not used goes without a line");
     }
 
     static void OtherParts()

@@ -18,18 +18,23 @@ internal sealed record SceneLinks(PartnerLink? Collection, PartnerLink? Design, 
 /// <summary>
 /// One actor of a scene: your GPose character (<paramref name="You"/>, object 201) or one of Instant Pose's spawns. Its id (folders and camera
 /// orbits name it), its saved name (<see cref="SceneNames"/>), its grounded spot and yaw and its model transform in the scene's frame, its pose
-/// (the bones alone: the model transform is <paramref name="Model"/>), its look as a <c>.chara</c> whose nickname is the saved name, whether it is
-/// hidden, for a spawn only its plugin links, its face expression weights (P9.8b; null for all 0, as older files read), and whether its name
+/// (the bones alone: the model transform is <paramref name="Model"/>), its look as a <c>.chara</c> whose nickname is the saved name, with the
+/// toggles, tints and wetness no <c>.chara</c> has (<see cref="SceneLooks"/>; none in older files), whether it is hidden, for a spawn only its plugin links, its face expression weights (P9.8b; null for all 0, as older files read), and whether its name
 /// is a player character's (<paramref name="Player"/>: a GPose Together member's, G4a), which a load's lists hide while Hide player names is on,
 /// and whether GPose's motion freeze held it (<paramref name="Frozen"/>), which a load puts back right after its pose. Both written only when
-/// set, so older files read as not.
+/// set, so older files read as not. <paramref name="Rests"/>: the rest poses the pose was made on, by the body's partial (<see cref="Skeleton.Rests"/>),
+/// so a load knows which bones' places mean the same on the actor (<see cref="SceneLoads.Positions"/>); null in older files.
 /// </summary>
 internal sealed record SceneActor(Guid Id, bool You, string Name, Vector3 Spot, float Yaw, ModelPose? Model, PoseFile? Pose, CharaFile? Look, bool Hidden = false,
-    SceneLinks? Links = null, ExpressionWeights? Expressions = null, bool Player = false, bool Frozen = false);
+    SceneLinks? Links = null, ExpressionWeights? Expressions = null, bool Player = false, bool Frozen = false, IReadOnlyDictionary<int, string>? Rests = null);
 
 internal sealed record ScenePropEntry(Guid Id, PropRecord Prop);
 
-internal sealed record SceneLightEntry(Guid Id, LightRecord Light);
+/// <summary>
+/// A light of a scene. <paramref name="World"/>: the world light it was copied from, at the world's position and not the frame's, as the zone's
+/// lights don't move with the scene; null for a light that isn't a copy, and in older files.
+/// </summary>
+internal sealed record SceneLightEntry(Guid Id, LightRecord Light, WorldLightSpot? World = null);
 
 /// <summary>
 /// A camera of a scene: its record (no anchor, no orbit or tracked actor by name), the scene actor it orbits by id, whether it is the current
@@ -51,19 +56,66 @@ internal sealed record SceneLightSetup(Vector3 Centre, float Yaw, float Size, fl
 internal sealed record SceneFolder(Guid Id, string Name, Guid? Parent, bool Hidden, IReadOnlyList<Guid> Children, SceneGroup? Kind = null, SceneLightSetup? Setup = null);
 
 /// <summary>
+/// What a scene's effects follow, by the scene's ids: the light of the god rays and the actor the depth of field focuses on. The effects' own
+/// record (<see cref="PostFxRecord"/>) names them by ids that hold for one session.
+/// </summary>
+internal sealed record SceneEffectLinks(Guid? Light, Guid? Actor);
+
+/// <summary>
 /// A whole scene (p8-map section 4, rows 166 and 168-170): when it was saved (UTC), the territory and map it was saved in, its origin, its
 /// actors, props, lights and cameras (every position and turn in the origin's frame, <see cref="ScenePlacement"/>), the environment or null,
 /// the folders, and an optional preview picture (a PNG or JPEG in base64), effects and height fog (saved with the environment part; older
-/// scenes held it in <see cref="PostFxRecord.HeightFog"/>).
+/// scenes held it in <see cref="PostFxRecord.HeightFog"/>), both with the world's places as they were at the origin, not the frame's
+/// (<see cref="SceneLoads.Effects"/>), and what the effects follow (null in older files).
 /// </summary>
 internal sealed record SceneRecord(DateTime Saved, uint Territory, uint Map, SceneOrigin Origin, IReadOnlyList<SceneActor> Actors, IReadOnlyList<ScenePropEntry> Props,
     IReadOnlyList<SceneLightEntry> Lights, IReadOnlyList<SceneCameraEntry> Cameras, EnvironmentRecord? Environment, IReadOnlyList<SceneFolder> Folders, string? Image = null,
-    PostFxRecord? Effects = null, HeightFogSettings? Fog = null);
+    PostFxRecord? Effects = null, HeightFogSettings? Fog = null, SceneEffectLinks? EffectLinks = null);
 
 /// <summary>
 /// A scene file read: the scene, with what was left out of it and why (each a sentence), or no scene and why the file was refused whole.
 /// </summary>
 internal sealed record SceneRead(SceneRecord? Scene, IReadOnlyList<string> LeftOut, string? Problem);
+
+/// <summary>
+/// What a scene keeps of a look beside its <c>.chara</c>, held in the same <see cref="CharaFile"/>: the hat, visor, weapon and Viera ears
+/// toggles and the tints and wetness held on the actor (<see cref="HeldFields.Extended"/>). <see cref="CharaFiles.Write"/> leaves both out, so
+/// an exported <c>.chara</c> stays as it is.
+/// </summary>
+internal static class SceneLooks
+{
+    /// <summary>
+    /// The look with its toggles counted as given, on or off, and <paramref name="held"/> among its held values. <paramref name="hat"/>: the head
+    /// slot, a hidden hat's too, which a <c>.chara</c> leaves out (null: the look's own). The weapons are hidden when
+    /// <paramref name="weaponsHidden"/> says the main hand's is (null: by the flag).
+    /// </summary>
+    public static CharaFile With(CharaFile look, IEnumerable<KeyValuePair<HeldField, Vector4>> held, bool? weaponsHidden = null, LookGear? hat = null)
+    {
+        var all = new Dictionary<HeldField, Vector4>(look.Held);
+        foreach (var (field, value) in held)
+            all[field] = value;
+        return look with
+        {
+            Present = look.Present | LookFields.Toggles, Held = all,
+            Look = look.Look.WithHead(hat ?? look.Look.Gear[GearSlot.Head]) with { WeaponHidden = weaponsHidden ?? look.Look.WeaponHidden },
+        };
+    }
+
+    /// <summary>
+    /// Of the fields held on an actor (<paramref name="held"/>), those the look doesn't hold: let go as it goes on, so the actor shows the scene's
+    /// look. None for an older file's, which doesn't say what was held.
+    /// </summary>
+    public static HeldFields Released(CharaFile look, HeldFields held) =>
+        (look.Present & LookFields.Toggles) == LookFields.None ? HeldFields.None : look.Held.Keys.Aggregate(held, (left, field) => left & ~HeldLayout.Bit(field));
+
+    /// <summary>The look's tints and wetness, in the fields' order.</summary>
+    public static IEnumerable<KeyValuePair<HeldField, Vector4>> Held(CharaFile look) =>
+        HeldLayout.In(HeldFields.Extended).Where(look.Held.ContainsKey).Select(field => KeyValuePair.Create(field, look.Held[field]));
+
+    /// <summary>The look's tints and wetness alone, or null when it has none.</summary>
+    public static CharaFile? HeldOnly(CharaFile look) =>
+        new Dictionary<HeldField, Vector4>(Held(look)) is { Count: > 0 } held ? look with { Present = LookFields.None, Held = held } : null;
+}
 
 /// <summary>
 /// The <c>.ipscene</c> file (p8-map decision 1 and section 4): one UTF-8 JSON object of at most <see cref="MaximumBytes"/>, embedding the records
@@ -130,7 +182,7 @@ internal static class SceneRecords
             if ((PropRecords.Problem(scene.Props[i].Prop) ?? LinkProblem(scene.Props[i].Prop.Link, actors)) is { } why)
                 return $"Prop {i + 1}: {why}";
         for (var i = 0; i < scene.Lights.Count; i++)
-            if ((LightProblem(scene.Lights[i].Light) ?? LinkProblem(scene.Lights[i].Light.Link, actors)) is { } why)
+            if ((LightProblem(scene.Lights[i].Light) ?? WorldProblem(scene.Lights[i].World) ?? LinkProblem(scene.Lights[i].Light.Link, actors)) is { } why)
                 return $"Light {i + 1}: {why}";
         for (var i = 0; i < scene.Cameras.Count; i++)
             if (CameraProblem(scene.Cameras[i], actors) is { } why)
@@ -143,6 +195,10 @@ internal static class SceneRecords
             return $"Effects: {fx}";
         if (scene.Fog is { } fog && PostFxRecords.HeightFogProblem(fog) is { } foggy)
             return $"Fog: {foggy}";
+        if (scene.EffectLinks is { Light: { } followed } && scene.Lights.All(light => light.Id != followed))
+            return "Effects: the god rays follow a light that isn't in the scene.";
+        if (scene.EffectLinks is { Actor: { } focused } && !actors.Contains(focused))
+            return "Effects: the depth of field focuses on an actor that isn't in the scene.";
         if (scene.Image is { } image && ImageProblem(image) is { } picture)
             return $"Thumbnail: {picture}";
         return IdProblem(scene) ?? FolderProblem(scene);
@@ -163,10 +219,14 @@ internal static class SceneRecords
             return bones;
         if (actor.Look is { } look && LookProblem(look) is { } drawn)
             return drawn;
+        if (actor.Look is { } worn && SceneLooks.Held(worn).Any(pair => !Finite(pair.Value)))
+            return "Its tints or wetness have an invalid number.";
         if (actor.You && actor.Links != null)
             return "Your character has plugin links, which only spawned actors keep.";
         if (actor.Expressions is { } expressions && ExpressionWeights.Problem(expressions) is { } weights)
             return weights;
+        if (actor.Rests?.Any(rest => rest.Key < 0 || rest.Value.Length != 16 || !rest.Value.All(char.IsAsciiHexDigitUpper)) == true)
+            return "Its rest poses are invalid.";
         return actor.Links is { } links ? LinksProblem(links) : null;
     }
 
@@ -227,6 +287,10 @@ internal static class SceneRecords
 
     internal static string? LightProblem(LightRecord light) =>
         light.Anchor != CameraAnchor.None ? "It's anchored to an actor; scene lights use the scene's origin instead." : LightRecords.Problem(light);
+
+    private static string? WorldProblem(WorldLightSpot? world) => world != null && !CameraMaths.Finite(world.Position) ? "The world light it was copied from has an invalid position." : null;
+
+    private static bool Finite(Vector4 value) => float.IsFinite(value.X) && float.IsFinite(value.Y) && float.IsFinite(value.Z) && float.IsFinite(value.W);
 
     /// <summary>Why a light's or prop's bone link can't be kept in a scene: it names an actor that isn't the scene's. Null for none.</summary>
     private static string? LinkProblem(BoneLinkRecord? link, HashSet<Guid> actors) =>
@@ -376,7 +440,7 @@ internal static class SceneRecords
             ["Origin"] = new JsonObject { ["Position"] = CameraRecords.Array(scene.Origin.Position), ["Yaw"] = scene.Origin.Yaw },
             ["Actors"] = new JsonArray([.. scene.Actors.Select(actor => (JsonNode)WriteActor(actor))]),
             ["Props"] = new JsonArray([.. scene.Props.Select(prop => (JsonNode)new JsonObject { ["Id"] = Id(prop.Id), ["Prop"] = PropRecords.Write(prop.Prop with { Label = prop.Prop.Label.Trim() }) })]),
-            ["Lights"] = new JsonArray([.. scene.Lights.Select(light => (JsonNode)new JsonObject { ["Id"] = Id(light.Id), ["Light"] = LightRecords.Write(light.Light) })]),
+            ["Lights"] = new JsonArray([.. scene.Lights.Select(light => (JsonNode)WriteLight(light))]),
             ["Cameras"] = new JsonArray([.. scene.Cameras.Select(camera => (JsonNode)new JsonObject
             {
                 ["Id"] = Id(camera.Id), ["Current"] = camera.Current, ["Orbit"] = camera.Orbit is { } orbit ? Id(orbit) : null, ["Camera"] = CameraRecords.Write(camera.Camera),
@@ -398,6 +462,8 @@ internal static class SceneRecords
             })]),
             ["Image"] = scene.Image,
         };
+        if (scene.EffectLinks is { } followed)
+            root["EffectLinks"] = new JsonObject { ["Light"] = followed.Light is { } lamp ? Id(lamp) : null, ["Actor"] = followed.Actor is { } focus ? Id(focus) : null };
         using var stream = new MemoryStream();
         using (var writer = new Utf8JsonWriter(stream, WriteOptions))
             root.WriteTo(writer);
@@ -439,8 +505,28 @@ internal static class SceneRecords
             node["Player"] = true;
         if (actor.Frozen)
             node["Frozen"] = true;
+        if (actor.Rests is { } rests)
+            node["Rests"] = new JsonObject(rests.OrderBy(rest => rest.Key).Select(rest => KeyValuePair.Create(rest.Key.ToString(CultureInfo.InvariantCulture), (JsonNode?)rest.Value)));
+        if (actor.Look is { } worn && (worn.Present & LookFields.Toggles) != LookFields.None)
+            node["Toggles"] = new JsonArray([.. ActorLook.Names(On(worn.Look) & worn.Present).Select(toggle => (JsonNode)toggle)]);
+        if (actor.Look is { } dyed && SceneLooks.Held(dyed).ToList() is { Count: > 0 } held)
+            node["Held"] = new JsonObject(held.Select(pair => KeyValuePair.Create(pair.Key.ToString(),
+                (JsonNode?)new JsonArray([.. Enumerable.Range(0, HeldLayout.Components(pair.Key)).Select(i => (JsonNode)pair.Value[i])]))));
         return node;
     }
+
+    private static JsonObject WriteLight(SceneLightEntry light)
+    {
+        var node = new JsonObject { ["Id"] = Id(light.Id), ["Light"] = LightRecords.Write(light.Light) };
+        if (light.World is { } world)
+            node["World"] = new JsonObject { ["Position"] = CameraRecords.Array(world.Position), ["LightShape"] = world.LightShape };
+        return node;
+    }
+
+    /// <summary>The toggles that are on in the look.</summary>
+    private static LookFields On(ActorLook look) =>
+        (look.HatHidden ? LookFields.HatHidden : LookFields.None) | (look.VisorToggled ? LookFields.VisorToggled : LookFields.None) |
+        (look.WeaponHidden ? LookFields.WeaponHidden : LookFields.None) | (look.VieraEarsHidden ? LookFields.VieraEarsHidden : LookFields.None);
 
     /// <summary>
     /// The weights' face, each slider above 0 by its id and, when some bone holds another weight than its slider's, those bones' weights by slider
@@ -552,6 +638,22 @@ internal static class SceneRecords
             else if ((fog = PostFxRecords.ReadHeightFog(fogBlock, out var fogProblem)) == null)
                 left.Add($"Skipped the fog: {fogProblem}");
         }
+        // Older files have no EffectLinks: their effects hold ids of the session they were saved in, which a load drops.
+        SceneEffectLinks? effectLinks = null;
+        try
+        {
+            effectLinks = root["EffectLinks"] switch
+            {
+                null => null,
+                JsonObject node when effects != null => new SceneEffectLinks(node["Light"] is { } lamp ? GuidOf(lamp) : null, node["Actor"] is { } focus ? GuidOf(focus) : null),
+                JsonObject => null,
+                _ => throw new InvalidDataException("EffectLinks isn't an object or null"),
+            };
+        }
+        catch (Exception e) when (Readable(e))
+        {
+            left.Add($"Skipped what the effects follow: {e.Message.TrimEnd('.')}.");
+        }
         var image = Optional(root, "Image")?.GetValue<string>();
         if (image != null && ImageProblem(image) is { } picture)
         {
@@ -608,7 +710,17 @@ internal static class SceneRecords
             folders[i] = folders[i] with { Setup = setup with { Subject = null } };
             left.Add($"Folder '{folders[i].Name}': its lighting setup was set on a skipped actor, so it keeps its centre without one.");
         }
-        var scene = new SceneRecord(saved, territory, map, origin, actors, props, lights, cameras, environment, folders, image, effects, fog);
+        if (effectLinks?.Light is { } gone && Gone(gone))
+        {
+            effectLinks = effectLinks with { Light = null };
+            left.Add("The god rays followed a skipped light, so they no longer follow one.");
+        }
+        if (effectLinks?.Actor is { } absent && Gone(absent))
+        {
+            effectLinks = effectLinks with { Actor = null };
+            left.Add("The depth of field focused on a skipped actor, so it no longer has a target.");
+        }
+        var scene = new SceneRecord(saved, territory, map, origin, actors, props, lights, cameras, environment, folders, image, effects, fog, effectLinks);
         return Problem(scene) is { } problem ? Refused(problem.TrimEnd('.')) : new SceneRead(scene, left, null);
     }
 
@@ -679,6 +791,8 @@ internal static class SceneRecords
             JsonObject node => SceneNames.Look(CharaFiles.Read(Encoding.UTF8.GetBytes(node.ToJsonString()), out var why) ?? throw new InvalidDataException(why), name),
             _ => throw new InvalidDataException("Look isn't an object or null"),
         };
+        if (look != null)
+            look = WornOf(item, look);
         // Older files have no Expressions: their weights are 0.
         var expressions = item["Expressions"] switch
         {
@@ -700,13 +814,72 @@ internal static class SceneRecords
             JsonValue value when value.TryGetValue<bool>(out var set) => set,
             _ => throw new InvalidDataException("Frozen isn't true, false or null"),
         };
+        // Older files have no Rests: a load goes by the look then.
+        var rests = item["Rests"] switch
+        {
+            null => null,
+            JsonObject node => node.ToDictionary(
+                rest => int.TryParse(rest.Key, NumberStyles.None, CultureInfo.InvariantCulture, out var partial) && partial.ToString(CultureInfo.InvariantCulture) == rest.Key
+                    ? partial : throw new InvalidDataException($"Rests has '{rest.Key}', which isn't a number"),
+                rest => rest.Value?.GetValue<string>() ?? throw new InvalidDataException("Rests holds a null")),
+            _ => throw new InvalidDataException("Rests isn't an object or null"),
+        };
         var actor = new SceneActor(id, CameraRecords.Required(item, "You").GetValue<bool>(), name, CameraRecords.Vector3Of(item, "Spot"), CameraRecords.Number(item, "Yaw"), model,
-            pose, look, CameraRecords.Required(item, "Hidden").GetValue<bool>(), links, expressions, player, frozen);
+            pose, look, CameraRecords.Required(item, "Hidden").GetValue<bool>(), links, expressions, player, frozen, rests);
         if (ActorProblem(actor) is { } problem)
             throw new InvalidDataException(problem);
         if (companion != null)
             left.Add($"{name}'s {companion} isn't restored: companions are no longer spawned.");
         return actor;
+    }
+
+    /// <summary>
+    /// The look with the actor's Toggles (the names of those on; the others are off) and Held (the tints and wetness by name, each its numbers).
+    /// Older files have neither: their look says nothing of them.
+    /// </summary>
+    private static CharaFile WornOf(JsonObject item, CharaFile look)
+    {
+        switch (item["Toggles"])
+        {
+            case null:
+                break;
+            case JsonArray names:
+                var on = names.Select(name => name?.GetValue<string>() ?? throw new InvalidDataException("Toggles holds a null")).ToHashSet(StringComparer.Ordinal);
+                if (on.Except(ActorLook.Names(LookFields.Toggles)).FirstOrDefault() is { } unknown)
+                    throw new InvalidDataException($"'{unknown}' isn't a toggle");
+                look = look with
+                {
+                    Present = look.Present | LookFields.Toggles,
+                    Look = look.Look with
+                    {
+                        HatHidden = on.Contains(nameof(LookFields.HatHidden)), VisorToggled = on.Contains(nameof(LookFields.VisorToggled)),
+                        WeaponHidden = on.Contains(nameof(LookFields.WeaponHidden)), VieraEarsHidden = on.Contains(nameof(LookFields.VieraEarsHidden)),
+                    },
+                };
+                break;
+            default:
+                throw new InvalidDataException("Toggles isn't an array or null");
+        }
+        switch (item["Held"])
+        {
+            case null:
+                return look;
+            case JsonObject held:
+                var values = new Dictionary<HeldField, Vector4>(look.Held);
+                foreach (var (name, _) in held)
+                {
+                    if (HeldLayout.Find(name) is not { } field || field.ToString() != name || (HeldLayout.Bit(field) & HeldFields.Extended) == HeldFields.None)
+                        throw new InvalidDataException($"'{name}' isn't a tint or wetness");
+                    var numbers = CameraRecords.Floats(held, name, HeldLayout.Components(field));
+                    var value = Vector4.Zero;
+                    for (var i = 0; i < numbers.Length; i++)
+                        value[i] = numbers[i];
+                    values[field] = value;
+                }
+                return look with { Held = values };
+            default:
+                throw new InvalidDataException("Held isn't an object or null");
+        }
     }
 
     /// <summary>
@@ -787,7 +960,9 @@ internal static class SceneRecords
     private static SceneLightEntry ReadLight(JsonObject item, Guid id)
     {
         var light = LightRecords.Read(CameraRecords.Required(item, "Light"), out var why) ?? throw new InvalidDataException(why);
-        return LightProblem(light) is { } problem ? throw new InvalidDataException(problem) : new SceneLightEntry(id, light);
+        // Only a copy of a world light has World; older files have none.
+        var world = item["World"] is { } original ? new WorldLightSpot(CameraRecords.Vector3Of(original, "Position"), CameraRecords.Required(original, "LightShape").GetValue<uint>()) : null;
+        return (LightProblem(light) ?? WorldProblem(world)) is { } problem ? throw new InvalidDataException(problem) : new SceneLightEntry(id, light, world);
     }
 
     private static SceneCameraEntry ReadCamera(JsonObject item, Guid id)

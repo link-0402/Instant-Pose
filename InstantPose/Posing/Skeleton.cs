@@ -26,6 +26,10 @@ internal sealed class Skeleton
 
     public PartialSkeleton? Partial(int index) => (uint)index < (uint)partials.Count ? partials[index] : null;
 
+    /// <summary>Each partial's rest pose by its index (<see cref="SkeletonDescription.RestHash"/>); one without a rest pose isn't there.</summary>
+    public Dictionary<int, string> Rests() =>
+        partials.Where(partial => partial?.Description != null).ToDictionary(partial => partial!.Index, partial => partial!.Description!.RestHash());
+
     /// <summary>Puts <paramref name="partial"/> at its index, growing the list as needed. Call <see cref="Link"/> after.</summary>
     public void Set(PartialSkeleton partial)
     {

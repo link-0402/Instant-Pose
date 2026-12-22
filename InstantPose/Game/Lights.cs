@@ -178,10 +178,13 @@ internal sealed record WorldLightView(nint Address, LightValues Values, bool Vis
 
 /// <summary>
 /// A light imported from the world: the world light copied (its address, an identity key only), its position when copied (with the address,
-/// what says it is still the same light), whether it was visible then (only then is it shown again), and how many times the tick found it
-/// visible again and hid it (p6-map open check 11).
+/// what says it is still the same light), whether it was visible then (only then is it shown again), how many times the tick found it
+/// visible again and hid it (p6-map open check 11), and its shape.
 /// </summary>
-internal sealed record LightImport(nint Original, Vector3 Position, bool WasVisible, int Rehides);
+internal sealed record LightImport(nint Original, Vector3 Position, bool WasVisible, int Rehides, uint LightShape);
+
+/// <summary>What names a world light in a scene file, which holds no address: where it stands in the zone and its shape, as several can stand at one spot (a lamp's bulb and its cone).</summary>
+internal sealed record WorldLightSpot(Vector3 Position, uint LightShape);
 
 /// <summary>A world light turned off here without a copy (<see cref="LightList.SetWorldOn"/>): its position then, what says it is still the same light, and how many times the tick found it visible again and hid it.</summary>
 internal sealed record WorldLightOff(Vector3 Position, int Rehides);
@@ -414,8 +417,8 @@ internal sealed class LightList(ILightGame game, Action<string>? warn = null, Fu
         /// <summary>Turned off by <see cref="SetVisible"/>.</summary>
         public bool Hidden { get; set; }
 
-        /// <summary>Made by <see cref="Import"/>.</summary>
-        public bool Imported { get; init; }
+        /// <summary>Made by <see cref="Import"/>, or a scene's copy of a world light (<see cref="Adopt"/>).</summary>
+        public bool Imported { get; set; }
 
         /// <summary>A studio set's matching light, made by <see cref="Load"/> for it.</summary>
         public bool Studio { get; init; }
@@ -501,14 +504,57 @@ internal sealed class LightList(ILightGame game, Action<string>? warn = null, Fu
         if (made == null)
             return (null, problem);
         var light = Get(made.Id)!;
-        var visible = worldOff.Remove(address) || found.Visible;
-        if (found.Visible && !SetOriginal(light.Label + ": the world light it was copied from", address, false))
+        if (!HideOriginal(light, found))
         {
             Destroy(light);
             return (null, "The world light couldn't be hidden, so its copy was deleted.");
         }
-        light.Import = new LightImport(address, found.Values.Position, visible, 0);
         return (View(light), null);
+    }
+
+    /// <summary>How near, in metres, a world light must stand to where a scene saved it to be the one its copy was made from.</summary>
+    private const float SamePlace = 0.01f;
+
+    /// <summary>
+    /// Makes each light the copy of the world light at its spot again (a scene's lights saved as copies), found by one fresh walk and hidden as
+    /// <see cref="Import"/> hides it. One that no copy has goes first; when all there have one (the scene loaded beside its own lights), the copies
+    /// share it, and it is shown again once the last goes. Why not, by id, for those that couldn't be.
+    /// </summary>
+    public IReadOnlyDictionary<int, string> Adopt(IReadOnlyList<(int Id, WorldLightSpot Original)> copies)
+    {
+        if (!game.InGPose)
+            return copies.ToDictionary(copy => copy.Id, _ => NotInGPose);
+        var problems = new Dictionary<int, string>();
+        var world = Walk();
+        foreach (var (id, original) in copies)
+        {
+            if (Get(id) is not { } light)
+            {
+                problems[id] = Unknown(id);
+                continue;
+            }
+            var there = world.Where(view => view.Values.LightShape == original.LightShape && Vector3.Distance(view.Values.Position, original.Position) <= SamePlace).ToList();
+            if ((there.FirstOrDefault(view => ImportedBy(view.Address) == null) ?? there.FirstOrDefault()) is not { } found)
+                problems[id] = "it isn't in the zone now";
+            else if (HideOriginal(light, found))
+                light.Imported = true;
+            else
+                problems[id] = "the game refused it";
+        }
+        return problems;
+    }
+
+    /// <summary>
+    /// Hides the world light found and keeps it as the light's original; one turned off here (<see cref="SetWorldOn"/>), or hidden for another copy
+    /// of it, is taken over as visible. False when it couldn't be hidden.
+    /// </summary>
+    private bool HideOriginal(Light light, WorldLightView found)
+    {
+        var visible = worldOff.Remove(found.Address) || found.Visible || ImportedBy(found.Address)?.Import is { WasVisible: true };
+        if (found.Visible && !SetOriginal(light.Label + ": the world light it was copied from", found.Address, false))
+            return false;
+        light.Import = new LightImport(found.Address, found.Values.Position, visible, 0, found.Values.LightShape);
+        return true;
     }
 
     /// <summary>
@@ -967,9 +1013,9 @@ internal sealed class LightList(ILightGame game, Action<string>? warn = null, Fu
 
     /// <summary>
     /// Shows the world lights these lights were imported from again, after one fresh walk: an original is written only when the walk still
-    /// finds a light at its address and at the position recorded at import, and only when it was visible then. Not gated on GPose (the exit
-    /// runs after GPose has ended; the world lights are the zone's). Every import is dropped, written or not; while the game shuts down none is
-    /// written. How many were shown.
+    /// finds a light at its address and at the position recorded at import, only when it was visible then, and not while another copy of it
+    /// stays (<see cref="Adopt"/>). Not gated on GPose (the exit runs after GPose has ended; the world lights are the zone's). Every import is
+    /// dropped, written or not; while the game shuts down none is written. How many were shown.
     /// </summary>
     private int ShowOriginals(IEnumerable<Light> which)
     {
@@ -994,7 +1040,7 @@ internal sealed class LightList(ILightGame game, Action<string>? warn = null, Fu
                 warn?.Invoke($"{light.Label}: a fresh walk no longer finds the world light it was copied from; it is left as it is.");
                 continue;
             }
-            if (import.WasVisible && SetOriginal(light.Label + ": the world light it was copied from", import.Original, true))
+            if (import.WasVisible && ImportedBy(import.Original) == null && SetOriginal(light.Label + ": the world light it was copied from", import.Original, true))
                 shown++;
         }
         return shown;
