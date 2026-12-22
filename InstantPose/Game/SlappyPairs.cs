@@ -63,6 +63,34 @@ internal sealed record SlappyView(SlappyStage Stage, string? Greyed, bool DpsOff
     SlappyActor? Receiver, int Spot, string? AddBlocked, IReadOnlyList<SlappyRow> Rows, string? Refused);
 
 /// <summary>
+/// Takes a pair out of Slappy once one of its actors no longer has an adult body, wherever the pair was made. Asked each tick, so the window needn't
+/// be open. No game access: the offline tests compile this file.
+/// </summary>
+/// <param name="barred">Whether the actor at an object index may not be in a pair (<see cref="AnimationPlayer.SlappyBars"/>).</param>
+internal sealed class SlappyGuard(ISlappy slappy, Func<int, bool> barred)
+{
+    /// <summary>Whether a pair was taken out since <see cref="Forget"/>, for the section's note.</summary>
+    public bool Removed { get; private set; }
+
+    public void Forget() => Removed = false;
+
+    public void Step(bool gposing)
+    {
+        if (!gposing)
+        {
+            Removed = false;
+            return;
+        }
+        // Slappy's own switches don't matter: a pair kept while it is off would show again with it on.
+        if (slappy.Availability != SlappyAvailability.Ready)
+            return;
+        foreach (var pair in slappy.Pairs())
+            if (barred(pair.Giver) || barred(pair.Receiver))
+                Removed |= slappy.Remove(pair);
+    }
+}
+
+/// <summary>
 /// The Animation window's Slappy form, which pairs actors for Slappy &amp; Grabby's GPose DPS through its IPC, one pair at a time. Copied from
 /// Instant Edit's <c>Ui/Timeline/SlappyPairs.cs</c>, without its You actor, with the picks prefilled from the window's ticked actors. The picks
 /// are kept by actor identity (object index and address), so a pick that leaves the offered actors (a despawn) drops, and a later actor at

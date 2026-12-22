@@ -311,6 +311,8 @@ internal sealed unsafe class AnimationWindow : ToolWindow
             if (Ui.PrimaryButton("Turn on"))
                 slappy.TurnOn();
         }
+        if (session.SlappyGuard.Removed)
+            Warning("A pair was removed: only adults can be paired.");
         if (view.Actors.Count == 0)
         {
             Ui.HintWrapped("No actor here can pair. Only adults of a playable race other than Lalafell can.");
@@ -327,7 +329,10 @@ internal sealed unsafe class AnimationWindow : ToolWindow
         if (Ui.LabeledCombo("Spot", "##slappy-spot", ref spot, SlappyPairs.Spots))
             slappy.PickSpot(spot);
         if (Ui.PrimaryButton("Add pair", enabled: view.AddBlocked == null))
+        {
+            session.SlappyGuard.Forget();
             slappy.Add(view);
+        }
         if (view.AddBlocked is { } blocked && blocked != SlappyPairs.PickBoth)
             Ui.HintWrapped(blocked);
         if (view.Refused is { } refused)

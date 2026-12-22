@@ -14,6 +14,44 @@ internal static class SlappyScenarios
     {
         Scenarios.Run(Pairs);
         Scenarios.Run(OnlyAdults);
+        Scenarios.Run(PairsWithAChildGo);
+    }
+
+    /// <summary>A pair goes the tick its giver or receiver may no longer be in one, whatever Slappy's switches say; the others stay.</summary>
+    static void PairsWithAChildGo()
+    {
+        var slappy = new FakeSlappy();
+        var barred = new HashSet<int>();
+        var guard = new SlappyGuard(slappy, barred.Contains);
+        SlappyPair first = new(201, 202, 0), second = new(203, 204, 2), third = new(205, 201, 3);
+        slappy.Current.AddRange([first, second, third]);
+
+        guard.Step(true);
+        Assertions.Require(slappy.Current.Count == 3 && !guard.Removed, "slappy: pairs of adults stay");
+        barred.Add(204);
+        guard.Step(true);
+        Assertions.Require(slappy.Current.SequenceEqual([first, third]) && guard.Removed, "slappy: a receiver that becomes a child takes its pair out");
+        guard.Forget();
+        guard.Step(true);
+        Assertions.Require(!guard.Removed, "slappy: the note goes and doesn't come back by itself");
+
+        slappy.Enabled = false;
+        slappy.DpsOn = false;
+        barred.Add(201);
+        guard.Step(true);
+        Assertions.Require(slappy.Current.Count == 0 && guard.Removed, "slappy: a child takes every pair it is in out, as giver or receiver, with Slappy off too");
+
+        // Made again in Slappy's own window: out again.
+        slappy.Current.Add(first);
+        guard.Step(true);
+        Assertions.Require(slappy.Current.Count == 0, "slappy: a pair made again with a child goes again");
+        guard.Step(false);
+        Assertions.Require(!guard.Removed, "slappy: the note goes with GPose");
+
+        slappy.Current.Add(first);
+        slappy.Availability = SlappyAvailability.NoIpc;
+        guard.Step(true);
+        Assertions.Require(slappy.Current.Count == 1 && !guard.Removed, "slappy: nothing is asked of a Slappy without the pair calls");
     }
 
     /// <summary>Only adult bodies are offered: every race and body type tried, and unknown values refused.</summary>

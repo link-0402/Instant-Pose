@@ -35,7 +35,7 @@ internal static class ChangelogCatalog
             Entry("ReShade depth works on versions newer than 6.8.0."),
             Entry("Camera fixes: an offset turns with the camera, a locked camera holds its view and flying keeps the roll."),
             Entry("Fixed resized lighting setups changing brightness."),
-            Entry("Fixed the Slappy & Grabby section offering child characters: only adults can be paired."),
+            Entry("Fixed the Slappy & Grabby section offering child characters: only adults can be paired, and a pair goes when one of its actors becomes a child."),
             Entry("Fixed objects being deleted for everyone when you rejoined a GPose Together lobby after leaving GPose."),
             Entry("Fixed hair and cloth staying frozen when Brio's physics freeze was used too."),
             Entry("Fixed thumbnails that stopped loading after scrolling."),

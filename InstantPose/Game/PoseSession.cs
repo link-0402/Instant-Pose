@@ -59,6 +59,7 @@ internal sealed class PoseSession : IDisposable
             // A spawn about to be deleted plays nothing more: its playback is forgotten before the game frees it.
             Spawner.BeforeDelete = Animations.ActorGone;
             Slappy = new SlappyIpc(pluginInterface, log);
+            SlappyGuard = new SlappyGuard(Slappy, Animations.SlappyBars);
             Looks = new GlamourerStates(pluginInterface, log);
             Profiles = new CustomizePlusProfiles(pluginInterface, log);
             Assignments = new SpawnAssignments(pluginInterface.GetPluginConfigDirectory(), message => log.Warning(message));
@@ -272,6 +273,9 @@ internal sealed class PoseSession : IDisposable
 
     /// <summary>Slappy &amp; Grabby's pairs, for the Animation window's form.</summary>
     public SlappyIpc Slappy { get; } = null!;
+
+    /// <summary>Takes Slappy &amp; Grabby's pairs out once an actor in one no longer has an adult body. Framework thread only.</summary>
+    public SlappyGuard SlappyGuard { get; } = null!;
 
     /// <summary>The Settings window's Allow switches for Penumbra, Glamourer and Customize+ (P8.7a), which the spawns and the plugin panels ask before a new call.</summary>
     public PluginSwitches Switches { get; }
@@ -745,6 +749,8 @@ internal sealed class PoseSession : IDisposable
             Charas.Step();
             // After the spawns' step: a spawn from an MCDF file that has settled gets its file (its redraw then waits in the links' step).
             Mcdf.Step();
+            // After everything that changes a look: a pair with an actor that no longer has an adult body goes before this frame is drawn.
+            SlappyGuard.Step(GPose.IsGPosing);
             // After the redraws: the held tints, wetness and shader colours written again on this tick's draw objects, before the game's
             // update and draw of this frame (Ktisis's per-frame write; p7-map open checks 4 and 5).
             Holds.Step();

@@ -465,4 +465,19 @@ internal sealed unsafe partial class AnimationPlayer(ActorTracker tracker, Func<
         return Game.SlappyPairs.Adult(human->RaceSexId, worn[ActorLook.Race], worn[ActorLook.BodyType]) &&
             Game.SlappyPairs.Adult(human->RaceSexId, own[ActorLook.Race], own[ActorLook.BodyType]);
     }
+
+    /// <summary>
+    /// Whether the tracked actor at the index may not stay in a Slappy &amp; Grabby pair: a human body that isn't an adult's (<see cref="SlappyPairs"/>), or a
+    /// child's look about to be drawn. An actor between two bodies is otherwise left until it is drawn.
+    /// </summary>
+    public bool SlappyBars(int objectIndex)
+    {
+        var character = tracker.Find(objectIndex) is { } actor ? tracker.Validate(actor) : null;
+        if (character == null)
+            return false;
+        if (character->DrawData.CustomizeData.Data[ActorLook.BodyType] == LookSanitizer.Young)
+            return true;
+        var drawn = character->GetCharacterBase();
+        return drawn != null && drawn->GetModelType() == CharacterBase.ModelType.Human && !SlappyPairs(character);
+    }
 }
