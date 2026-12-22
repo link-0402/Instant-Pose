@@ -1,4 +1,7 @@
 using System.Buffers.Binary;
+using System.ComponentModel;
+using System.Diagnostics;
+using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using K4os.Compression.LZ4.Legacy;
@@ -476,8 +479,8 @@ internal static class McdfFiles
 }
 
 /// <summary>
-/// The folder MCDF files are extracted into (p7-map section 4): one fixed folder, <see cref="LeafName"/>, with one folder per import named by a
-/// new GUID. Only that folder and those directly in it are ever deleted: the whole at load and unload, one import with its spawn. No game
+/// The folder MCDF files are extracted into (p7-map section 4): <see cref="LeafName"/>, one for each game process
+/// (<see cref="McdfProcessFolders"/>), with one folder per import named by a new GUID. Only that folder and those directly in it are ever deleted: the whole at load and unload, one import with its spawn. No game
 /// access: the offline tests compile this file. Any thread.
 /// </summary>
 internal sealed class McdfFolders
@@ -549,6 +552,95 @@ internal sealed class McdfFolders
         {
             return e.Message;
         }
+    }
+}
+
+/// <summary>
+/// Each game process's own MCDF folder, <c>&lt;process id&gt;-&lt;start time&gt;\mcdf-temp</c> in one parent folder: a client that loads or closes never
+/// deletes the files a spawn in another running client still uses. A start time is a UTC file time. No game access: the offline tests compile this
+/// file. Any thread.
+/// </summary>
+internal static class McdfProcessFolders
+{
+    public static McdfFolders For(string parent, int pid, long started) => new(Path.Combine(parent, $"{pid}-{started}", McdfFolders.LeafName));
+
+    /// <summary>Deletes a process's MCDF folder, then the folder above it while nothing else is in there. Why not, or null.</summary>
+    public static string? Clear(McdfFolders folders)
+    {
+        if (folders.Clear() is { } problem)
+            return problem;
+        try
+        {
+            var above = Path.GetDirectoryName(folders.Root)!;
+            if (Directory.Exists(above))
+                Directory.Delete(above);
+            return null;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return e.Message;
+        }
+    }
+
+    /// <summary>
+    /// Deletes what earlier runs left in <paramref name="parent"/>: <paramref name="own"/> (this process's, after a hot reload whose unload failed),
+    /// the folders of processes <paramref name="running"/> says are gone, and the folder every client shared in earlier versions, while this is the
+    /// only client (<paramref name="alone"/>). A folder named otherwise is left alone. Why not, for each that couldn't be deleted.
+    /// </summary>
+    public static List<string> ClearLeft(string parent, McdfFolders own, Func<int, long, bool> running, Func<bool> alone)
+    {
+        var problems = new List<string>();
+        void Note(string? problem)
+        {
+            if (problem != null)
+                problems.Add(problem);
+        }
+        Note(Clear(own));
+        var shared = new McdfFolders(Path.Combine(parent, McdfFolders.LeafName));
+        if (Directory.Exists(shared.Root) && alone())
+            Note(shared.Clear());
+        try
+        {
+            foreach (var folder in Directory.Exists(parent) ? Directory.GetDirectories(parent) : [])
+                if (Path.GetFileName(folder).Split('-') is [var id, var time] &&
+                    int.TryParse(id, NumberStyles.None, CultureInfo.InvariantCulture, out var pid) &&
+                    long.TryParse(time, NumberStyles.None, CultureInfo.InvariantCulture, out var started) && !running(pid, started))
+                    Note(Clear(new McdfFolders(Path.Combine(folder, McdfFolders.LeafName))));
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            problems.Add(e.Message);
+        }
+        return problems;
+    }
+
+    /// <summary>Whether the process still runs: its id is in use by one started at that time. One that can't be asked counts as running.</summary>
+    public static bool Running(int pid, long started)
+    {
+        try
+        {
+            using var process = Process.GetProcessById(pid);
+            return process.StartTime.ToFileTimeUtc() == started;
+        }
+        catch (Exception e) when (e is ArgumentException or InvalidOperationException)
+        {
+            // No process has the id, or it ended just now.
+            return false;
+        }
+        catch (Win32Exception)
+        {
+            return true;
+        }
+    }
+
+    /// <summary>Whether no other process of <paramref name="self"/>'s name runs.</summary>
+    public static bool Alone(Process self)
+    {
+        var named = Process.GetProcessesByName(self.ProcessName);
+        var others = named.Any(process => process.Id != self.Id);
+        foreach (var process in named)
+            process.Dispose();
+        return !others;
     }
 }
 

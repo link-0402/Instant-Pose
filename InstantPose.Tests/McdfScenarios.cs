@@ -11,8 +11,8 @@ namespace InstantPose.Tests;
 /// MCDF files (P7.9) without the game: the reader on crafted files (well-formed; each header refusal; truncated, oversize and negative
 /// lengths at and past each cap; bad hashes; every game path rule on file paths and swap targets; JSON of the wrong shape; Customize+ data
 /// that isn't base64 or UTF-8); the extraction (files by position, a file without paths read past, a swap replacing a file's redirect); the
-/// extraction path rule (a file's name never leaves its folder, the root must be named mcdf-temp, only import folders are ever dropped); a
-/// whole compressed file through Inspect and Load, a corrupt, truncated or stopped one dropping its folder; and the queue spawns from a file
+/// extraction path rule (a file's name never leaves its folder, the root must be named mcdf-temp, only import folders are ever dropped); each
+/// game process's own folder, and which of the others a load clears; a whole compressed file through Inspect and Load, a corrupt, truncated or stopped one dropping its folder; and the queue spawns from a file
 /// wait in.
 /// </summary>
 internal static class McdfScenarios
@@ -33,6 +33,8 @@ internal static class McdfScenarios
         Scenarios.Run(Extracted);
         Scenarios.Run(PathRule);
         Scenarios.Run(FolderRule);
+        Scenarios.Run(ProcessFolders);
+        Scenarios.Run(ProcessRunning);
         Scenarios.Run(CompressedRoundTrip);
         Scenarios.Run(CompressedRefusals);
         Scenarios.Run(QueueWaits);
@@ -418,6 +420,69 @@ internal static class McdfScenarios
         Check(folders.Clear() == null && !Directory.Exists(folders.Root) && File.Exists(Path.Combine(outside, "keep.bin")) && folders.Count == 0,
             "folders: Clear removes the root and nothing beside it");
         CleanUp(folders);
+    }
+
+    /// <summary>
+    /// Two clients at once: a load clears its own folder and those of processes that are gone, never a running one's or a folder it can't read
+    /// the name of; the folder shared before goes only while no other client runs; an unload takes only its own.
+    /// </summary>
+    static void ProcessFolders()
+    {
+        var parent = Path.Combine(Path.GetTempPath(), "InstantPose.Tests", Guid.NewGuid().ToString("N"));
+        string Import(McdfFolders folders)
+        {
+            var folder = folders.Create();
+            File.WriteAllBytes(Path.Combine(folder, "00000.tmp"), [1]);
+            return folder;
+        }
+        // Process 40 runs, but started later than the one its folder names.
+        bool Running(int pid, long started) => (pid, started) is (10, 111) or (20, 222) or (40, 999);
+        var own = McdfProcessFolders.For(parent, 10, 111);
+        var other = McdfProcessFolders.For(parent, 20, 222);
+        Check(own.Root == Path.Combine(parent, "10-111", McdfFolders.LeafName) && other.Root != own.Root, "process folders: each process has its own, under its id and start time");
+        Check(McdfProcessFolders.ClearLeft(parent, own, Running, () => true).Count == 0 && !Directory.Exists(parent), "process folders: nothing there yet, nothing to clear");
+
+        Import(own);
+        var used = Import(other);
+        var gone = Import(McdfProcessFolders.For(parent, 30, 333));
+        var reused = Import(McdfProcessFolders.For(parent, 40, 444));
+        var shared = Import(new McdfFolders(Path.Combine(parent, McdfFolders.LeafName)));
+        string[] unknown = ["notes", "12-abc", "-5-6", "+7-8", "9-10-11", "12"];
+        foreach (var name in unknown)
+            Import(new McdfFolders(Path.Combine(parent, name, McdfFolders.LeafName)));
+        var problems = McdfProcessFolders.ClearLeft(parent, own, Running, () => false);
+        Check(File.Exists(Path.Combine(used, "00000.tmp")), "process folders: a load leaves a running client's files");
+        Check(!Directory.Exists(Path.GetDirectoryName(own.Root)), "process folders: a load clears what its own process left (a hot reload)");
+        Check(!Directory.Exists(gone) && !Directory.Exists(Path.Combine(parent, "30-333")) && !Directory.Exists(Path.Combine(parent, "40-444")) && !Directory.Exists(reused),
+            "process folders: a load clears the folders of processes that are gone, one whose id was given to another too");
+        Check(unknown.All(name => Directory.GetDirectories(Path.Combine(parent, name, McdfFolders.LeafName)).Length == 1), "process folders: a folder with another name is left alone");
+        Check(Directory.Exists(shared) && problems.Count == 0, "process folders: the folder shared before stays while another client runs");
+        McdfProcessFolders.ClearLeft(parent, own, Running, () => true);
+        Check(!Directory.Exists(Path.GetDirectoryName(shared)) && Directory.Exists(used), "process folders: the folder shared before goes once no other client runs");
+
+        Import(own);
+        Check(McdfProcessFolders.Clear(own) == null && !Directory.Exists(Path.Combine(parent, "10-111")) && Directory.Exists(used),
+            "process folders: an unload takes its own folder and the one above it, nothing else");
+        Check(McdfProcessFolders.Clear(own) == null, "process folders: clearing one already gone is fine");
+        Import(own);
+        var beside = Path.Combine(parent, "10-111", "keep.bin");
+        Directory.CreateDirectory(Path.GetDirectoryName(beside)!);
+        File.WriteAllBytes(beside, [1]);
+        Check(McdfProcessFolders.Clear(own) != null && !Directory.Exists(own.Root) && File.Exists(beside), "process folders: a file beside the MCDF folder is never deleted with it");
+        using (File.Open(Path.Combine(Import(McdfProcessFolders.For(parent, 30, 333)), "00000.tmp"), FileMode.Open, FileAccess.Read, FileShare.None))
+            Check(McdfProcessFolders.ClearLeft(parent, McdfProcessFolders.For(parent, 20, 222), Running, () => true).Count == 1, "process folders: one that can't be deleted is reported");
+        Directory.Delete(parent, true);
+    }
+
+    /// <summary>A process runs only while its id and start time both match.</summary>
+    static void ProcessRunning()
+    {
+        using var self = System.Diagnostics.Process.GetCurrentProcess();
+        var started = self.StartTime.ToFileTimeUtc();
+        Check(McdfProcessFolders.Running(self.Id, started) && !McdfProcessFolders.Running(self.Id, started + 1),
+            "process folders: this process runs; one of the same id started at another time doesn't");
+        // Process ids are never negative.
+        Check(!McdfProcessFolders.Running(-1, started), "process folders: an id no process has doesn't run");
     }
 
     /// <summary>A whole file compressed as Brio writes it: inspected without writing, then loaded into a new import folder.</summary>

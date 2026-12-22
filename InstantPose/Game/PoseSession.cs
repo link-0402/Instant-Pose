@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Numerics;
 using Dalamud.Plugin;
 using Dalamud.Plugin.Services;
@@ -62,11 +63,16 @@ internal sealed class PoseSession : IDisposable
             Profiles = new CustomizePlusProfiles(pluginInterface, log);
             Assignments = new SpawnAssignments(pluginInterface.GetPluginConfigDirectory(), message => log.Warning(message));
             Presets = new PartnerPresetStore(pluginInterface.GetPluginConfigDirectory(), message => log.Warning(message));
-            // Whatever an earlier run left in the MCDF folder goes at load; its temporary collections went with Penumbra's memory or that run's unload.
+            // Whatever earlier runs left in the MCDF folders goes at load; their temporary collections went with Penumbra's memory or that run's unload.
+            // Another running client's folder stays: its spawns use those files.
             // Under the system's temp folder, not the configuration folder: up to 8 GB of extracted files that nothing needs past this run.
-            McdfFolders = new McdfFolders(Path.Combine(Path.GetTempPath(), "InstantPose", McdfFolders.LeafName));
-            if (McdfFolders.Clear() is { } stale)
-                log.Warning($"The MCDF folder couldn't be emptied at load: {stale}");
+            using (var game = Process.GetCurrentProcess())
+            {
+                var parent = Path.Combine(Path.GetTempPath(), "InstantPose");
+                McdfFolders = McdfProcessFolders.For(parent, game.Id, game.StartTime.ToFileTimeUtc());
+                foreach (var stale in McdfProcessFolders.ClearLeft(parent, McdfFolders, McdfProcessFolders.Running, () => McdfProcessFolders.Alone(game)))
+                    log.Warning($"An MCDF folder couldn't be deleted at load: {stale}");
+            }
             Spawns = new ActorSpawns(Spawner, Collections, Looks, Profiles, Assignments, message => log.Warning(message), Presets.Uses, Collections, McdfFolders, Switches,
                 () => YourCopy.Index);
             // Your copy is never one of our spawns, which Penumbra may tie to you too.
@@ -306,7 +312,7 @@ internal sealed class PoseSession : IDisposable
     /// <summary>The .chara files applied to GPose actors, and those waiting for a spawn to settle or a redraw to end. Framework thread only.</summary>
     public CharaApplies Charas { get; } = null!;
 
-    /// <summary>The folder MCDF files are extracted into, emptied at load and unload. Any thread.</summary>
+    /// <summary>The folder MCDF files are extracted into, this game process's own, emptied at load and unload. Any thread.</summary>
     public McdfFolders McdfFolders { get; } = null!;
 
     /// <summary>The spawns from an MCDF file waiting to settle before their file goes on, and the last MCDF apply. Framework thread only.</summary>
@@ -1273,7 +1279,7 @@ internal sealed class PoseSession : IDisposable
             DeleteSpawns("the plugin unloads");
         // The delete removed each spawn's MCDF collection and folder; what waits for a spawn, and whatever is left, goes now.
         Mcdf?.Clear();
-        if (McdfFolders?.Clear() is { } left)
+        if (McdfFolders != null && McdfProcessFolders.Clear(McdfFolders) is { } left)
             log.Warning($"The MCDF folder couldn't be emptied at unload: {left}");
         if (Props != null)
             DestroyProps("the plugin unloads");
