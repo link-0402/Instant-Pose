@@ -57,7 +57,7 @@ internal static class ChangelogCatalog
             Entry("Fixed GPose ending when you hide the zone in an inn room or another place with a built floor."),
             Entry("Fixed presets saved in one game client getting lost when a second one saved its own."),
             Entry("Fixed scenes saved while an actor was loading missing that actor. Saving over a scene now warns you first."),
-            Entry("Fixed spawned actors losing hair and other colours set in Glamourer's advanced customization when a scene is loaded."),
+            Entry("Fixed spawned actors losing hair and other colours set in Glamourer's advanced customization when a scene is loaded or their appearance is edited."),
             Entry("Fixed the hat, visor, weapon and ear buttons not showing them again when looks go through Glamourer."),
             Entry("Fixed hair and cloth staying frozen when Brio's physics freeze was used too."),
             Entry("Fixed thumbnails that stopped loading after scrolling."),

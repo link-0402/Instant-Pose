@@ -201,7 +201,7 @@ internal sealed record SpawnView(SpawnedActor Actor, string Name, int SourceInde
 /// </summary>
 internal sealed partial class ActorSpawns(ISpawnGame game, ISpawnCollections collections, ISpawnLooks looks, ISpawnProfiles profiles, SpawnAssignments assignments,
     Action<string>? warn = null, Func<string, bool>? presetNamed = null, ISpawnTemporaryCollections? temporaries = null, McdfFolders? folders = null,
-    PluginSwitches? switches = null, Func<int>? yourCopy = null) : ISpawnLinks
+    PluginSwitches? switches = null, Func<int>? yourCopy = null, Func<CustomizePalette, byte, byte, byte, uint?>? drawnColour = null) : ISpawnLinks
 {
     // Your GPose copy's object index (YourCopy); 201 without one given.
     private readonly Func<int> yourIndex = yourCopy ?? (() => GPoseIndices.First);
@@ -278,6 +278,9 @@ internal sealed partial class ActorSpawns(ISpawnGame game, ISpawnCollections col
         public bool Looked;
         // Glamourer was asked for its state (a scene capture), which makes one for a name without: the delete drops it as for Looked.
         public bool StateRead;
+        // Once a look edit dropped that state: the user's own colours of it still on the spawn, and all it had, for the revert. Both mean
+        // nothing while Looked, when the whole state is on.
+        public LookColours? Colours, FirstColours;
         public Guid? Temporary;
         // The Appearance window's picks (P7.8), by id and name; the Glamourer state and the profile it had before the first pick, for its "back to before".
         public PartnerLink? PickedDesign, PickedProfile;
@@ -1226,18 +1229,55 @@ internal sealed partial class ActorSpawns(ISpawnGame game, ISpawnCollections col
     /// a race or face change): the Glamourer state we put on it (the source's copied look or a design, applied without Once, which Glamourer
     /// records as fixed and puts back over the game's own look at every redraw: vault <c>Plugin IPC.md</c>) is dropped by its name, so the redraw draws <c>DrawData</c> and Glamourer starts
     /// a new state from it. Only on our spawn at the index and address with a look applied by us (never one Penumbra ties to another object,
-    /// whose state is that object's). The delete still drops the name's state, the new one. Why it couldn't be dropped, or null.
+    /// whose state is that object's). The delete still drops the name's state, the new one. The colours of its advanced customization that
+    /// <paramref name="edit"/> doesn't change go straight on again as a state of their own (<see cref="LookColours"/>), before the actor is
+    /// drawn, so it never shows without them; a later edit that changes one of them comes here again. Why it couldn't be dropped, or null.
     /// </summary>
-    public string? DropLook(int objectIndex, nint address)
+    public string? DropLook(int objectIndex, nint address, LookEdit edit)
     {
-        if (LookedSpawn(objectIndex, address) is not { } spawn)
+        if (OwnSpawn(objectIndex, address) is not { } spawn || !spawn.Looked && spawn.Colours?.ChangedBy(edit) != true)
             return null;
+        // Read now rather than kept from the copy: the user may have changed a colour in Glamourer since.
+        var colours = switches?.Allowed(LinkPlugin.Glamourer) != false && looks.Read(objectIndex).State is { } state
+            ? LookColours.Read(state, edit.Before.Customize, drawnColour) : null;
         var outcome = looks.Forget(spawn.Name);
         if (outcome.Status is not (LinkStatus.Done or LinkStatus.Nothing or LinkStatus.NotLoaded))
             return $"Glamourer couldn't clear the copied look ({Describe(outcome, "Glamourer")}), so it may come back when the actor redraws.";
+        spawn.FirstColours = spawn.Looked ? colours : spawn.FirstColours ?? colours;
         spawn.Looked = false;
         // Glamourer makes a new state for the name at the redraw.
         spawn.StateRead = true;
+        spawn.Colours = colours?.Without(edit);
+        if (spawn.Colours is { } kept && looks.Apply(objectIndex, kept.State()) is { Status: not LinkStatus.Done } refused)
+        {
+            spawn.Colours = null;
+            warn?.Invoke($"Spawn {spawn.Name}: Glamourer couldn't keep the colours set in it ({Describe(refused, "Glamourer")}).");
+        }
+        return null;
+    }
+
+    /// <summary>
+    /// Whether <paramref name="edit"/> changes a colour <see cref="DropLook"/> kept on the actor: Glamourer draws it over the edit, so
+    /// <see cref="ActorAppearances.Set"/> redraws for it and drops it. Any other edit goes in place.
+    /// </summary>
+    public bool ChangesColours(int objectIndex, nint address, LookEdit edit) =>
+        OwnSpawn(objectIndex, address) is { Looked: false, Colours: { } colours } && colours.ChangedBy(edit);
+
+    /// <summary>
+    /// For the revert of our spawn's look: the Glamourer colours it had at its first change, put on again when an edit since dropped one. Why
+    /// they couldn't be, or null.
+    /// </summary>
+    public string? PutColoursBack(int objectIndex, nint address)
+    {
+        if (OwnSpawn(objectIndex, address) is not { Looked: false, FirstColours: { } first } spawn)
+            return null;
+        spawn.FirstColours = null;
+        if (spawn.Colours is { } on && first.Names.IsSubsetOf(on.Names))
+            return null;
+        var outcome = looks.Apply(objectIndex, first.State());
+        if (outcome.Status != LinkStatus.Done)
+            return $"Glamourer couldn't put back the colours set in it ({Describe(outcome, "Glamourer")}).";
+        spawn.Colours = first;
         return null;
     }
 
@@ -1245,11 +1285,11 @@ internal sealed partial class ActorSpawns(ISpawnGame game, ISpawnCollections col
     /// Whether <see cref="DropLook"/> has a state to drop on the actor: <see cref="ActorAppearances.Set"/> redraws such a spawn for any change,
     /// in place too, since Glamourer puts that state back over an in-place change (the recheck of ba99eae, check 3).
     /// </summary>
-    public bool CarriesLook(int objectIndex, nint address) => LookedSpawn(objectIndex, address) != null;
+    public bool CarriesLook(int objectIndex, nint address) => OwnSpawn(objectIndex, address) is { Looked: true };
 
-    // Our spawn at the index and address with a look applied by us, not one Penumbra ties to another object.
-    private Spawn? LookedSpawn(int objectIndex, nint address) =>
-        Find(objectIndex) is { Parented: false, Looked: true } spawn && spawn.Actor.Address == address ? spawn : null;
+    // Our spawn at the index and address, not one Penumbra ties to another object.
+    private Spawn? OwnSpawn(int objectIndex, nint address) =>
+        Find(objectIndex) is { Parented: false } spawn && spawn.Actor.Address == address ? spawn : null;
 
     private void Note(Spawn spawn, string text)
     {

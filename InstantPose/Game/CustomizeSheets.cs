@@ -56,6 +56,9 @@ internal sealed class CustomizeSheets(IDataManager data, IPluginLog log)
     public CmpPalette Palette(CustomizePalette palette, byte tribe, byte sex) =>
         Load() && colours != null ? colours.Palette(palette, tribe, sex) : CmpPalette.Empty;
 
+    /// <summary>The colour the game draws for a customize value (<see cref="HumanCmp.Drawn"/>); null when <c>human.cmp</c> isn't read.</summary>
+    public uint? Drawn(CustomizePalette palette, byte tribe, byte sex, byte value) => Load() ? colours?.Drawn(palette, tribe, sex, value) : null;
+
     private void Read()
     {
         var problems = new List<string>();

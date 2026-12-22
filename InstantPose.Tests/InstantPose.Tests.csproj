@@ -142,6 +142,7 @@
     <Compile Include="..\InstantPose\Game\LookOverrides.cs" Link="Plugin\LookOverrides.cs" />
     <Compile Include="..\InstantPose\Game\LookHolds.cs" Link="Plugin\LookHolds.cs" />
     <Compile Include="..\InstantPose\Game\HumanCmp.cs" Link="Plugin\HumanCmp.cs" />
+    <Compile Include="..\InstantPose\Game\LookColours.cs" Link="Plugin\LookColours.cs" />
     <Compile Include="..\InstantPose\Game\CustomizeMenus.cs" Link="Plugin\CustomizeMenus.cs" />
     <Compile Include="..\InstantPose\Game\NpcCatalog.cs" Link="Plugin\NpcCatalog.cs" />
     <Compile Include="..\InstantPose\Game\SheetRead.cs" Link="Plugin\SheetRead.cs" />

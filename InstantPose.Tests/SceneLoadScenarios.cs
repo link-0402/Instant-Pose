@@ -1114,7 +1114,8 @@ internal static partial class SceneLoadScenarios
             Glamourer = new Looks(Calls);
             Spawns = new ActorSpawns(Spawner, new Collections(Calls), Glamourer, new Profiles(Calls), new SpawnAssignments(null));
             // As the session wires it: a look's redraw drops the Glamourer state put on our spawn.
-            Game.LookRedraws = actor => Spawns.DropLook(actor.ObjectIndex, actor.Address);
+            var whole = new LookEdit(AppearanceScenarios.Look(), AppearanceScenarios.Look(), LookFields.All);
+            Game.LookRedraws = actor => Spawns.DropLook(actor.ObjectIndex, actor.Address, whole);
             Loader = new SceneLoader(Game, Spawns);
             Game.Sizes[Path.Combine(Folder, "one.mcdf")] = 4096;
         }

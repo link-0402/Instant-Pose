@@ -525,7 +525,7 @@ internal static class CharaScenarios
         {
             Game.Add(You, YourAddress, look);
             Held = new FakeHeld(Game);
-            Looks = new ActorAppearances(Game, Warnings.Add, null, actor =>
+            Looks = new ActorAppearances(Game, Warnings.Add, null, (actor, _) =>
             {
                 Game.Calls.Add($"DropLook {actor.ObjectIndex} {actor.Address:X}");
                 if (DropAnswer == null && actor == new LookActor(Spawned, SpawnAddress))

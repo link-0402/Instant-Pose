@@ -77,7 +77,7 @@ internal sealed class PoseSession : IDisposable
                     log.Warning($"An MCDF folder couldn't be deleted at load: {stale}");
             }
             Spawns = new ActorSpawns(Spawner, Collections, Looks, Profiles, Assignments, message => log.Warning(message), Presets.Uses, Collections, McdfFolders, Switches,
-                () => YourCopy.Index);
+                () => YourCopy.Index, (palette, tribe, sex, value) => CustomizeSheet.Drawn(palette, tribe, sex, value));
             // Your copy is never one of our spawns, which Penumbra may tie to you too.
             YourCopy = new YourCopy(new YourCopyGame(Tracker, Collections, Spawns.Owns, () => objects.LocalPlayer?.Name.TextValue));
             // Before the look's game calls: a weapons setting written to an actor it hid is handed to it, and a clone of such an actor takes its
@@ -88,7 +88,8 @@ internal sealed class PoseSession : IDisposable
             // Made off; the override table turns them on while it holds an entry.
             AppearanceHooks = new AppearanceHooks(hooks, log);
             Appearances = new ActorAppearances(AppearanceGame, message => log.Warning(message), AppearanceHooks.Apply,
-                actor => Spawns.DropLook(actor.ObjectIndex, actor.Address), actor => Spawns.CarriesLook(actor.ObjectIndex, actor.Address), Spawns.FollowsSource);
+                (actor, edit) => Spawns.DropLook(actor.ObjectIndex, actor.Address, edit), actor => Spawns.CarriesLook(actor.ObjectIndex, actor.Address), Spawns.FollowsSource,
+                (actor, edit) => Spawns.ChangesColours(actor.ObjectIndex, actor.Address, edit), actor => Spawns.PutColoursBack(actor.ObjectIndex, actor.Address));
             RedrawHold = new RedrawHold(new RedrawHoldGame(Tracker, Transforms, Animations, fit, () => GPose.IsGPosing), () => Environment.TickCount64,
                 actor => SpawnSettled(actor) == false);
             Holds = new LookHolds(AppearanceGame, message => log.Warning(message));

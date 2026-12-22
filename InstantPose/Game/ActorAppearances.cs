@@ -129,19 +129,24 @@ internal sealed record LookRestore(LookActor Actor, string Path, LookFields Draw
 /// A set that changes anything on an actor <c>looked</c> says still carries that state redraws even where in place would do, so the drop
 /// comes first: in place, Glamourer puts the state's values back over the change (the recheck of ba99eae, check 3), and the copied look isn't
 /// in <c>DrawData</c>, which a drop in place would leave for the next redraw to draw; the redraw writes the whole drawn look there first.
+/// The drop keeps the colours of Glamourer's advanced customization the set doesn't ask to change (<see cref="LookColours"/>); a set that
+/// does change one of those redraws again (<c>recolours</c>), as Glamourer holds it too, and a revert puts them all back.
 /// An actor this code disabled is never left undrawn: an actor going, GPose's end and an unload enable it at once, and a wait past
 /// <see cref="MaxWaitFrames"/> enables it anyway. No plugin's state is read or written here (the drop above is the callback's); the only plugin call is Penumbra's redraw on unload.
 /// No game access: the offline tests compile this file. Framework thread only.
 /// </summary>
 /// <param name="overridesChanged">Hands the hooks each new snapshot of the override table (on while it holds an entry).</param>
-/// <param name="dropLook">Drops the Glamourer state Instant Pose put on the actor when it is our spawn; why it couldn't, or null.</param>
+/// <param name="dropLook">Drops the Glamourer state Instant Pose put on the actor when it is our spawn, but for the colours the edit leaves; why it couldn't, or null.</param>
 /// <param name="looked">Whether the actor is our spawn still carrying that state (what <paramref name="dropLook"/> would drop).</param>
 /// <param name="standIn">
 /// Whether the object at the index is a GPose Together stand-in following its source (<see cref="ActorSpawns.FollowsSource"/>): Glamourer
 /// takes it for the real player, so its hooks veto a game call on it or write the change into that player's state. The guard refuses it.
 /// </param>
+/// <param name="recolours">Whether the edit changes a colour a drop kept on the actor, our spawn.</param>
+/// <param name="coloursBack">Puts the colours sets on our spawn dropped since its first change back on; why it couldn't, or null.</param>
 internal sealed class ActorAppearances(IAppearanceGame game, Action<string>? warn = null, Action<LookOverride[]>? overridesChanged = null,
-    Func<LookActor, string?>? dropLook = null, Func<LookActor, bool>? looked = null, Func<int, bool>? standIn = null)
+    Func<LookActor, LookEdit, string?>? dropLook = null, Func<LookActor, bool>? looked = null, Func<int, bool>? standIn = null,
+    Func<LookActor, LookEdit, bool>? recolours = null, Func<LookActor, string?>? coloursBack = null)
 {
     /// <summary>Frames a disabled actor waits before <c>IsReadyToDraw</c> is asked (Brio's <c>dontStartFor: 2</c>).</summary>
     public const int MinDisabledFrames = 2;
@@ -285,8 +290,10 @@ internal sealed class ActorAppearances(IAppearanceGame game, Action<string>? war
         if ((asked & LookFields.HatHidden) != 0 && now.Data.HatHidden != fitted.HatHidden)
             changed |= LookFields.HatHidden;
         // A change on our spawn still carrying its copied Glamourer state redraws, so the redraw drops the state before the change is drawn.
+        var edit = new LookEdit(now.Drawn, fitted, asked);
         var dropping = changed != LookFields.None && looked?.Invoke(actor) == true;
-        var plan = LookPlanner.Plan(changed, now.Human, forceRedraw || dropping);
+        var recolouring = !dropping && changed != LookFields.None && recolours?.Invoke(actor, edit) == true;
+        var plan = LookPlanner.Plan(changed, now.Human, forceRedraw || dropping || recolouring);
         List<(int, bool)> gear = [];
         // Every part the table holds that this set asks for takes the set's value, changed or not (a full look's 0 or own gear over an NPC's,
         // the 2026-12-05 round's failure 3), so a later redraw never replays an older value than the one asked for.
@@ -297,7 +304,8 @@ internal sealed class ActorAppearances(IAppearanceGame game, Action<string>? war
         var refused = LookFields.None;
         var redraw = plan.Redraw;
         var path = forceRedraw && plan.RedrawCause == LookFields.None ? "redraw (asked for)"
-            : dropping && plan.RedrawCause == LookFields.None ? "redraw (drops the copied Glamourer look)" : redraw ? "redraw" : "in place";
+            : dropping && plan.RedrawCause == LookFields.None ? "redraw (drops the copied Glamourer look)"
+            : recolouring && plan.RedrawCause == LookFields.None ? "redraw (changes a colour set in Glamourer)" : redraw ? "redraw" : "in place";
         bool? updated = null;
         if (!redraw && (changed & LookFields.Customize) != 0)
         {
@@ -324,7 +332,7 @@ internal sealed class ActorAppearances(IAppearanceGame game, Action<string>? war
             // p7-map decision 2's fallback: the Glamourer state put on our spawn goes before the enable, or it is drawn over DrawData.
             // Asked before the drop, a forced redraw that changes nothing included: once it is gone, a put back aims DrawData at the drawn look.
             var carried = looked?.Invoke(actor) == true;
-            if (dropLook?.Invoke(actor) is { } kept)
+            if (dropLook?.Invoke(actor, edit) is { } kept)
                 warn?.Invoke($"Actor {objectIndex}: {kept}");
             else if (carried)
                 baseline.CopiedLookDropped = true;
@@ -364,7 +372,8 @@ internal sealed class ActorAppearances(IAppearanceGame game, Action<string>? war
     /// same index and address) is the tracked one there. Its override goes first, so a redraw rebuilds from <c>DrawData</c> as first read rather
     /// than replaying our values; then the put back's aims (<see cref="LookBaseline.Targets"/>) in place where the plan allows, else
     /// <c>DrawData</c> as first read and a redraw stepped like a set's; on our spawn whose copied Glamourer look a set dropped, <c>DrawData</c>
-    /// takes the drawn aim instead (<see cref="LookBaseline.CopiedLookDropped"/>). No sanitizer or file check: the look was the game's. The baseline is
+    /// takes the drawn aim instead (<see cref="LookBaseline.CopiedLookDropped"/>) and the Glamourer colours sets dropped go on again, before the
+    /// enable of a redraw. No sanitizer or file check: the look was the game's. The baseline is
     /// forgotten, so the next change takes a new first touch. The outcome, or why nothing was written.
     /// </summary>
     public (LookOutcome? Outcome, string? Problem) Revert(int objectIndex)
@@ -411,6 +420,8 @@ internal sealed class ActorAppearances(IAppearanceGame game, Action<string>? war
             if (dataChanged != LookFields.None)
                 game.WriteData(actor, data);
         }
+        if (coloursBack?.Invoke(actor) is { } lost)
+            warn?.Invoke($"Actor {objectIndex}: {lost}");
         if (changed == LookFields.None && dataChanged == LookFields.None)
             path = "nothing to revert";
         return (Last = new LookOutcome(actor, changed, LookFields.None, plan.RedrawCause, path, updated, gear, redraw), null);
