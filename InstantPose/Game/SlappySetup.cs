@@ -1,3 +1,4 @@
+using System.Numerics;
 using System.Text.Json;
 
 namespace InstantPose.Game;
@@ -35,6 +36,9 @@ internal sealed class SlappySetup(ISlappy slappy, Func<bool> inGPose, Func<long>
     private bool shown, adding, told;
     private Func<bool>? open;
     private SlappyRestore? restore;
+
+    // The link last lined up or nudged: the aligner's status is its alone.
+    private SlappyLink? aligned;
 
     /// <summary>Why the last add, preset or button did nothing; null when it worked.</summary>
     public string? Problem { get; private set; }
@@ -76,6 +80,7 @@ internal sealed class SlappySetup(ISlappy slappy, Func<bool> inGPose, Func<long>
     {
         shown = false;
         restore = null;
+        aligned = null;
         ours.Clear();
     }
 
@@ -98,6 +103,8 @@ internal sealed class SlappySetup(ISlappy slappy, Func<bool> inGPose, Func<long>
             shown = false;
         if (ours.Count > 0)
             ours.IntersectWith(Links.Select(Key));
+        if (aligned is { } link && !Links.Any(link.Same))
+            aligned = null;
         Tell();
         if (restore == null)
             return;
@@ -239,6 +246,27 @@ internal sealed class SlappySetup(ISlappy slappy, Func<bool> inGPose, Func<long>
 
     /// <summary>Whether the link can be lined up: Slappy knows both its ends.</summary>
     public bool Alignable(SlappyLink link) => Read<bool?>(("align", link.Doer, link.Other, link.Action), () => slappy.AlignPoints(link.Doer, link.Other, link.Action) != null) == true;
+
+    /// <summary>Starts lining the link up, unless one is under way.</summary>
+    public void Align(ISlappyAligner aligner, SlappyLink link)
+    {
+        if (aligner.Busy)
+            return;
+        aligned = link;
+        aligner.Align(link.Doer, link.Other, link.Action);
+    }
+
+    /// <summary>Nudges the link's doer or, with <paramref name="other"/>, its partner (<see cref="ISlappyAligner.Nudge"/>).</summary>
+    public void Nudge(ISlappyAligner aligner, SlappyLink link, bool other, Vector3 move, float yaw)
+    {
+        if (aligner.Busy)
+            return;
+        aligned = link;
+        aligner.Nudge(other ? link.Other : link.Doer, move, yaw);
+    }
+
+    /// <summary>What the aligner says of this link; null when it was another it last moved.</summary>
+    public string? AlignStatus(ISlappyAligner aligner, SlappyLink link) => aligned is { } last && last.Same(link) ? aligner.Status : null;
 
     // ---- Actors ----
 

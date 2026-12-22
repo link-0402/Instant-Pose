@@ -17,8 +17,8 @@ namespace InstantPose.Windows;
 /// here). The editor is Ktisis's light window (<c>Interface/Windows/Editors/LightWindow.cs</c>, GPL-3.0) with Brio's light editor's fields and
 /// ranges (<c>UI/Controls/Editors/LightEditor.cs</c>, GPL-3.0): every <c>Render.Light</c> field, the colour as plain HDR (Ktisis's, not Brio's
 /// <c>sqrt(colour / 6)</c>), only the fields the shape uses (<see cref="LightDefaults.Shown"/>). Since R1b it is four tabs (<see cref="TabNames"/>): the light's
-/// own fields and its texture, then the place and turn (degrees) with Move to camera (Brio's <c>LightLifetimeCapability.MoveToCamera</c>) and
-/// the bone link, then Shadows and Advanced (the flags no editor shows, effect unmeasured), then the presets. Every value is the game's, read each frame;
+/// own fields and its texture, then the place and turn (degrees) with Move to camera (Brio's <c>LightLifetimeCapability.MoveToCamera</c>), the
+/// place around an actor (<see cref="DrawAround"/>) and the bone link, then Shadows and Advanced (the flags no editor shows, effect unmeasured), then the presets. Every value is the game's, read each frame;
 /// a change writes that one field through <see cref="LightList"/>, once per frame it changes, as the World editor's sections do. Each row's reset
 /// puts the field back to a new light's value for its shape, or for a camera light back as GPose had it. Lights made go when GPose ends; the
 /// camera lights go back as found.
@@ -65,6 +65,11 @@ internal sealed class LightPanel(ITextureProvider textures, Action closeOnEscape
     private bool placeHeld;
     private Vector3 position, euler;
 
+    // Around an actor: the actor picked by its index (null: the GPose target, else you), and whether a light moved stays pointed at its head.
+    private int? aroundIndex;
+    private bool keepPointed;
+    private LightSetupActions? setups;
+
     // The light the editor draws this frame: what it is, its values as the game holds them, and its camera baseline's changed fields.
     private Pick editing;
     private LightValues live;
@@ -85,7 +90,7 @@ internal sealed class LightPanel(ITextureProvider textures, Action closeOnEscape
 
     /// <summary>
     /// The editor's tabs (R1b), which the main window's details draw over it: the light's own fields and texture; its place, turn, Move to
-    /// camera and bone link; its shadows and the advanced switches; the presets. A camera light has content on each (its place and turn, its
+    /// camera, place around an actor and bone link; its shadows and the advanced switches; the presets. A camera light has content on each (its place and turn, its
     /// shadows, and Save takes it as a preset), so every light shows all four.
     /// </summary>
     internal static readonly string[] TabNames = ["Light", "Transform", "Shadows", "Presets"];
@@ -125,7 +130,7 @@ internal sealed class LightPanel(ITextureProvider textures, Action closeOnEscape
             return;
         }
         if (picked is { } now)
-            DrawEditor(session, now, editor, tab);
+            DrawEditor(session, now, roster, editor, tab);
         else
             Ui.EmptyState(FontAwesomeIcon.Lightbulb, "No light picked", "Pick a light in the list, or add one with the + next to Lights.");
     }
@@ -348,9 +353,9 @@ internal sealed class LightPanel(ITextureProvider textures, Action closeOnEscape
 
     /// <summary>
     /// The picked light's fields on one tab: Light (its own fields, then for a light made its texture), Transform (the place and turn with Move
-    /// to camera, then for a light made its bone link), or Shadows (the shadow fields, then the advanced switches), each under its section header.
+    /// to camera, then for a light made its place around an actor and its bone link), or Shadows (the shadow fields, then the advanced switches), each under its section header.
     /// </summary>
-    private void DrawEditor(PoseSession session, Pick pick, PoseEditor? editor, int tab)
+    private void DrawEditor(PoseSession session, Pick pick, ActorRoster? roster, PoseEditor? editor, int tab)
     {
         var lights = session.Lights;
         var view = pick.Id is { } id ? lights.Find(id) : null;
@@ -377,6 +382,9 @@ internal sealed class LightPanel(ITextureProvider textures, Action closeOnEscape
         {
             case TransformTab:
                 DrawPlace(lights, pick);
+                // A camera light's place is relative to the camera, so it has none around an actor.
+                if (pick.Id != null && roster != null)
+                    DrawAround(session, roster, pick);
                 // A camera light is GPose's own: only a light made here goes on a bone.
                 if (pick.Id is { } made && BoneLinkRow.Draw(session, editor, BoneLinkTarget.Light(made)) is { } linkProblem)
                     problem = linkProblem;
@@ -562,7 +570,7 @@ internal sealed class LightPanel(ITextureProvider textures, Action closeOnEscape
                 taken |= ImGui.IsItemActive();
                 return changed;
             }))
-            Write(lights, live with { Position = position }, LightFields.Position);
+            WritePlace(lights, pick, live with { Position = position }, LightFields.Position);
         if (Row("Rotation", "Degrees about the world's X, Y and Z. Spot and flat lights shine along their own +Z.", LightFields.Rotation, lights, () =>
             {
                 var changed = ImGui.DragFloat3("##rotation", ref euler, .5f, 0, 0, "%.1f°");
@@ -574,6 +582,54 @@ internal sealed class LightPanel(ITextureProvider textures, Action closeOnEscape
         if (pick.Id is { } id && Ui.IconTextButton(FontAwesomeIcon.Video, "Move to camera", "Put the light at the camera, facing where the camera looks."))
             problem = heldBy(id) ?? lights.MoveToCamera(id);
     }
+
+    /// <summary>
+    /// A light made, by where it stands around an actor's head (<see cref="LightOrbit"/>): the actor (at first the GPose target, else you), then
+    /// the angle, height and distance, each keeping the other two and pointing the light at the head; and Keep pointed at actor, which does the
+    /// same for the gizmo and the Position fields (<see cref="WritePlace"/>). The head is read as it is now, never followed.
+    /// </summary>
+    private void DrawAround(PoseSession session, ActorRoster roster, Pick pick)
+    {
+        setups ??= new LightSetupActions(session, roster);
+        Ui.SectionHeader("Around an actor");
+        var rows = roster.Rows();
+        var actor = AroundActor();
+        var at = rows.FindIndex(row => row.Id == actor);
+        if (at < 0)
+        {
+            Ui.Hint("No actor to move it around yet.");
+            return;
+        }
+        Ui.Label("Actor", "The actor whose head the light moves around.");
+        var aim = Ui.Combo("##light-around-actor", ref at, [.. rows.Select(row => row.Shown)]);
+        if (aim)
+            aroundIndex = rows[at].Index;
+        if (setups.Head(rows[at].Id, out var why) is not { } head)
+        {
+            Ui.HintWrapped(why ?? "The actor's head can't be read right now.");
+            return;
+        }
+        var (angle, height, distance) = LightSetupMath.Around(live.Position, head.Head, head.Facing);
+        Ui.Label("Angle", "Moves the light around the actor, pointed at their head. 0° is in front of them.");
+        var changed = ImGui.SliderFloat("##light-around-angle", ref angle, -180, 180, "%.1f°", ImGuiSliderFlags.AlwaysClamp);
+        Ui.Label("Height", "Moves the light over or under the actor, pointed at their head. 0° is level with it.");
+        changed |= ImGui.SliderFloat("##light-around-height", ref height, -LightOrbit.MaxHeight, LightOrbit.MaxHeight, "%.1f°", ImGuiSliderFlags.AlwaysClamp);
+        Ui.Label("Distance", "Moves the light nearer to the actor's head or farther away, pointed at it.");
+        changed |= ImGui.DragFloat("##light-around-distance", ref distance, .01f, LightOrbit.MinDistance, 100, "%.2f m", ImGuiSliderFlags.AlwaysClamp);
+        if (changed)
+            Write(session.Lights, LightSetupMath.Orbit(live, head.Head, head.Facing, new LightOrbit(angle, height, distance)), LightFields.Position | LightFields.Rotation);
+        // Switched on, or another actor picked while it is on: pointed at once.
+        aim |= Ui.Checkbox("Keep pointed at actor##light-around-keep", ref keepPointed);
+        if (aim && keepPointed)
+            Write(session.Lights, LightSetupMath.PointAt(live, head.Head), LightFields.Rotation);
+        Ui.Tooltip("Points the light at the actor's head whenever you drag its gizmo or change its position.");
+    }
+
+    /// <summary>The actor lights are moved around: the one picked while it is there, else the GPose target, else you.</summary>
+    private ActorId? AroundActor() => (aroundIndex is { } index ? setups?.Subject(index).Actor : null) ?? setups?.Subject(null).Actor;
+
+    /// <summary>Whether a light moved by the gizmo is pointed at the actor, so the gizmo only moves it: a light made, with Keep pointed at actor on.</summary>
+    internal bool KeepsPointed(Pick pick) => keepPointed && pick.Id != null;
 
     /// <summary>The flags as checkboxes by readable names, beside each other while they fit, else a line each; a click flips that bit alone.</summary>
     private void Flags(LightList lights, CsLightFlags[] flags)
@@ -664,9 +720,16 @@ internal sealed class LightPanel(ITextureProvider textures, Action closeOnEscape
     private void Reset(LightList lights, LightFields field) =>
         problem = editing.Id is { } id ? heldBy(id) ?? lights.Reset(id, field) : lights.RestoreCamera(editing.Camera!.Value, field);
 
-    /// <summary>The overlay gizmo's place and turn written to the light, as the Place fields write them; a refusal shows as the editor's problem.</summary>
-    internal void WritePlace(LightList lights, Pick pick, LightValues values, LightFields fields) =>
+    /// <summary>
+    /// The overlay gizmo's place and turn, or the Position fields', written to the light; a refusal shows as the editor's problem. A move alone
+    /// also points the light at the actor's head with Keep pointed at actor on (<see cref="KeepsPointed"/>), while the head reads.
+    /// </summary>
+    internal void WritePlace(LightList lights, Pick pick, LightValues values, LightFields fields)
+    {
+        if (fields == LightFields.Position && KeepsPointed(pick) && AroundActor() is { } actor && setups!.Head(actor, out _) is { } head)
+            (values, fields) = (LightSetupMath.PointAt(values, head.Head), LightFields.Position | LightFields.Rotation);
         problem = pick.Id is { } id ? heldBy(id) ?? lights.Set(id, values, fields) : lights.SetCamera(pick.Camera!.Value, values, fields);
+    }
 
     /// <summary>One field written: to a light made, or to the camera light (which keeps its values as found first).</summary>
     private void Write(LightList lights, LightValues values, LightFields field) =>

@@ -146,6 +146,11 @@ internal sealed partial class BridgeTools
                 var index = Int(arguments, "index") ?? throw new ArgumentException("Give the index of the actor to move.");
                 return ActorReply(() => roster.MoveToCamera(index), $"Moved object {index} under the camera.");
             }
+            case "redraw":
+            {
+                var index = Int(arguments, "index") ?? throw new ArgumentException("Give the index of the actor to redraw.");
+                return ActorReply(() => roster.Redraw(index), $"Redrawing object {index}.");
+            }
             case "target_sync":
             {
                 var pickSets = arguments["pick_sets_target"] is JsonValue pickValue && pickValue.TryGetValue<bool>(out var pick) ? pick : (bool?)null;

@@ -33,10 +33,11 @@ internal static class GPoseIndices
     /// <summary>
     /// Brio's attach rules (<c>EntityActorManager.AttachActor</c>): a character, not an ornament (an ornament
     /// is read as its owner's slot), inside the range; at <see cref="Special"/> only a player character. Brio also refuses 0, which the range
-    /// leaves out.
+    /// leaves out. Ours besides: one without a name is another plugin's prop on a character object (Slappy &amp; Grabby's leashes and fluids), not
+    /// an actor. GPose's copies and every plugin's spawns have a name; a mount or minion may have none, and is tracked all the same.
     /// </summary>
-    public static bool ShouldTrack(int index, bool isCharacter, bool isOrnament, bool isPlayer) =>
-        isCharacter && !isOrnament && InRange(index) && (index != Special || isPlayer);
+    public static bool ShouldTrack(int index, bool isCharacter, bool isOrnament, bool isPlayer, bool isNamed = true, bool isMountOrMinion = false) =>
+        isCharacter && !isOrnament && InRange(index) && (index != Special || isPlayer) && (isNamed || isMountOrMinion);
 
     /// <summary>
     /// The number "Actor N" gives a GPose index, as the target window counts: 201 is Actor 1, so a name saved before 200 was tracked keeps its

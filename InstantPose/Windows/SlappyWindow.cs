@@ -218,7 +218,7 @@ internal sealed unsafe class SlappyWindow : ToolWindow
             // An align under way keeps its Cancel, whatever Slappy can read this frame.
             var alignable = setup.Alignable(row.Link) || session.SlappyAligner.Busy;
             if (alignable)
-                DrawAlign(session.SlappyAligner, row.Link);
+                DrawAlign(setup, session.SlappyAligner, row.Link);
             var fields = setup.OptionFields(row.Link);
             var values = setup.Options(row.Link);
             if (fields.Count > 0 && values.Count > 0)
@@ -229,7 +229,7 @@ internal sealed unsafe class SlappyWindow : ToolWindow
         ImGui.Unindent();
     }
 
-    private void DrawAlign(ISlappyAligner aligner, SlappyLink link)
+    private void DrawAlign(SlappySetup setup, ISlappyAligner aligner, SlappyLink link)
     {
         if (aligner.Busy)
         {
@@ -237,8 +237,8 @@ internal sealed unsafe class SlappyWindow : ToolWindow
                 aligner.Cancel();
         }
         else if (Ui.IconTextButton(FontAwesomeIcon.Magnet, "Align", "Move the actors so the link's ends meet."))
-            aligner.Align(link.Doer, link.Other, link.Action);
-        if (aligner.Status is { } status)
+            setup.Align(aligner, link);
+        if (setup.AlignStatus(aligner, link) is { } status)
             Ui.HintWrapped(status);
 
         var who = nudgeOther ? 1 : 0;
@@ -246,11 +246,10 @@ internal sealed unsafe class SlappyWindow : ToolWindow
             nudgeOther = who == 1;
         Ui.LabeledCombo("Step", "##nudge-step", ref step, StepNames);
         var (metres, degrees) = Steps[Math.Clamp(step, 0, Steps.Length - 1)];
-        var actor = nudgeOther ? link.Other : link.Doer;
         void Button(string id, FontAwesomeIcon icon, string tip, Vector3 move, float turn = 0)
         {
             if (Ui.IconButton(id, icon, tip))
-                aligner.Nudge(actor, move * metres, turn * degrees * MathF.PI / 180);
+                setup.Nudge(aligner, link, nudgeOther, move * metres, turn * degrees * MathF.PI / 180);
         }
         // In the actor's own frame: x to its left, z the way it faces.
         Button("nudge-left", FontAwesomeIcon.ArrowLeft, "To its left", Vector3.UnitX);
@@ -282,7 +281,7 @@ internal sealed unsafe class SlappyWindow : ToolWindow
         }
     }
 
-    /// <summary>The settings, each changed alone.</summary>
+    /// <summary>The settings, each changed alone: its label on its own line, as Slappy's are longer than the label column, over a control as wide as the window.</summary>
     private static void DrawFields(IEnumerable<SlappyField> fields, IReadOnlyDictionary<string, JsonElement> values, Action<string> set)
     {
         foreach (var field in fields)
@@ -293,16 +292,18 @@ internal sealed unsafe class SlappyWindow : ToolWindow
             {
                 case SlappyFieldType.Bool:
                     var on = value != 0;
-                    if (Ui.Checkbox($"{field.Label}##value", ref on))
+                    if (DrawCheckbox(field.Label, ref on))
                         set(SlappyFields.Change(field, on ? 1 : 0, values));
                     break;
                 case SlappyFieldType.Choice:
                     var place = SlappyFields.Place(field, value);
-                    if (Ui.LabeledCombo(field.Label, "##value", ref place, field.Choices) && place >= 0)
+                    Wrapped(field.Label);
+                    ImGui.SetNextItemWidth(-1);
+                    if (Ui.Combo("##value", ref place, field.Choices) && place >= 0)
                         set(SlappyFields.Change(field, place, values));
                     break;
                 default:
-                    Ui.Label(field.Label);
+                    Wrapped(field.Label);
                     ImGui.SetNextItemWidth(-1);
                     if (Ui.Slider("##value", ref value, field.Min, field.Max, field.Format))
                         set(SlappyFields.Change(field, SlappyFields.Snap(field, value), values));
@@ -310,6 +311,26 @@ internal sealed unsafe class SlappyWindow : ToolWindow
             }
             ImGui.PopID();
         }
+    }
+
+    /// <summary>A checkbox whose label wraps beside it, a click on it counting too.</summary>
+    private static bool DrawCheckbox(string label, ref bool on)
+    {
+        var changed = Ui.Checkbox("##value", ref on);
+        ImGui.SameLine();
+        ImGui.AlignTextToFramePadding();
+        Wrapped(label);
+        if (!ImGui.IsItemClicked())
+            return changed;
+        on = !on;
+        return true;
+    }
+
+    private static void Wrapped(string text)
+    {
+        ImGui.PushTextWrapPos(0);
+        ImGui.TextUnformatted(text);
+        ImGui.PopTextWrapPos();
     }
 
     // ---- Actors ----

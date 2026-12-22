@@ -85,6 +85,9 @@ public enum HotkeyAction
 
     /// <summary>Takes a plain photo (<c>StillKeys.TakePhoto</c>): read on the framework tick (<see cref="Hotkeys.PhotoListens"/>), unbound by default.</summary>
     TakePhoto,
+
+    /// <summary>Redraws the picked actors, or the posed one, in place and in their pose (<c>ActorRoster.RedrawPicked</c>): unbound by default.</summary>
+    RedrawActors,
 }
 
 /// <summary>
@@ -410,6 +413,7 @@ internal static class Hotkeys
         HotkeyAction.CutsceneStop => "Cutscene: stop",
         HotkeyAction.ToggleGuides => "Toggle guides",
         HotkeyAction.TakePhoto => "Take a photo",
+        HotkeyAction.RedrawActors => "Redraw actors",
         _ => action.ToString(),
     };
 

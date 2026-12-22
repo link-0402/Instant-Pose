@@ -79,7 +79,12 @@ internal static class GroupPoseScenarios
         var weights = new float[ExpressionData.Ids.Length];
         weights[0] = 0.25f;
         weights[^1] = 1;
-        return ExpressionWeights.Of(MiqoF, 3, weights)!;
+        // With a named expression worn under the sliders.
+        var face = NamedFaceCatalog.Load().Faces[0];
+        return ExpressionWeights.Of(MiqoF, 3, weights)! with
+        {
+            Worn = new WornFace(face, null, false, 1.25f) { Bones = face.Bones.ToImmutableSortedDictionary(bone => bone.Key, bone => new WornBone(WornFaces.At(bone.Value, 1.25f)), StringComparer.Ordinal) },
+        };
     }
 
     private static GroupStand Stand(Random random, float tilt = 0) => new(

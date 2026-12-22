@@ -19,7 +19,7 @@ internal sealed class ActorPanel
     private static readonly string[] GazeModeTips = ["No gaze: the game's pose.", "Follow the camera.", "Look at a point in the world.", "Look at another actor."];
 
     private readonly PosingWindow posing;
-    private readonly ExpressionPanel expressions = new();
+    private readonly ExpressionPanel expressions;
 
     // The actor's model fields: where the game has it while none is taken, held while one is.
     private Vector3 actorPosition;
@@ -41,7 +41,11 @@ internal sealed class ActorPanel
     private (string Search, bool VfxOnly, int Rows)? statusFoundFor;
     private StatusEntry[] statusFound = [];
 
-    public ActorPanel(PosingWindow posing) => this.posing = posing;
+    public ActorPanel(PosingWindow posing)
+    {
+        this.posing = posing;
+        expressions = new ExpressionPanel(posing.CloseOnEscape);
+    }
 
     private PlaceGizmos Places => posing.Places;
 

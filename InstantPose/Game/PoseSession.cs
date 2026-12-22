@@ -53,9 +53,10 @@ internal sealed class PoseSession : IDisposable
             Physics = new PhysicsFreeze(PhysicsCode.Find(scanner), message => log.Information(message), message => log.Warning(message));
             Models = new ModelTransformService(Tracker, objects, Transforms, () => GPose.IsGPosing, hooks, log);
             Spawner = new ActorSpawner(Tracker, objects, () => GPose.IsGPosing, () => YourCopy.Index, hooks, log);
-            Collections = new PenumbraCollections(pluginInterface, log);
+            Collections = new PenumbraCollections(pluginInterface, log, index => Tracker.Find(index) != null);
             Surfaces = new BodySurfaces(pluginInterface, framework, data, Tracker, Writer, Collections, log);
-            Animations = new AnimationPlayer(Tracker, () => GPose.IsGPosing, new AnimationFit(data, Collections, log), log);
+            var fit = new AnimationFit(data, Collections, log);
+            Animations = new AnimationPlayer(Tracker, () => GPose.IsGPosing, fit, log);
             // A spawn about to be deleted plays nothing more: its playback is forgotten before the game frees it.
             Spawner.BeforeDelete = Animations.ActorGone;
             Slappy = new SlappyIpc(pluginInterface, log);
@@ -88,6 +89,8 @@ internal sealed class PoseSession : IDisposable
             AppearanceHooks = new AppearanceHooks(hooks, log);
             Appearances = new ActorAppearances(AppearanceGame, message => log.Warning(message), AppearanceHooks.Apply,
                 actor => Spawns.DropLook(actor.ObjectIndex, actor.Address), actor => Spawns.CarriesLook(actor.ObjectIndex, actor.Address), Spawns.FollowsSource);
+            RedrawHold = new RedrawHold(new RedrawHoldGame(Tracker, Transforms, Animations, fit, () => GPose.IsGPosing), () => Environment.TickCount64,
+                actor => SpawnSettled(actor) == false);
             Holds = new LookHolds(AppearanceGame, message => log.Warning(message));
             Charas = new CharaApplies(Appearances, Holds, SpawnSettled, message => log.Warning(message),
                 (actor, note) => Spawns.AddNote(actor.ObjectIndex, actor.Address, note));
@@ -140,6 +143,7 @@ internal sealed class PoseSession : IDisposable
             CameraPresets = new CameraPresetStore(pluginInterface.GetPluginConfigDirectory(), message => log.Warning(message));
             LightPresets = new LightPresetStore(pluginInterface.GetPluginConfigDirectory(), message => log.Warning(message));
             LightSetups = new LightSetupStore(pluginInterface.GetPluginConfigDirectory(), message => log.Warning(message));
+            SavedFaces = new SavedFaceStore(pluginInterface.GetPluginConfigDirectory(), message => log.Warning(message));
             BuiltInLightSetups = LoadLightSetups(log);
             LightGroups = new LightSetupGroups(Lights, Tree);
             // The baseline lets the hooks go before it writes anything back; the copy detour hands it the game's fresh section values.
@@ -263,6 +267,11 @@ internal sealed class PoseSession : IDisposable
         }
     }
 
+    private NamedFaceCatalog? builtInFaces;
+
+    /// <summary>The built-in named expressions, read from the plugin on first use; empty with why when they can't be read.</summary>
+    public NamedFaceCatalog BuiltInFaces => builtInFaces ??= NamedFaceCatalog.Load();
+
     /// <summary>Undo and redo per actor: bone edits, model transforms and expression weights. Framework thread only.</summary>
     public PoseHistory History { get; }
 
@@ -327,6 +336,9 @@ internal sealed class PoseSession : IDisposable
 
     /// <summary>The looks Instant Pose changed on GPose actors (200 on), with their redraws, first-touch baselines and override table. Framework thread only.</summary>
     public ActorAppearances Appearances { get; } = null!;
+
+    /// <summary>Keeps each actor's place and pose over any redraw.</summary>
+    public RedrawHold RedrawHold { get; } = null!;
 
     /// <summary>The tints, wetness and shader colours Instant Pose holds on GPose actors (200 on), written again every tick while set. Framework thread only.</summary>
     public LookHolds Holds { get; } = null!;
@@ -407,6 +419,9 @@ internal sealed class PoseSession : IDisposable
 
     /// <summary>The built-in lighting setups, read once from the embedded file (empty when it can't be read).</summary>
     public LightSetupCatalog BuiltInLightSetups { get; } = null!;
+
+    /// <summary>Your saved expressions, kept in their own file. Framework thread only.</summary>
+    public SavedFaceStore SavedFaces { get; } = null!;
 
     /// <summary>The Lights folders with a centre (placed lighting setups), for this GPose session: dropped with their folder. Framework thread only.</summary>
     public LightSetupGroups LightGroups { get; } = null!;
@@ -716,8 +731,15 @@ internal sealed class PoseSession : IDisposable
     /// <summary>Runs in the <c>UpdateBonePhysics</c> detour after the game's function, inside its try.</summary>
     private void AfterBonePhysics()
     {
-        if (GPose.IsGPosing)
-            Writer.Write();
+        if (!GPose.IsGPosing)
+            return;
+        if (Environment.CurrentManagedThreadId == HookStatus.FrameworkThreadId)
+        {
+            // Before the bones: what follows a bone reads the body's place.
+            RedrawHold.StepLate();
+            Models.Late();
+        }
+        Writer.Write();
     }
 
     private void OnUpdate(IFramework _)
@@ -801,6 +823,8 @@ internal sealed class PoseSession : IDisposable
             WorldVoid.Tick(framework.UpdateDelta.TotalSeconds);
             // After the tracker and the looks, before the model transforms are written: the line-up's next pass goes on in this frame.
             (SlappyAligner as SlappyAlign)?.Step();
+            // After every redraw's step and the animations' own replay, before the model transforms: a body that came back gets its place and pose.
+            RedrawHold.Step();
             Models.Tick();
             var dt = (float)Math.Max(0.0, framework.UpdateDelta.TotalSeconds);
             Still.Tick();
@@ -1176,6 +1200,7 @@ internal sealed class PoseSession : IDisposable
         Links.ActorGone(objectIndex);
         // Its look's baseline is forgotten; a redraw that disabled it enables it now if it is still there (GPose's end drops every actor).
         Appearances.ActorGone(objectIndex);
+        RedrawHold.Forget(objectIndex);
         Holds.ActorGone(objectIndex);
         Charas.ActorGone(objectIndex);
         Mcdf.ActorGone(objectIndex);

@@ -1,3 +1,4 @@
+using System.Numerics;
 using Dalamud.Hooking;
 using Dalamud.Plugin.Services;
 using FFXIVClientStructs.FFXIV.Client.Game.Character;
@@ -26,8 +27,8 @@ internal sealed unsafe class ModelTransformService : IDisposable
     private readonly IPluginLog log;
     private readonly Hook<GameObject.Delegates.SetPosition>? setPositionHook;
 
-    // Where each override was last written: the character and its body draw object, as identities.
-    private readonly Dictionary<int, (nint Address, nint DrawObject)> written = [];
+    // Where each override was last written: the character and its body draw object, as identities, and where the game had the character itself.
+    private readonly Dictionary<int, (nint Address, nint DrawObject, Vector3 Position, float Rotation)> written = [];
 
     public ModelTransformService(ActorTracker tracker, IObjectTable objects, ActorTransforms store, Func<bool> gposing, HookFactory hooks, IPluginLog log)
     {
@@ -60,7 +61,7 @@ internal sealed unsafe class ModelTransformService : IDisposable
         var body = Body(actor, out var character);
         if (body == null || !store.Set(actor.ObjectIndex, ReadFrom(body), value))
             return false;
-        Write(actor.ObjectIndex, (nint)character, body, store.Get(actor.ObjectIndex)!.Value.Value);
+        Write(actor.ObjectIndex, character, body, store.Get(actor.ObjectIndex)!.Value.Value);
         return true;
     }
 
@@ -83,16 +84,58 @@ internal sealed unsafe class ModelTransformService : IDisposable
             if (body == null)
                 continue;
             if (written.TryGetValue(objectIndex, out var last) && last.DrawObject != (nint)body)
-                store.Reoriginate(objectIndex, ReadFrom(body));
+            {
+                // A character that hasn't moved keeps its original's place: the new body may stand without its draw offset yet.
+                var fresh = ReadFrom(body);
+                store.Reoriginate(objectIndex, last.Address == (nint)character && last.Position == (Vector3)character->GameObject.Position &&
+                    last.Rotation == character->GameObject.Rotation
+                    ? store.Get(objectIndex)!.Value.Original with { Scale = fresh.Scale }
+                    : fresh);
+            }
             var value = store.Get(objectIndex)!.Value.Value;
             if (ReadFrom(body) != value)
             {
-                Write(objectIndex, (nint)character, body, value);
+                Write(objectIndex, character, body, value);
                 Reapplied++;
             }
             else
-                written[objectIndex] = ((nint)character, (nint)body);
+                written[objectIndex] = At(character, body);
         }
+    }
+
+    /// <summary>
+    /// Every frame after the game's own update, before it is rendered: an override the game took off in this frame goes back on, as it does in the frame it
+    /// shows a redrawn body (one frame at the original place, measured). Only on a body <see cref="Tick"/> has seen, which keeps the originals.
+    /// </summary>
+    public void Late()
+    {
+        if (!gposing() || store.Count == 0)
+            return;
+        foreach (var objectIndex in store.Actors)
+        {
+            var actor = tracker.Find(objectIndex);
+            var body = actor != null ? Body(actor, out _) : null;
+            if (body == null || !written.TryGetValue(objectIndex, out var last) || last.DrawObject != (nint)body)
+                continue;
+            var value = store.Get(objectIndex)!.Value.Value;
+            if (ReadFrom(body) == value)
+                continue;
+            (body->DrawObject.Object.Position, body->DrawObject.Object.Rotation, body->DrawObject.Object.Scale) = (value.Position, value.Rotation, value.Scale);
+            CarrySkeleton(body);
+            Reapplied++;
+        }
+    }
+
+    /// <summary>
+    /// The body's place on the skeleton the game renders it from; the game copies it there itself, but earlier in the frame than <see cref="Late"/>. Not the
+    /// size: the skeleton's has the character's height in it.
+    /// </summary>
+    public static void CarrySkeleton(CharacterBase* body)
+    {
+        if (body->Skeleton == null)
+            return;
+        var place = &body->DrawObject.Object;
+        (body->Skeleton->Transform.Position, body->Skeleton->Transform.Rotation) = (place->Position, place->Rotation);
     }
 
     /// <summary>Takes every override away and writes the originals back now, as when GPose ends or the plugin unloads.</summary>
@@ -127,13 +170,16 @@ internal sealed unsafe class ModelTransformService : IDisposable
         return new ActorTransform(place->Position, place->Rotation, place->Scale);
     }
 
-    private void Write(int objectIndex, nint character, CharacterBase* body, ActorTransform value)
+    private static (nint, nint, Vector3, float) At(Character* character, CharacterBase* body) =>
+        ((nint)character, (nint)body, character->GameObject.Position, character->GameObject.Rotation);
+
+    private void Write(int objectIndex, Character* character, CharacterBase* body, ActorTransform value)
     {
         var place = &body->DrawObject.Object;
         place->Position = value.Position;
         place->Rotation = value.Rotation;
         place->Scale = value.Scale;
-        written[objectIndex] = (character, (nint)body);
+        written[objectIndex] = At(character, body);
     }
 
     /// <summary>Writes an original back to the object and draw object it was taken from, when both are still there.</summary>
@@ -168,7 +214,7 @@ internal sealed unsafe class ModelTransformService : IDisposable
                     var body = Body(actor, out var character);
                     if (body != null)
                     {
-                        Write(actor.ObjectIndex, (nint)character, body, pose.Value);
+                        Write(actor.ObjectIndex, character, body, pose.Value);
                         overridden = true;
                     }
                     break;

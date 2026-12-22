@@ -11,6 +11,7 @@ internal static class TrackingScenarios
     {
         Scenarios.Run(IndexRange);
         Scenarios.Run(AttachRules);
+        Scenarios.Run(NamelessObjects);
         Scenarios.Run(FirstRead);
         Scenarios.Run(SamePartial);
         Scenarios.Run(ChangedPartial);
@@ -37,6 +38,18 @@ internal static class TrackingScenarios
         Assertions.Check(!GPoseIndices.ShouldTrack(202, isCharacter: false, isOrnament: false, isPlayer: false), "a non-character is not");
         Assertions.Check(!GPoseIndices.ShouldTrack(202, isCharacter: true, isOrnament: true, isPlayer: false), "an ornament is not");
         Assertions.Check(!GPoseIndices.ShouldTrack(12, true, false, true), "an overworld character is not");
+    }
+
+    /// <summary>Another plugin's props on character objects have no name: they are no actors. A mount or minion may have none either.</summary>
+    static void NamelessObjects()
+    {
+        Assertions.Check(!GPoseIndices.ShouldTrack(210, isCharacter: true, isOrnament: false, isPlayer: true, isNamed: false), "a nameless player character at 210 (a prop of Slappy's) is not tracked");
+        Assertions.Check(!GPoseIndices.ShouldTrack(214, isCharacter: true, isOrnament: false, isPlayer: false, isNamed: false), "a nameless character of another kind isn't either");
+        Assertions.Check(!GPoseIndices.ShouldTrack(200, isCharacter: true, isOrnament: false, isPlayer: true, isNamed: false), "nor one at 200");
+        Assertions.Check(GPoseIndices.ShouldTrack(210, isCharacter: true, isOrnament: false, isPlayer: true, isNamed: true), "a named one there is");
+        Assertions.Check(GPoseIndices.ShouldTrack(202, isCharacter: true, isOrnament: false, isPlayer: false, isNamed: false, isMountOrMinion: true), "a nameless mount or minion is");
+        Assertions.Check(!GPoseIndices.ShouldTrack(440, true, false, false, isNamed: false, isMountOrMinion: true) && !GPoseIndices.ShouldTrack(202, true, true, false, isNamed: true, isMountOrMinion: true),
+            "the other rules hold for those too");
     }
 
     static void FirstRead()

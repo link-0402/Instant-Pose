@@ -77,12 +77,12 @@ internal enum LookExit
 }
 
 /// <summary>A redraw under way: the actor disabled and waiting for <c>IsReadyToDraw</c>, then enabled and waiting for its new draw object.</summary>
-internal sealed class LookRedraw(LookActor actor, ActorLook target)
+internal sealed class LookRedraw(LookActor actor, ActorLook? target)
 {
     public LookActor Actor { get; } = actor;
 
-    /// <summary>The look the redraw draws; its toggles are set again once the new draw object is there, where they read otherwise.</summary>
-    public ActorLook Target { get; } = target;
+    /// <summary>The look the redraw draws; its toggles are set again once the new draw object is there, where they read otherwise. Null: none are.</summary>
+    public ActorLook? Target { get; } = target;
 
     /// <summary>Whether <c>EnableDraw</c> was called.</summary>
     public bool Enabled { get; set; }
@@ -151,6 +151,8 @@ internal sealed class ActorAppearances(IAppearanceGame game, Action<string>? war
 
     /// <summary>Frames after a hat was hidden here in which its slot may still name it: the empty head loads first.</summary>
     public const int HatFrames = 60;
+
+    public const string AlreadyRedrawing = "The actor is already redrawing.";
 
     public const string NotGPosing = "Look changes only work in GPose.";
 
@@ -339,6 +341,25 @@ internal sealed class ActorAppearances(IAppearanceGame game, Action<string>? war
     }
 
     /// <summary>
+    /// Draws the actor again with nothing changed (the actor list's Redraw): no look is written, so <c>DrawData</c>, a plugin's state and our
+    /// overrides are drawn as at any redraw, and stepped like a set's. No toggle is set after it either, so a stand-in or another member's spawn is
+    /// taken too. Why not, or null.
+    /// </summary>
+    public string? Redraw(int objectIndex)
+    {
+        var (resolved, problem) = ResolveRead(objectIndex);
+        if (resolved is not { } actor)
+            return problem;
+        if (redraws.ContainsKey(objectIndex))
+            return AlreadyRedrawing;
+        if (!game.HasDrawObject(actor))
+            return "The actor isn't drawn right now.";
+        game.DisableDraw(actor);
+        redraws[objectIndex] = new LookRedraw(actor, null);
+        return null;
+    }
+
+    /// <summary>
     /// The Appearance window's revert (p7-map section 5): the actor back to its first-touch look, in GPose, only while the baseline's actor (the
     /// same index and address) is the tracked one there. Its override goes first, so a redraw rebuilds from <c>DrawData</c> as first read rather
     /// than replaying our values; then the put back's aims (<see cref="LookBaseline.Targets"/>) in place where the plan allows, else
@@ -449,8 +470,8 @@ internal sealed class ActorAppearances(IAppearanceGame game, Action<string>? war
                 redraws.Remove(actor.ObjectIndex);
                 continue;
             }
-            if (game.Read(actor) is { } read)
-                Apply(actor, redraw.Target, read.Drawn.Diff(redraw.Target) & LookFields.Toggles);
+            if (redraw.Target is { } target && game.Read(actor) is { } read)
+                Apply(actor, target, read.Drawn.Diff(target) & LookFields.Toggles);
             redraws.Remove(actor.ObjectIndex);
             RedrawsDone++;
         }

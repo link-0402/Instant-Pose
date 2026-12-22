@@ -43,6 +43,9 @@ internal sealed unsafe partial class AnimationPlayer
             session.Plays)
         : null;
 
+    /// <summary>Whether a redraw's replay isn't done: the clips are held back, or the overlay waits for the tick after its body clip.</summary>
+    public bool Starting(ActorPose actor) => Find(actor) is { } session && (session.Released || session.PendingOverlay != null);
+
     /// <summary>
     /// The body clip's (or the overlay's) time now; null while it isn't there to read (a play's controls not come yet, which a restart's old
     /// round would stand in for, a redraw, no clip).

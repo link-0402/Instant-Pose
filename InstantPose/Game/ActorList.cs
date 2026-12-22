@@ -31,6 +31,7 @@ internal enum ActorAction
     MoveToCamera,
     Clone,
     Delete,
+    Redraw,
 }
 
 /// <summary>

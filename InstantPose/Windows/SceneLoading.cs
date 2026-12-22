@@ -104,7 +104,7 @@ internal sealed class SceneLoading : ISceneLoadGame, IDisposable
     public bool Redrawing(ActorId actor)
     {
         var index = actor.ObjectIndex;
-        return !Tracked(actor) || session.Links.RedrawPending(index) || session.Appearances.Redrawing(index) != null || session.Charas.Waiting(index) ||
+        return !Tracked(actor) || session.Links.RedrawPending(index) || session.Appearances.Redrawing(index) != null || session.RedrawHold.Restoring(index) || session.Charas.Waiting(index) ||
                session.Actions.Place(index) == null;
     }
 

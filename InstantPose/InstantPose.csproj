@@ -37,7 +37,7 @@
         <Content Include="$(PkgMicrosoft_ML_OnnxRuntime)\ThirdPartyNotices.txt" Link="OnnxRuntime-ThirdPartyNotices.txt" CopyToOutputDirectory="PreserveNewest" Visible="false" />
     </ItemGroup>
     <ItemGroup>
-        <!-- The bone map's pictures (Brio's and Instant Edit's, see THIRD-PARTY-NOTICES.md), Brio's bone categories, its A-pose and T-pose, Anamnesis's prop list as Brio ships it, Brio's festival list, Ktisis's light texture list and the built-in lighting setups. -->
+        <!-- The bone map's pictures (Brio's and Instant Edit's, see THIRD-PARTY-NOTICES.md), Brio's bone categories, its A-pose and T-pose, Anamnesis's prop list as Brio ships it, Brio's festival list, Ktisis's light texture list, the named expressions (scripts/make_named_faces.py) and the built-in lighting setups. -->
         <EmbeddedResource Include="Resources\Pose\*.png" LogicalName="InstantPose.Pose.%(Filename)%(Extension)" />
         <EmbeddedResource Include="Resources\Data\BoneCategories.json" LogicalName="InstantPose.Data.BoneCategories.json" />
         <EmbeddedResource Include="Resources\Data\BrioAPose.pose" LogicalName="InstantPose.Data.BrioAPose.pose" />
@@ -47,6 +47,7 @@
         <EmbeddedResource Include="Resources\Data\EnvironmentPresets.json" LogicalName="InstantPose.Data.EnvironmentPresets.json" />
         <EmbeddedResource Include="Resources\Data\gobos.csv" LogicalName="InstantPose.Data.gobos.csv" />
         <EmbeddedResource Include="Resources\Data\Expressions.bin" LogicalName="InstantPose.Data.Expressions.bin" />
+        <EmbeddedResource Include="Resources\Data\NamedFaces.json" LogicalName="InstantPose.Data.NamedFaces.json" />
         <EmbeddedResource Include="Resources\Data\LightSetups.json" LogicalName="InstantPose.Data.LightSetups.json" />
         <!-- The stages, one duty scene per file (Game/StageCatalog.cs). -->
         <EmbeddedResource Include="Resources\Data\Stages\*.json" Exclude="Resources\Data\Stages\exclude.json" LogicalName="InstantPose.Data.Stages.%(Filename)%(Extension)" />

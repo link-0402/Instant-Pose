@@ -234,6 +234,20 @@ internal sealed class PoseGestures(EditStore store, PoseHistory history, PoseCap
     }
 
     /// <summary>
+    /// An update that gives the partial's offsets themselves: <paramref name="change"/> gets the newest base pose and the offsets the gesture began
+    /// with (by bone index, neither to be written to) and returns the ones to store, taken as they are, unconverted, so a bone given its old
+    /// offset has it bit for bit (a named expression, <see cref="WornFaces"/>). False, changing nothing, as for the other updates.
+    /// </summary>
+    public bool UpdateOffsets(PartialKey key, Func<MotionTransform[], BoneOffset[], BoneOffset[]?> change)
+    {
+        if ((Group?.Member(key) ?? (Active?.Key == key ? Active : null)) is not { } gesture || captures.Latest(key) is not { } capture ||
+            capture.Partial != gesture.Partial || change(capture.Base, gesture.StartOffsets) is not { } offsets || offsets.Length != capture.Base.Length)
+            return false;
+        return Store(gesture, capture, OffsetConverter.Placed(gesture.Partial, capture.Base, gesture.StartOffsets),
+            OffsetConverter.Placed(gesture.Partial, capture.Base, offsets), offsets, true);
+    }
+
+    /// <summary>
     /// Gives each of one actor's partials the target <paramref name="target"/> builds (handed the key, the partial and the pose to build on, a fresh
     /// copy, as an update of a group member is) in one go, outside the gesture slots, leaving no undo step (another player's pose applied, GPose
     /// Together): a gesture or a group open on another actor goes on untouched, a preview included, which isn't asked to make way (<see cref="Yield"/>).
@@ -309,7 +323,12 @@ internal sealed class PoseGestures(EditStore store, PoseHistory history, PoseCap
             if (target[b] == pose[b] && (parent < 0 || kept[parent].HasValue))
                 kept[b] = gesture.StartOffsets[b];
         }
-        var offsets = OffsetConverter.ToOffsets(gesture.Partial, capture.Base, target, kept);
+        return Store(gesture, capture, pose, target, OffsetConverter.ToOffsets(gesture.Partial, capture.Base, target, kept), raise);
+    }
+
+    /// <summary>The end of every update: the partial's edits become <paramref name="offsets"/>. False, changing nothing, when the store refuses them.</summary>
+    private bool Store(PoseGesture gesture, PoseCapture capture, MotionTransform[] pose, MotionTransform[] target, BoneOffset[] offsets, bool raise)
+    {
         var named = new List<(string Bone, BoneOffset Offset)>();
         for (var b = 0; b < offsets.Length; b++)
             if (!offsets[b].IsIdentity)

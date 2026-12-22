@@ -161,6 +161,9 @@ public sealed class Configuration : IPluginConfiguration
     /// </summary>
     public bool HidePlayerNames { get; set; }
 
+    /// <summary>The favourite named expressions, by id (<see cref="Posing.NamedFace.Id"/>).</summary>
+    public HashSet<string> FaceFavourites { get; set; } = [];
+
     /// <summary>The prop catalog's favourites, as packed model ids (<see cref="Game.PropModel.Value"/>), at most <see cref="Game.PropCatalog.MaxFavourites"/> (Brio's catalog favourites).</summary>
     public List<ulong> PropFavourites { get; set; } = [];
 

@@ -19,6 +19,7 @@ internal static class SlappySetupScenarios
         Scenarios.Run(Schemas);
         Scenarios.Run(ActorStates);
         Scenarios.Run(Timing);
+        Scenarios.Run(AlignStatusIsTheLinks);
         Scenarios.Run(VersionOne);
         Scenarios.Run(LinksWithAChildGo);
         Scenarios.Run(SceneRoundTrip);
@@ -284,6 +285,53 @@ internal static class SlappySetupScenarios
         old.Tick();
         old.Setup.Close();
         Assertions.Require(old.Slappy.Timing.Count == 0, "slappy timing: never asked of IPC v1");
+    }
+
+    private sealed class FakeAligner : ISlappyAligner
+    {
+        public readonly List<string> Calls = [];
+        public bool Busy { get; set; }
+        public string? Status { get; set; }
+
+        public void Align(int doer, int other, int action) => Said($"align {doer} {other} {action}", "Lined up.");
+
+        public void Nudge(int actor, Vector3 move, float yaw) => Said($"nudge {actor}", "Nudged.");
+
+        public void Cancel() => Status = null;
+
+        private void Said(string call, string status)
+        {
+            Calls.Add(call);
+            Status = status;
+        }
+    }
+
+    /// <summary>What the aligner says shows on the link it was asked for, not on another one, nor on one made again later.</summary>
+    static void AlignStatusIsTheLinks()
+    {
+        var rig = new Rig();
+        var setup = rig.Setup;
+        var aligner = new FakeAligner();
+        SlappyLink first = new(202, 201, 0, 0), second = new(202, 201, 1, 0);
+        rig.Slappy.On.AddRange([first, second]);
+        rig.Tick();
+        setup.Align(aligner, first);
+        rig.Tick();
+        Assertions.Require(setup.AlignStatus(aligner, first) == "Lined up." && setup.AlignStatus(aligner, second) == null, "slappy align status: only on the link that was lined up");
+        Assertions.Require(setup.AlignStatus(aligner, first with { Kind = 1 }) == "Lined up.", "slappy align status: its kind doesn't make it another link");
+        setup.Nudge(aligner, second, true, Vector3.UnitX, 0);
+        Assertions.Require(setup.AlignStatus(aligner, first) == null && setup.AlignStatus(aligner, second) == "Nudged." && aligner.Calls.SequenceEqual(["align 202 201 0", "nudge 201"]),
+            "slappy align status: a nudge's is on the link it was made from, on its partner when picked");
+        aligner.Busy = true;
+        setup.Align(aligner, first);
+        setup.Nudge(aligner, first, false, Vector3.UnitX, 0);
+        Assertions.Require(aligner.Calls.Count == 2 && setup.AlignStatus(aligner, second) == "Nudged.", "slappy align status: stays while one is under way");
+        aligner.Busy = false;
+        rig.Slappy.On.Remove(second);
+        rig.Tick();
+        rig.Slappy.On.Add(second);
+        rig.Tick();
+        Assertions.Require(setup.AlignStatus(aligner, second) == null, "slappy align status: a link made again starts without one");
     }
 
     static void VersionOne()

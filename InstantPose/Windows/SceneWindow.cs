@@ -1017,11 +1017,15 @@ internal sealed class SceneWindow : ToolWindow
             problem = roster.MoveToYou(row.Index);
         if (UiHelpers.MenuItem("Move to camera", roster.Refusal(row, ActorAction.MoveToCamera) ?? editor.ModelBlocked, "Move it under the camera at its own height."))
             problem = roster.MoveToCamera(row.Index);
+        if (UiHelpers.MenuItem("Redraw", roster.Refusal(row, ActorAction.Redraw), "Load the actor again, such as after a mod change. It stays in place and keeps its pose."))
+            problem = roster.Redraw(row.Index);
         var picked = session.Picks.Count;
         if (picked > 1)
         {
             ImGui.Separator();
             DrawArrangeMenus();
+            if (UiHelpers.MenuItem($"Redraw selected ({picked})"))
+                problem = roster.RedrawPicked().Problem;
             if (UiHelpers.MenuItem($"Clone selected ({picked})"))
                 problem = roster.ClonePicked().Problem;
             var ours = roster.PickedOurs;
