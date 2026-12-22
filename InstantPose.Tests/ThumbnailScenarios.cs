@@ -62,16 +62,20 @@ internal static class ThumbnailScenarios
         Make(root, "Solo/a.pose");
         Make(root, "Solo/a.png");
         var b = Make(root, "Solo/b.pose");
+        // The same with a group pose's image.
+        Make(root, "Duo/Hug.ipgroup");
+        Make(root, "Duo/Hug.png");
+        var alone = Make(root, "Duo/Alone.pose");
         var autoSaves = Path.Combine(root, "AutoSaves");
         Make(root, "AutoSaves/2026-01-01-00-00-00/Actor 1.pose");
         bool ReadOnly(string path) => path.Equals(autoSaves, StringComparison.OrdinalIgnoreCase) ||
                                       path.StartsWith(autoSaves + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
 
         var off = PoseThumbnailPlan.Missing([autoSaves, root], false, ReadOnly, CancellationToken.None);
-        Assertions.Check(off.SequenceEqual([plain, deep, b]),
+        Assertions.Check(off.SequenceEqual([plain, deep, alone, b]),
             $"thumbnails: a pose with its own image, a sibling .jpg or an embedded thumbnail is skipped, as are scenes and the autosaves; subfolders are searched, in folder order ({string.Join(", ", off.Select(Path.GetFileName))})");
         var on = PoseThumbnailPlan.Missing([root, root], true, ReadOnly, CancellationToken.None);
-        Assertions.Check(on.SequenceEqual([plain, deep, p1, p2, b]),
+        Assertions.Check(on.SequenceEqual([plain, deep, alone, p1, p2, b]),
             $"thumbnails: with the option on, poses showing their folder's thumbnail count too, and a folder listed twice is searched once ({string.Join(", ", on.Select(Path.GetFileName))})");
         Assertions.Check(PoseThumbnailPlan.Missing([Path.Combine(root, "A", "Sub")], false, ReadOnly, CancellationToken.None).SequenceEqual([deep]) &&
                          PoseThumbnailPlan.Missing([Path.Combine(root, "gone")], false, ReadOnly, CancellationToken.None).Count == 0,

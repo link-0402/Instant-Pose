@@ -5,14 +5,18 @@ using System.Text.RegularExpressions;
 
 namespace InstantPose.Posing;
 
-/// <summary>A folder or a .pose file as the pose library shows it.</summary>
+/// <summary>A folder, a .pose file or a group pose as the pose library shows it.</summary>
 /// <param name="Own">Its own picture: a folder's (<see cref="PoseLibrary.FolderTile"/>), or the image named like a pose beside it.</param>
 /// <param name="Shared">For a pose, its folder's picture, shown when it has none of its own (it may hold one, see <see cref="PoseLibrary.EmbeddedImage"/>).</param>
 /// <param name="Added">When it came into its folder: the later of when it was made and last written (UTC), as a copy keeps its old write time.</param>
 /// <param name="Written">When it was last written (UTC), as the scan saw it: the tag cache's key (<see cref="PoseTagCache"/>).</param>
 /// <param name="Scene">For an autosave folder, the scene file it holds (<see cref="PoseAutoSaves.ScenePath"/>), which "Load scene" opens; else null.</param>
 internal sealed record PoseLibraryEntry(string Path, string Name, bool Folder, string? Own, string? Shared, DateTime Added, DateTime Written = default,
-    string? Scene = null);
+    string? Scene = null)
+{
+    /// <summary>Whether it is a group pose's file rather than one pose's.</summary>
+    public bool Group => !Folder && System.IO.Path.GetExtension(Path).Equals(PoseLibrary.GroupExtension, StringComparison.OrdinalIgnoreCase);
+}
 
 /// <summary>
 /// Reads pose folders for the pose library: a folder's subfolders, then its .pose files, each in name order with the image that
@@ -38,6 +42,10 @@ internal static class PoseLibrary
     private static DateTime Added(FileSystemInfo info) => info.CreationTimeUtc > info.LastWriteTimeUtc ? info.CreationTimeUtc : info.LastWriteTimeUtc;
 
     public const string Extension = ".pose";
+
+    /// <summary>A group pose's (<c>Game/GroupPose.cs</c>), listed in the pose library beside the poses.</summary>
+    public const string GroupExtension = ".ipgroup";
+
     private static readonly string[] ImageExtensions = [".png", ".jpg", ".jpeg"];
 
     private static readonly EnumerationOptions TopLevel = new() { IgnoreInaccessible = true, AttributesToSkip = FileAttributes.Hidden | FileAttributes.System };
@@ -64,8 +72,11 @@ internal static class PoseLibrary
     public static string RootName(string root) =>
         System.IO.Path.GetFileName(System.IO.Path.TrimEndingDirectorySeparator(root)) is { Length: > 0 } name ? name : root;
 
-    /// <summary>The folders, then the poses (the files ending in <paramref name="extension"/>: the scene library's are scenes), in <paramref name="folder"/>.</summary>
-    public static List<PoseLibraryEntry> List(string folder, CancellationToken token, string extension = Extension)
+    /// <summary>
+    /// The folders, then the poses (the files ending in <paramref name="extension"/>: the scene library's are scenes; those ending in
+    /// <paramref name="also"/> too, the pose library's group poses), in <paramref name="folder"/>.
+    /// </summary>
+    public static List<PoseLibraryEntry> List(string folder, CancellationToken token, string extension = Extension, string? also = null)
     {
         var entries = new List<PoseLibraryEntry>();
         var info = new DirectoryInfo(folder);
@@ -74,9 +85,14 @@ internal static class PoseLibrary
             token.ThrowIfCancellationRequested();
             entries.Add(FolderEntry(sub));
         }
-        AddPoses(entries, folder, info.EnumerateFiles("*" + extension, TopLevel), token);
+        AddPoses(entries, folder, Files(info, TopLevel, extension, also), token);
         return entries;
     }
+
+    private static IEnumerable<FileInfo> Files(DirectoryInfo folder, EnumerationOptions options, string extension, string? also) => also == null
+        ? folder.EnumerateFiles("*" + extension, options)
+        : folder.EnumerateFiles("*", options).Where(file => file.Extension.Equals(extension, StringComparison.OrdinalIgnoreCase) ||
+                                                            file.Extension.Equals(also, StringComparison.OrdinalIgnoreCase));
 
     private static PoseLibraryEntry FolderEntry(DirectoryInfo folder) =>
         new(folder.FullName, folder.Name, true, FolderTile(folder.FullName, Images(folder.FullName)), null, Added(folder));
@@ -85,10 +101,10 @@ internal static class PoseLibrary
     /// The folders and poses in and below <paramref name="folder"/> whose names hold <paramref name="text"/>, at most <paramref name="limit"/>.
     /// A pose whose path is in <paramref name="tagged"/> (its tags, already read, hold the text) is found too. With <paramref name="keep"/>,
     /// only the poses it keeps are found, and no folders (the favourites, with or without a text). Poses are the files ending in
-    /// <paramref name="extension"/>.
+    /// <paramref name="extension"/>, or in <paramref name="also"/>.
     /// </summary>
     public static List<PoseLibraryEntry> Search(string folder, string text, int limit, CancellationToken token,
-        Func<string, bool>? keep = null, IReadOnlySet<string>? tagged = null, string extension = Extension)
+        Func<string, bool>? keep = null, IReadOnlySet<string>? tagged = null, string extension = Extension, string? also = null)
     {
         var entries = new List<PoseLibraryEntry>();
         var info = new DirectoryInfo(folder);
@@ -104,7 +120,7 @@ internal static class PoseLibrary
             }
             entries.Sort((a, b) => StringComparer.OrdinalIgnoreCase.Compare(a.Name, b.Name));
         }
-        var poses = info.EnumerateFiles("*" + extension, Everywhere)
+        var poses = Files(info, Everywhere, extension, also)
             .Where(pose => (System.IO.Path.GetFileNameWithoutExtension(pose.Name).Contains(text, StringComparison.OrdinalIgnoreCase) ||
                             tagged?.Contains(pose.FullName) == true) && (keep == null || keep(pose.FullName)))
             .Take(limit - entries.Count);
@@ -152,14 +168,15 @@ internal static class PoseLibrary
         }
     }
 
-    /// <summary>The images in <paramref name="folder"/>, and the names of the .pose files there (without their extension).</summary>
+    /// <summary>The images in <paramref name="folder"/>, and the names of the .pose files and group poses there (without their extension).</summary>
     private static (List<string> Images, HashSet<string> Poses) Images(string folder)
     {
         try
         {
             var files = Directory.EnumerateFiles(folder, "*", TopLevel).ToList();
             return ([.. files.Where(IsImage)],
-                new HashSet<string>(files.Where(file => System.IO.Path.GetExtension(file).Equals(Extension, StringComparison.OrdinalIgnoreCase))
+                new HashSet<string>(files.Where(file => System.IO.Path.GetExtension(file) is var extension && (extension.Equals(Extension, StringComparison.OrdinalIgnoreCase) ||
+                        extension.Equals(GroupExtension, StringComparison.OrdinalIgnoreCase)))
                     .Select(System.IO.Path.GetFileNameWithoutExtension).OfType<string>(), StringComparer.OrdinalIgnoreCase));
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return ([], []); }

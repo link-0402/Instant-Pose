@@ -55,6 +55,12 @@ public sealed record ImportOptions
     /// </summary>
     public IReadOnlySet<int>? EveryPositionOf { get; init; }
 
+    /// <summary>
+    /// As <see cref="Scale"/>, for the body's partials with these indexes alone: a group pose's face coming back with its expression weights,
+    /// whose sliders scale bones too. Null for none.
+    /// </summary>
+    public IReadOnlySet<int>? ScaleOf { get; init; }
+
     /// <summary>Brio's bone filters left out of the import; <c>ex</c> by default, as Brio's importer does.</summary>
     public string[] LeftOut { get; init; } = ["ex"];
 
@@ -352,7 +358,8 @@ internal static class ImportChoice
     {
         var every = plan.Options.EveryPosition || plan.Options.EveryPositionOf?.Contains(partial.Index) == true;
         return Build(plan, partial, pose, plan.Takes(partial.Index), plan.File.Bones, plan.Chooses,
-            (bone, import) => plan.Positions && (every || import.Moved.Contains(bone.Name)) && !plan.Anchored(bone));
+            (bone, import) => plan.Positions && (every || import.Moved.Contains(bone.Name)) && !plan.Anchored(bone),
+            plan.Options.Scale || plan.Options.ScaleOf?.Contains(partial.Index) == true);
     }
 
     /// <summary>
@@ -367,11 +374,11 @@ internal static class ImportChoice
         slot == SkeletonSlot.Body
             ? Target(plan, partial, pose)
             : Build(plan, partial, pose, plan.Slots.Contains(slot), plan.File.SlotBones(slot), bone => !(bone.IsPartialRoot && !bone.IsSkeletonRoot),
-                (_, _) => plan.Positions);
+                (_, _) => plan.Positions, plan.Options.Scale);
 
     /// <summary>The target built from <paramref name="bones"/> (the file's for the partial's slot), <paramref name="chooses"/> and <paramref name="positions"/> picking.</summary>
     private static MotionTransform[] Build(ImportPlan plan, PartialSkeleton partial, MotionTransform[] pose, bool takes,
-        IReadOnlyDictionary<string, MotionTransform> bones, Func<Bone, bool> chooses, Func<Bone, PoseImport, bool> positions)
+        IReadOnlyDictionary<string, MotionTransform> bones, Func<Bone, bool> chooses, Func<Bone, PoseImport, bool> positions, bool scale)
     {
         var target = (MotionTransform[])pose.Clone();
         if (plan.Source.Live != null || !takes || partial.Description is not { } skeleton || pose.Length != skeleton.Bones.Length ||
@@ -397,7 +404,7 @@ internal static class ImportChoice
                     local = local with { Position = file.Position };
             }
             var model = parent < 0 ? local : MotionMath.Compose(target[parent], local);
-            target[b] = model with { Scale = chosen && plan.Options.Scale ? bones[bone.Name].Scale : pose[b].Scale };
+            target[b] = model with { Scale = chosen && scale ? bones[bone.Name].Scale : pose[b].Scale };
             changed[b] = true;
         }
         return target;

@@ -225,16 +225,20 @@ internal static class SceneRecords
             return "Your character has plugin links, which only spawned actors keep.";
         if (actor.Expressions is { } expressions && ExpressionWeights.Problem(expressions) is { } weights)
             return weights;
-        if (actor.Rests?.Any(rest => rest.Key < 0 || rest.Value.Length != 16 || !rest.Value.All(char.IsAsciiHexDigitUpper)) == true)
-            return "Its rest poses are invalid.";
+        if (actor.Rests is { } rests && RestsProblem(rests) is { } resting)
+            return resting;
         return actor.Links is { } links ? LinksProblem(links) : null;
     }
+
+    /// <summary>Why the rest poses (<see cref="Skeleton.Rests"/>) can't be kept, or null.</summary>
+    internal static string? RestsProblem(IReadOnlyDictionary<int, string> rests) =>
+        rests.Any(rest => rest.Key < 0 || rest.Value.Length != 16 || !rest.Value.All(char.IsAsciiHexDigitUpper)) ? "Its rest poses are invalid." : null;
 
     /// <summary>
     /// Why the pose can't be kept: no bones, or a bone its reader would skip (not finite, or more than 1000 m out), found by reading it back
     /// as written.
     /// </summary>
-    private static string? PoseProblem(PoseFile pose)
+    internal static string? PoseProblem(PoseFile pose)
     {
         if (pose.Bones.Count == 0)
             return "Its pose has no bones.";
@@ -252,7 +256,7 @@ internal static class SceneRecords
 
     private static readonly string[] PoseSlots = ["Bones", "MainHand", "OffHand", "Prop", "Ornament"];
 
-    private static int BoneCount(PoseFile pose) => pose.Bones.Count + pose.MainHand.Count + pose.OffHand.Count + pose.Prop.Count + pose.Ornament.Count;
+    internal static int BoneCount(PoseFile pose) => pose.Bones.Count + pose.MainHand.Count + pose.OffHand.Count + pose.Prop.Count + pose.Ornament.Count;
 
     /// <summary>Why the look can't be kept: a number the writer can't write (not finite), or a file its reader refuses, found by reading it back.</summary>
     private static string? LookProblem(CharaFile look)
@@ -341,7 +345,7 @@ internal static class SceneRecords
         return setup.Subject == Guid.Empty ? "its actor's id is empty" : null;
     }
 
-    private static string? ImageProblem(string image)
+    internal static string? ImageProblem(string image)
     {
         if (image.Length > (PoseFiles.MaximumImageBytes + 2) / 3 * 4)
             return $"The thumbnail is larger than {PoseFiles.MaximumImageBytes / (1024 * 1024)} MB.";
@@ -506,7 +510,7 @@ internal static class SceneRecords
         if (actor.Frozen)
             node["Frozen"] = true;
         if (actor.Rests is { } rests)
-            node["Rests"] = new JsonObject(rests.OrderBy(rest => rest.Key).Select(rest => KeyValuePair.Create(rest.Key.ToString(CultureInfo.InvariantCulture), (JsonNode?)rest.Value)));
+            node["Rests"] = WriteRests(rests);
         if (actor.Look is { } worn && (worn.Present & LookFields.Toggles) != LookFields.None)
             node["Toggles"] = new JsonArray([.. ActorLook.Names(On(worn.Look) & worn.Present).Select(toggle => (JsonNode)toggle)]);
         if (actor.Look is { } dyed && SceneLooks.Held(dyed).ToList() is { Count: > 0 } held)
@@ -514,6 +518,9 @@ internal static class SceneRecords
                 (JsonNode?)new JsonArray([.. Enumerable.Range(0, HeldLayout.Components(pair.Key)).Select(i => (JsonNode)pair.Value[i])]))));
         return node;
     }
+
+    internal static JsonObject WriteRests(IReadOnlyDictionary<int, string> rests) =>
+        new(rests.OrderBy(rest => rest.Key).Select(rest => KeyValuePair.Create(rest.Key.ToString(CultureInfo.InvariantCulture), (JsonNode?)rest.Value)));
 
     private static JsonObject WriteLight(SceneLightEntry light)
     {
@@ -532,7 +539,7 @@ internal static class SceneRecords
     /// The weights' face, each slider above 0 by its id and, when some bone holds another weight than its slider's, those bones' weights by slider
     /// id and bone name (Bones); null for none.
     /// </summary>
-    private static JsonObject? WriteExpressions(ExpressionWeights? expressions)
+    internal static JsonObject? WriteExpressions(ExpressionWeights? expressions)
     {
         if (expressions == null || expressions.IsZero)
             return null;
@@ -566,15 +573,21 @@ internal static class SceneRecords
     private static DateTime Utc(DateTime time) => time.Kind == DateTimeKind.Local ? time.ToUniversalTime() : DateTime.SpecifyKind(time, DateTimeKind.Utc);
 
     /// <summary>The pose's bones and slots alone: a scene keeps each actor's model transform itself, in its frame, never the world's.</summary>
-    private static PoseFile Bare(PoseFile pose) => pose with { ModelDifference = null, ModelAbsoluteValues = null, Position = null, Rotation = null, Scale = null };
+    internal static PoseFile Bare(PoseFile pose) => pose with { ModelDifference = null, ModelAbsoluteValues = null, Position = null, Rotation = null, Scale = null };
 
     // ---- Reading ----
 
     /// <summary>The scene in <paramref name="bytes"/>, with what was left out, or why the file is refused whole.</summary>
-    public static SceneRead Read(byte[] bytes)
+    public static SceneRead Read(byte[] bytes) => Open(bytes, MaximumBytes, Parse, Refused);
+
+    /// <summary>
+    /// The JSON object in <paramref name="bytes"/> read by <paramref name="parse"/>, or <paramref name="refused"/> with why not: over
+    /// <paramref name="maximum"/> bytes, not a JSON object, a key repeated in any object, or what <paramref name="parse"/> throws on what it can't read.
+    /// </summary>
+    internal static T Open<T>(byte[] bytes, int maximum, Func<JsonObject, T> parse, Func<string, T> refused)
     {
-        if (bytes.Length > MaximumBytes)
-            return Refused($"it is larger than {MaximumBytes / (1024 * 1024)} MB");
+        if (bytes.Length > maximum)
+            return refused($"it is larger than {maximum / (1024 * 1024)} MB");
         // Some tools write a byte order mark, which the JSON reader doesn't skip.
         var start = bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF ? 3 : 0;
         JsonDocument document;
@@ -584,22 +597,22 @@ internal static class SceneRecords
         }
         catch (JsonException e)
         {
-            return Refused($"it isn't JSON ({e.Message.TrimEnd('.')})");
+            return refused($"it isn't JSON ({e.Message.TrimEnd('.')})");
         }
         using (document)
         {
             if (document.RootElement.ValueKind != JsonValueKind.Object)
-                return Refused("it isn't a JSON object");
+                return refused("it isn't a JSON object");
             // JsonNode finds a repeated key only in an object it is asked about, and the pose reader never does: one walk finds them all.
             if (RepeatedKey(document.RootElement) is { } key)
-                return Refused($"the key {key} is repeated in an object");
+                return refused($"the key {key} is repeated in an object");
             try
             {
-                return Parse(JsonObject.Create(document.RootElement)!);
+                return parse(JsonObject.Create(document.RootElement)!);
             }
             catch (Exception e) when (Readable(e))
             {
-                return Refused(e.Message.TrimEnd('.'));
+                return refused(e.Message.TrimEnd('.'));
             }
         }
     }
@@ -815,15 +828,7 @@ internal static class SceneRecords
             _ => throw new InvalidDataException("Frozen isn't true, false or null"),
         };
         // Older files have no Rests: a load goes by the look then.
-        var rests = item["Rests"] switch
-        {
-            null => null,
-            JsonObject node => node.ToDictionary(
-                rest => int.TryParse(rest.Key, NumberStyles.None, CultureInfo.InvariantCulture, out var partial) && partial.ToString(CultureInfo.InvariantCulture) == rest.Key
-                    ? partial : throw new InvalidDataException($"Rests has '{rest.Key}', which isn't a number"),
-                rest => rest.Value?.GetValue<string>() ?? throw new InvalidDataException("Rests holds a null")),
-            _ => throw new InvalidDataException("Rests isn't an object or null"),
-        };
+        var rests = RestsOf(item["Rests"]);
         var actor = new SceneActor(id, CameraRecords.Required(item, "You").GetValue<bool>(), name, CameraRecords.Vector3Of(item, "Spot"), CameraRecords.Number(item, "Yaw"), model,
             pose, look, CameraRecords.Required(item, "Hidden").GetValue<bool>(), links, expressions, player, frozen, rests);
         if (ActorProblem(actor) is { } problem)
@@ -903,7 +908,7 @@ internal static class SceneRecords
     /// The weights by slider id (an id not given is 0), and the bones holding another weight by slider id and bone name (older files have no
     /// Bones: every bone holds its slider's). An unknown id, a bone without a name or a weight that isn't 0 to 1 throws.
     /// </summary>
-    private static ExpressionWeights? ExpressionsOf(JsonObject node)
+    internal static ExpressionWeights? ExpressionsOf(JsonObject node)
     {
         if (CameraRecords.Required(node, "Weights") is not JsonObject given)
             throw new InvalidDataException("Expressions' Weights isn't an object");
@@ -941,8 +946,19 @@ internal static class SceneRecords
                 : throw new InvalidDataException($"its {what} weight {value} isn't 0 to 1");
     }
 
+    /// <summary>The rest poses by partial, null for none; throws when they can't be read.</summary>
+    internal static Dictionary<int, string>? RestsOf(JsonNode? rests) => rests switch
+    {
+        null => null,
+        JsonObject node => node.ToDictionary(
+            rest => int.TryParse(rest.Key, NumberStyles.None, CultureInfo.InvariantCulture, out var partial) && partial.ToString(CultureInfo.InvariantCulture) == rest.Key
+                ? partial : throw new InvalidDataException($"Rests has '{rest.Key}', which isn't a number"),
+            rest => rest.Value?.GetValue<string>() ?? throw new InvalidDataException("Rests holds a null")),
+        _ => throw new InvalidDataException("Rests isn't an object or null"),
+    };
+
     /// <summary>The embedded pose; a bone the pose reader skips (not finite, more than 1000 m out, unreadable) leaves the actor out rather than vanishing.</summary>
-    private static PoseFile PoseOf(JsonObject node)
+    internal static PoseFile PoseOf(JsonObject node)
     {
         PoseFile pose;
         try
@@ -1081,7 +1097,7 @@ internal static class SceneRecords
         return null;
     }
 
-    private static bool Readable(Exception e) =>
+    internal static bool Readable(Exception e) =>
         e is InvalidOperationException or FormatException or JsonException or KeyNotFoundException or InvalidDataException or OverflowException or ArgumentException;
 
     private static SceneRead Refused(string why) => new(null, [], $"The scene can't be read: {why}.");

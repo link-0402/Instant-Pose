@@ -385,6 +385,39 @@ internal sealed class PoseGestures(EditStore store, PoseHistory history, PoseCap
         return true;
     }
 
+    /// <summary>
+    /// The actors an undo or a redo on another actor leaves alone (<see cref="Joint"/>): those of other GPose Together members. Null for none.
+    /// </summary>
+    public Func<int, bool>? Barred { get; set; }
+
+    /// <summary>
+    /// Runs <paramref name="change"/>, which changes several actors by a group each (<see cref="BeginGroup"/> to <see cref="EndGroup"/>), as one
+    /// change: one undo step on every one of them, undone and redone together from any while it is their last (<see cref="PoseHistory.Undo"/>). When it
+    /// returns false or throws, every actor goes back as it was, its undo and redo steps included. False too while a gesture or a group that doesn't yield is under way (a preview makes way first).
+    /// </summary>
+    public bool Joint(Func<bool> change)
+    {
+        if (Active != null || !Yield())
+            return false;
+        history.BeginJoint();
+        var done = false;
+        try
+        {
+            done = change();
+        }
+        finally
+        {
+            if (!done)
+                CancelGroup();
+            foreach (var objectIndex in history.EndJoint(store, done))
+            {
+                restoredFrame = captures.Frame;
+                Raise(GestureChange.Replaced, objectIndex);
+            }
+        }
+        return done;
+    }
+
     /// <summary>Sets the actor's face expression weights to 0 (row 89) inside the gesture or group open on it, so its undo step holds them. True when it had any.</summary>
     public bool ZeroExpressions(int objectIndex) => expressions?.Zero(objectIndex) == true;
 
@@ -419,20 +452,35 @@ internal sealed class PoseGestures(EditStore store, PoseHistory history, PoseCap
         return true;
     }
 
+    /// <summary>The actors that share the step the last <see cref="Undo"/> undid but were changed since, so they stayed as they are.</summary>
+    public IReadOnlyList<int> ChangedSince { get; private set; } = [];
+
+    /// <summary>The status line after an undo that left the actors named <paramref name="changedSince"/> as they are.</summary>
+    public static string UndoneText(IReadOnlyList<string> changedSince) => changedSince.Count switch
+    {
+        0 => "Undone.",
+        1 => $"Undone. {changedSince[0]} was changed since and stays as is.",
+        _ => $"Undone. {changedSince.Count} actors were changed since and stay as they are.",
+    };
+
     /// <summary>
     /// Undoes the actor's last step; nothing while a gesture is active. With a preview open (a group that yields) the undo only
-    /// cancels the preview, which puts back the edits from before it.
+    /// cancels the preview, which puts back the edits from before it. A step made with other actors (<see cref="Joint"/>) is undone on them too,
+    /// but for those changed since (<see cref="ChangedSince"/>).
     /// </summary>
     public bool Undo(int objectIndex)
     {
+        ChangedSince = [];
         if (Active != null)
             return false;
         if (Group is { Yields: true })
             return CancelGroup();
-        if (Group != null || !history.Undo(objectIndex, store))
+        var others = new List<int>();
+        var changed = new List<int>();
+        if (Group != null || !history.Undo(objectIndex, store, others, Barred, changed))
             return false;
-        restoredFrame = captures.Frame;
-        Raise(GestureChange.Replaced, objectIndex);
+        ChangedSince = changed;
+        Replaced(objectIndex, others);
         return true;
     }
 
@@ -446,11 +494,19 @@ internal sealed class PoseGestures(EditStore store, PoseHistory history, PoseCap
             return false;
         if (Group is { Yields: true })
             CancelGroup();
-        if (Group != null || !history.Redo(objectIndex, store))
+        var others = new List<int>();
+        if (Group != null || !history.Redo(objectIndex, store, others, Barred))
             return false;
+        Replaced(objectIndex, others);
+        return true;
+    }
+
+    private void Replaced(int objectIndex, List<int> others)
+    {
         restoredFrame = captures.Frame;
         Raise(GestureChange.Replaced, objectIndex);
-        return true;
+        foreach (var other in others)
+            Raise(GestureChange.Replaced, other);
     }
 
     /// <summary>

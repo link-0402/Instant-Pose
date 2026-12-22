@@ -1978,7 +1978,13 @@ internal sealed partial class PoseEditor(PoseSession session, Configuration conf
         return true;
     }
 
-    public bool Undo() => CanChange && Report(session.Gestures.Undo(ActorIndex), "Undone.");
+    public bool Undo()
+    {
+        if (!CanChange || !session.Gestures.Undo(ActorIndex))
+            return false;
+        LastGesture = PoseGestures.UndoneText([.. session.Gestures.ChangedSince.Select(session.Tracker.Find).OfType<ActorPose>().Select(session.ShownName)]);
+        return true;
+    }
 
     public bool Redo() => CanChange && Report(session.Gestures.Redo(ActorIndex), "Redone.");
 

@@ -165,7 +165,10 @@ internal sealed class SceneLoading : ISceneLoadGame, IDisposable
 
     public ActorLook? Drawn(ActorId actor) => Tracked(actor) ? session.Appearances.Read(actor.ObjectIndex)?.Drawn : null;
 
-    public (bool Retry, string? Problem) ApplyPose(ActorId id, ScenePose scene)
+    public (bool Retry, string? Problem) ApplyPose(ActorId id, ScenePose scene) => ApplyPose(id, scene, PoseOptions);
+
+    /// <summary><see cref="ApplyPose(ActorId, ScenePose)"/> taking what <paramref name="options"/> say of the pose (a group pose's).</summary>
+    public (bool Retry, string? Problem) ApplyPose(ActorId id, ScenePose scene, ImportOptions options)
     {
         if (Actor(id) is not { } actor)
             return (false, "the actor is gone");
@@ -178,7 +181,7 @@ internal sealed class SceneLoading : ISceneLoadGame, IDisposable
         ImportPlan? plan = null;
         if (scene.Pose is { } pose)
         {
-            plan = ImportChoice.Plan(ImportSource.Of(pose, "Scene"), PoseOptions with { EveryPositionOf = scene.Every }, actor.Body.Model, [], editor.Filter.Categories,
+            plan = ImportChoice.Plan(ImportSource.Of(pose, "Scene"), options with { EveryPositionOf = scene.Every }, actor.Body.Model, [], editor.Filter.Categories,
                 slot => LiveSlot(actor, slot), session.Models.SetPositionHook.State == HookState.Installed);
             keys.AddRange(plan.Slots.SelectMany(slot => Keys(actor, slot)));
         }

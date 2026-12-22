@@ -59,13 +59,14 @@ internal sealed class PoseThumbnails : IDisposable
 
     private async Task<IDalamudTextureWrap?> Held(string pose)
     {
-        // A scene's picture is its Image (P8.5), in a file that may be larger than a pose.
+        // A scene's picture is its Image (P8.5), in a file that may be larger than a pose; a group pose's too.
         var scene = string.Equals(Path.GetExtension(pose), SceneRecords.Extension, StringComparison.OrdinalIgnoreCase);
-        long maximum = scene ? SceneRecords.MaximumBytes : PoseFiles.MaximumBytes;
+        var group = string.Equals(Path.GetExtension(pose), PoseLibrary.GroupExtension, StringComparison.OrdinalIgnoreCase);
+        long maximum = scene ? SceneRecords.MaximumBytes : group ? GroupPoses.MaximumBytes : PoseFiles.MaximumBytes;
         if (new FileInfo(pose).Length > maximum)
             return null;
         var bytes = await File.ReadAllBytesAsync(pose).ConfigureAwait(false);
-        return (scene ? PoseLibrary.EmbeddedImage(bytes, "Image", maximum) : PoseLibrary.EmbeddedImage(bytes)) is { } image
+        return (scene || group ? PoseLibrary.EmbeddedImage(bytes, "Image", maximum) : PoseLibrary.EmbeddedImage(bytes)) is { } image
             ? await Small(image).ConfigureAwait(false)
             : null;
     }

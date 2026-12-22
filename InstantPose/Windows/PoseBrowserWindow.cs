@@ -27,9 +27,9 @@ namespace InstantPose.Windows;
 /// The scene library (p8-map decision 6(b), P8.5) is the same window over the scene folders the user adds (a second
 /// <see cref="PoseLibraryState"/>), always newest first: a click opens a scene through the load panel (<see cref="SceneLoadPanel.Open"/>) and
 /// shows the scene file view with its options; Save scene here saves the scene under a name checked as a pose's, asking before it replaces one. No
-/// favourites, tags or details there. Folders, poses and tags are read on tasks, so the draw path never reads files.
+/// favourites, tags or details there. Group poses show beside the poses (<c>PoseBrowserWindow.Groups.cs</c>). Folders, poses and tags are read on tasks, so the draw path never reads files.
 /// </summary>
-internal sealed class PoseBrowserWindow : ToolWindow, IDisposable
+internal sealed partial class PoseBrowserWindow : ToolWindow, IDisposable
 {
     private const string PoseTitle = "Pose library###instantpose-library", SceneTitle = "Scene library###instantpose-library";
 
@@ -337,6 +337,7 @@ internal sealed class PoseBrowserWindow : ToolWindow, IDisposable
                 thumbnails.Forget(saved);
             listed = null;
         }
+        PollGroups();
         // Thumbnails made since: the folder is read again at most once a second while they are written, and once at the end. Each new image
         // is a new picture to load, so nothing is forgotten.
         if (Thumbnails is { } job && job.Written != thumbnailWrites && (!job.Running || DateTime.UtcNow - thumbnailListed >= TimeSpan.FromSeconds(1)))
@@ -457,6 +458,7 @@ internal sealed class PoseBrowserWindow : ToolWindow, IDisposable
                     StartSave(false);
             Ui.Tooltip(blocked ?? "Save the actor's current pose to this folder.");
         }
+        DrawSaveGroup();
     }
 
     private static void DrawSaveLabel(string label)
@@ -937,7 +939,7 @@ internal sealed class PoseBrowserWindow : ToolWindow, IDisposable
                 DrawGlyph(draw, FontAwesomeIcon.Folder, boxMin + new Vector2(pad), new Vector2(18 * scale), Alpha(palette.Text, alpha));
         }
         else
-            DrawGlyph(draw, entry.Folder ? FontAwesomeIcon.Folder : scenes ? FontAwesomeIcon.Sitemap : FontAwesomeIcon.Running, boxMin, box,
+            DrawGlyph(draw, entry.Folder ? FontAwesomeIcon.Folder : scenes ? FontAwesomeIcon.Sitemap : entry.Group ? FontAwesomeIcon.UserFriends : FontAwesomeIcon.Running, boxMin, box,
                 Alpha(entry.Folder ? palette.Accent : palette.Text, alpha * .7f), box.X * .45f);
 
         // A pose's heart, at the picture's top right: shown on a favourite, and on any pose under the mouse.
@@ -953,9 +955,10 @@ internal sealed class PoseBrowserWindow : ToolWindow, IDisposable
             overHeart = hovered && ImGui.IsMouseHoveringRect(heartMin, heartMin + heart);
             if (favourite || hovered)
                 DrawGlyph(draw, FontAwesomeIcon.Heart, heartMin, heart, favourite ? palette.Error : Alpha(palette.Text, overHeart ? .9f : .45f));
-            // Tags are read for the tiles drawn only.
-            tags = library.Tags.Get(entry.Path, entry.Written);
-            if (tags == null)
+            // Tags are read for the tiles drawn only; a group pose has none.
+            if (entry.Group)
+                DrawPeople(draw, entry, new Vector2(boxMin.X, boxMin.Y + box.Y), alpha);
+            else if ((tags = library.Tags.Get(entry.Path, entry.Written)) == null)
                 library.Tags.Request(entry.Path, entry.Written);
         }
         // A pinned folder's thumbtack, where a pose's heart goes.
@@ -1017,6 +1020,8 @@ internal sealed class PoseBrowserWindow : ToolWindow, IDisposable
                 Open(entry.Path);
             else if (scenes)
                 Note(OpenScene(entry.Path));
+            else if (entry.Group)
+                Note(OpenGroup(entry.Path));
             else
                 Note(Pick(entry.Path));
         }
@@ -1065,7 +1070,7 @@ internal sealed class PoseBrowserWindow : ToolWindow, IDisposable
             var readOnly = library.ReadOnly(entry.Path);
             if (!scenes && ImGui.MenuItem(favourite ? "Remove from favourites" : "Add to favourites"))
                 ToggleFavourite(entry);
-            if (!scenes && ImGui.MenuItem("Edit details…", "", false, !readOnly))
+            if (!scenes && !entry.Group && ImGui.MenuItem("Edit details…", "", false, !readOnly))
                 details.Edit(entry.Path, path =>
                 {
                     listed = null;
@@ -1109,7 +1114,10 @@ internal sealed class PoseBrowserWindow : ToolWindow, IDisposable
                 : text;
         if (tags is { Length: > 0 } read)
             text += "\nTags: " + string.Join(", ", read);
+        if (entry.Group && People(entry) is { } people)
+            text += $"\n{people} people";
         return text + (blocked != null ? "\n" + blocked
+            : entry.Group ? "\nClick to choose who takes which pose."
             : scenes ? "\nClick to choose what to load."
             : "\nClick to apply.");
     }

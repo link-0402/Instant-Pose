@@ -306,7 +306,7 @@ internal static class SceneLoads
     }
 
     /// <summary>The body's partials with the face's and the hair's bones; those after them are gear's.</summary>
-    private const int FacePartial = 1, HairPartial = 2;
+    internal const int FacePartial = 1, HairPartial = 2;
 
     private static readonly LookFields FaceBytes = LookFiles.FaceAsks | LookBits.CustomizeByte(ActorLook.BodyType) | LookFields.ModelId;
 
@@ -320,10 +320,7 @@ internal static class SceneLoads
     public static (IReadOnlySet<int> Every, IReadOnlyList<int> Others) Positions(SceneActor saved, IReadOnlyDictionary<int, string>? rests, ActorLook? now)
     {
         if (saved.Rests is { } were)
-        {
-            var same = were.Where(rest => rests?.ContainsKey(rest.Key) == true).ToLookup(rest => rests![rest.Key] == rest.Value, rest => rest.Key);
-            return (same[true].ToHashSet(), [.. same[false].Order()]);
-        }
+            return Positions(were, rests);
         if (now == null)
             return (new HashSet<int>(), []);
         var face = FaceOf(now, LookFields.All);
@@ -333,7 +330,14 @@ internal static class SceneLoads
         return (kept == true ? new HashSet<int> { FacePartial } : [], kept == false ? [FacePartial] : []);
     }
 
-    /// <summary>Whether <see cref="Positions"/> found another face than the saved one.</summary>
+    /// <summary>The partials of <paramref name="were"/> that rest the same in <paramref name="rests"/>, and those that rest otherwise.</summary>
+    public static (IReadOnlySet<int> Every, IReadOnlyList<int> Others) Positions(IReadOnlyDictionary<int, string> were, IReadOnlyDictionary<int, string>? rests)
+    {
+        var same = were.Where(rest => rests?.ContainsKey(rest.Key) == true).ToLookup(rest => rests![rest.Key] == rest.Value, rest => rest.Key);
+        return (same[true].ToHashSet(), [.. same[false].Order()]);
+    }
+
+    /// <summary>Whether <see cref="Positions(SceneActor, IReadOnlyDictionary{int, string}, ActorLook)"/> found another face than the saved one.</summary>
     public static bool OtherFace(IReadOnlyList<int> others) => others.Contains(FacePartial);
 
     /// <summary>The line for hair and gear that rest otherwise than when the pose was saved, whose bones' positions stay off; null without any.</summary>

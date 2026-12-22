@@ -52,6 +52,7 @@ public sealed class Plugin : IAsyncDalamudPlugin
     private readonly TogetherWindow togetherWindow;
     private readonly ExportDetailsWindow detailsWindow;
     private readonly PoseBrowserWindow browserWindow;
+    private readonly GroupPoseWindow groupPoseWindow;
     private readonly SettingsWindow settingsWindow;
     private readonly Action toggleMain;
     private readonly Action toggleSettings;
@@ -72,6 +73,7 @@ public sealed class Plugin : IAsyncDalamudPlugin
     private SceneSaver? scene;
     private SceneLoading? sceneLoad;
     private SceneLoadPanel? sceneLoadPanel;
+    private GroupPoseActions? groupPoses;
     private BridgeTools? bridgeTools;
     private PoseIpc? ipc;
     private Together.TogetherSession? together;
@@ -159,13 +161,16 @@ public sealed class Plugin : IAsyncDalamudPlugin
         windowSystem.AddWindow(detailsWindow);
         posingWindow.Details = detailsWindow;
         var library = new PoseLibraryState(configuration.PoseLibraryFolders, configuration.PoseFavourites, configuration.PinnedPoseFolders, settings.Save,
-            Path.Combine(pluginInterface.GetPluginConfigDirectory(), "AutoSaves"));
+            Path.Combine(pluginInterface.GetPluginConfigDirectory(), "AutoSaves"), also: GroupPoses.Extension);
         // The scene library (P8.5): the user's scene folders, the autosaves first and read-only; no favourites are kept for scenes.
         var sceneLibrary = new PoseLibraryState(configuration.SceneLibraryFolders, new HashSet<string>(StringComparer.Ordinal), configuration.PinnedSceneFolders,
             settings.Save, library.AutoSaveRoot, SceneRecords.Extension);
         browserWindow = new PoseBrowserWindow(configuration, settings.Save, library, sceneLibrary, textures, posingWindow, detailsWindow);
         windowSystem.AddWindow(browserWindow);
         posingWindow.Library = browserWindow;
+        groupPoseWindow = new GroupPoseWindow(posingWindow, keys);
+        windowSystem.AddWindow(groupPoseWindow);
+        browserWindow.GroupWindow = groupPoseWindow;
         host.Draw += DrawWindows;
         toggleMain = sceneWindow.Toggle;
         pluginInterface.UiBuilder.OpenMainUi += toggleMain;
@@ -382,6 +387,9 @@ public sealed class Plugin : IAsyncDalamudPlugin
             autoSaver.SceneLoader = sceneLoad.Loader;
             browserWindow.Scenes = scene;
             browserWindow.SceneLoad = sceneLoadPanel;
+            groupPoses = new GroupPoseActions(session, editor, import, sceneLoad);
+            framework.Update += groupPoses.Tick;
+            groupPoseWindow.Groups = groupPoses;
             // The gizmo's ray snap: the world surface under the mouse, by the game's collision (Dalamud's, no signature).
             var overlay = new PosingOverlay(posingWindow, editor, keys, at => gameGui.ScreenToWorld(at, out var hit) ? hit : null);
             // Drawn with the other windows, so a cutscene's hide skips it too.
@@ -389,7 +397,7 @@ public sealed class Plugin : IAsyncDalamudPlugin
             posingWindow.Reopen = reopen;
             if (pluginInterface.IsDev)
                 bridgeTools = new BridgeTools(pluginInterface, framework, log, session, editor, posingWindow, overlay, import, browserWindow, autoSaver, roster, freeKeys, cutsceneKeys, settings,
-                    references.Images) { OtherPlugins = otherPlugins, Reopen = reopen, ImagePose = imagePose };
+                    references.Images) { OtherPlugins = otherPlugins, Reopen = reopen, ImagePose = imagePose, Groups = groupPoses };
             windowSystem.AddWindow(overlay);
             windowSystem.AddWindow(reopen);
             sceneWindow.Actions = treeActions;
@@ -882,6 +890,14 @@ public sealed class Plugin : IAsyncDalamudPlugin
     {
         browserWindow.Scenes = null;
         browserWindow.SceneLoad = null;
+        // Before the scene loader, whose watches it uses.
+        groupPoseWindow.Groups = null;
+        if (groupPoses != null)
+        {
+            framework.Update -= groupPoses.Tick;
+            groupPoses.Dispose();
+            groupPoses = null;
+        }
         if (autoSaver != null)
         {
             autoSaver.Scene = null;

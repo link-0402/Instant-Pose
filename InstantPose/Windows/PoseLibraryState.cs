@@ -9,12 +9,13 @@ namespace InstantPose.Windows;
 /// do. A favourite's key is its path relative to the saved folder it is in, so a key saved never comes from a folder the Bridge tool added;
 /// a pose only under such a folder is a favourite in memory alone. The tag cache every tile reads from. Framework thread, but for
 /// <see cref="Listing"/>'s work, which runs on a task over copies taken when it is made. The scene library (P8.5) is a second one, over the
-/// configuration's scene folders, whose files are the ones ending in <paramref name="extension"/>. An autosave folder that holds a scene is
+/// configuration's scene folders, whose files are the ones ending in <paramref name="extension"/>; the pose library lists those ending in
+/// <paramref name="also"/> too (group poses). An autosave folder that holds a scene is
 /// listed with it (<see cref="PoseLibraryEntry.Scene"/>), for "Load scene". The folders pinned to the top of their listing are kept in
 /// <paramref name="savedPins"/>, keyed as favourites are (<see cref="SetPinned"/>). No game access: the offline tests compile this file.
 /// </summary>
 internal sealed class PoseLibraryState(List<string> savedRoots, HashSet<string> savedFavourites, HashSet<string> savedPins, Action save,
-    string autoSaveRoot, string extension = PoseLibrary.Extension)
+    string autoSaveRoot, string extension = PoseLibrary.Extension, string? also = null)
 {
     /// <summary>The most a search or the favourites find.</summary>
     public const int SearchLimit = 500;
@@ -174,10 +175,10 @@ internal sealed class PoseLibraryState(List<string> savedRoots, HashSet<string> 
         return token =>
         {
             if (folder != null)
-                return Scenes(text.Length == 0 && keep == null ? PoseLibrary.List(folder, token, extension) : PoseLibrary.Search(folder, text, SearchLimit, token, keep, tagged, extension));
+                return Scenes(text.Length == 0 && keep == null ? PoseLibrary.List(folder, token, extension, also) : PoseLibrary.Search(folder, text, SearchLimit, token, keep, tagged, extension, also));
             if (text.Length == 0 && keep == null)
                 return PoseLibrary.Roots(roots.Where(root => root != AutoSaveRoot || Directory.Exists(root)), token);
-            return Scenes([.. roots.Where(Directory.Exists).SelectMany(root => PoseLibrary.Search(root, text, SearchLimit, token, keep, tagged, extension)).Take(SearchLimit)]);
+            return Scenes([.. roots.Where(Directory.Exists).SelectMany(root => PoseLibrary.Search(root, text, SearchLimit, token, keep, tagged, extension, also)).Take(SearchLimit)]);
         };
 
         // An autosave folder's entry with the scene it holds.
