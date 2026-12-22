@@ -1103,6 +1103,7 @@ internal static partial class SceneLoadScenarios
         public readonly SpawnGame Spawner;
         public readonly LoadGame Game;
         public readonly ActorSpawns Spawns;
+        public readonly Looks Glamourer;
         public readonly SceneLoader Loader;
         public bool Frozen;
 
@@ -1110,7 +1111,10 @@ internal static partial class SceneLoadScenarios
         {
             Spawner = new SpawnGame(Calls);
             Game = new LoadGame(Calls, Spawner);
-            Spawns = new ActorSpawns(Spawner, new Collections(Calls), new Looks(Calls), new Profiles(Calls), new SpawnAssignments(null));
+            Glamourer = new Looks(Calls);
+            Spawns = new ActorSpawns(Spawner, new Collections(Calls), Glamourer, new Profiles(Calls), new SpawnAssignments(null));
+            // As the session wires it: a look's redraw drops the Glamourer state put on our spawn.
+            Game.LookRedraws = actor => Spawns.DropLook(actor.ObjectIndex, actor.Address);
             Loader = new SceneLoader(Game, Spawns);
             Game.Sizes[Path.Combine(Folder, "one.mcdf")] = 4096;
         }
@@ -1256,6 +1260,8 @@ internal static partial class SceneLoadScenarios
     {
         public bool Available { get; set; } = true;
 
+        public LinkOutcome ApplyAnswer = new(LinkStatus.Done);
+
         public (LinkOutcome Outcome, string? State) Read(int objectIndex)
         {
             calls.Add($"glamourer read {objectIndex}");
@@ -1265,7 +1271,7 @@ internal static partial class SceneLoadScenarios
         public LinkOutcome Apply(int objectIndex, string state)
         {
             calls.Add($"glamourer apply {objectIndex} {state}");
-            return new LinkOutcome(LinkStatus.Done);
+            return ApplyAnswer;
         }
 
         public LinkOutcome ApplyDesign(int objectIndex, Guid design)
@@ -1413,10 +1419,14 @@ internal static partial class SceneLoadScenarios
             return read;
         }
 
+        public Action<ActorId>? LookRedraws;
+
         public string? ApplyLook(ActorId actor, CharaFile look, bool redraw)
         {
             calls.Add($"look {actor.ObjectIndex} redraw={redraw}");
             Worn[actor.ObjectIndex] = look;
+            if (redraw)
+                LookRedraws?.Invoke(actor);
             return null;
         }
 

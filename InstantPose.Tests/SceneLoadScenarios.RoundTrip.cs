@@ -23,6 +23,7 @@ internal static partial class SceneLoadScenarios
         Scenarios.Run(PoseWaitsForYourLook);
         Scenarios.Run(YoursPutBack);
         Scenarios.Run(WornPutBack);
+        Scenarios.Run(GlamourerStatePutBack);
         Scenarios.Run(GameCameraAngle);
         Scenarios.Run(WorldLightsBack);
         Scenarios.Run(SaveLoadCompare);
@@ -293,6 +294,63 @@ internal static partial class SceneLoadScenarios
         dry.Start(scene with { Actors = [scene.Actors[0], scene.Actors[1] with { Look = SceneLooks.With(Whole(Miqote()), []) }] });
         dry.Run();
         Assertions.Check(!dry.Calls.Any(call => call.StartsWith("look 202", StringComparison.Ordinal)), "worn: with none held an MCDF spawn gets no look call" + dry.Log);
+    }
+
+    /// <summary>
+    /// A spawn's look goes on with a redraw, which drops the Glamourer state its links put on: the state goes on again once that redraw is over, as
+    /// the colours set in Glamourer's advanced customization (a white hair over a black hair byte) are in nothing else the scene holds.
+    /// </summary>
+    static void GlamourerStatePutBack()
+    {
+        const string apply = "glamourer apply 203 SAVED";
+        var scene = Scene();
+        scene = scene with { Actors = [scene.Actors[0], scene.Actors[1], scene.Actors[2] with { Links = new SceneLinks(null, null, null, "SAVED", null) }] };
+        Rig Looked()
+        {
+            var made = new Rig();
+            made.Start(scene);
+            made.RunUntil(() => made.Calls.Contains("look 203 redraw=True"));
+            made.Game.Busy.Add(203);
+            return made;
+        }
+        static int Count(Rig rig, string call) => rig.Calls.Count(made => made == call);
+
+        var rig = Looked();
+        rig.Ticks(SceneLoader.QuietFrames * 3);
+        Assertions.Check(Count(rig, apply) == 1, "Glamourer state: not again while the look still redraws" + rig.Log);
+        rig.Game.Busy.Clear();
+        rig.Run();
+        var again = rig.Calls.LastIndexOf(apply);
+        Assertions.Check(Count(rig, apply) == 2 && again > rig.Calls.LastIndexOf("glamourer forget Pose Two") && again < rig.Calls.IndexOf("pose 203") &&
+                         rig.Spawns.Views.Single(view => view.Actor.ObjectIndex == 203).Glamourer,
+            "Glamourer state: on again after the look that dropped it, before the pose, and on the spawn at the end" + rig.Log);
+        Assertions.Check(rig.Loader.Report.Done.Count(line => line == "Bard: applied its Glamourer state.") == 1 && !Has(rig.Loader.Report.LeftOut, "Bard: "),
+            $"Glamourer state: listed once ({string.Join(" / ", rig.Loader.Report.Done)}, left {string.Join(" / ", rig.Loader.Report.LeftOut)})");
+        Assertions.Check(Count(rig, "glamourer apply 202 AAEC") == 1, "Glamourer state: a spawn whose MCDF went on gets no look that drops it, so it goes on once" + rig.Log);
+
+        var refused = Looked();
+        refused.Glamourer.ApplyAnswer = new LinkOutcome(LinkStatus.Failed, 9);
+        refused.Game.Busy.Clear();
+        refused.Run();
+        Assertions.Check(refused.Loader.Report.Stage == SceneLoadStage.Done && Count(refused, apply) == 2 && Has(refused.Loader.Report.LeftOut, "Bard: couldn't put back its Glamourer state"),
+            $"Glamourer state: refused the second time it is listed and the load goes on ({string.Join(" / ", refused.Loader.Report.LeftOut)})");
+
+        var never = new Rig();
+        never.Glamourer.ApplyAnswer = new LinkOutcome(LinkStatus.Failed, 9);
+        never.Start(scene);
+        never.Run();
+        Assertions.Check(Count(never, apply) == 1 && never.Loader.Report.LeftOut.Count(line => line.StartsWith("Bard: ", StringComparison.Ordinal)) == 1,
+            $"Glamourer state: refused the first time it isn't tried again ({string.Join(" / ", never.Loader.Report.LeftOut)})");
+
+        var stuck = Looked();
+        stuck.Run();
+        Assertions.Check(stuck.Loader.Report.Stage == SceneLoadStage.Done && Count(stuck, apply) == 2 && stuck.Loader.Report.LeftOut.Count(line => line.Contains("the looks' redraws took too long")) == 1,
+            $"Glamourer state: after a redraw past its cap it still goes on, the cap listed once ({string.Join(" / ", stuck.Loader.Report.LeftOut)})");
+
+        var plain = new Rig();
+        plain.Start(scene, new SceneLoadOptions(SceneParts.All & ~SceneParts.Looks));
+        plain.Run();
+        Assertions.Check(Count(plain, apply) == 1, "Glamourer state: without the looks nothing drops it, so it goes on once" + plain.Log);
     }
 
     static void GameCameraAngle()

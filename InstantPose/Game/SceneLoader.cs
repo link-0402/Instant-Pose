@@ -447,7 +447,8 @@ internal static class SceneLoads
 /// picked for it (P9.4), else found beside the scene file by name and size (else its <c>.chara</c> look is used, listed); then the redraws are waited for, quiet for
 /// <see cref="QuietFrames"/> frames (<see cref="LinkFrames"/>).</item>
 /// <item>Looking: each spawn's look with a redraw (only its tints and wetness when its MCDF went on), and your character's when ticked, then
-/// quiet again (<see cref="LookFrames"/>).</item>
+/// quiet again (<see cref="LookFrames"/>); then the saved Glamourer state again on each spawn whose look's redraw dropped it
+/// (<see cref="ActorSpawns.DropLook"/>), as only that state holds the colours of Glamourer's advanced customization, and quiet once more.</item>
 /// <item>Posing, once everything is drawn: what the actors in Slappy &amp; Grabby's setup played, held at its saved time
 /// (<see cref="AnimateFrames"/>), then each actor's pose and model transform (in the frame) as one undo step once its pose copies are
 /// there (<see cref="PoseFrames"/>), with the positions and expression weights its face, hair and gear allow (<see cref="SceneLoads.Positions"/>), then
@@ -509,6 +510,8 @@ internal sealed class SceneLoader(ISceneLoadGame game, ActorSpawns spawns)
         public string? McdfNote;
         public bool McdfHandled;
         public bool McdfApplied;
+        // Its saved Glamourer state went on; false again once put back after its look.
+        public bool Stated;
         public bool Posed;
 
         public bool Ready => Live != null && Settled && !Failed;
@@ -853,7 +856,9 @@ internal sealed class SceneLoader(ISceneLoadGame game, ActorSpawns spawns)
             Record(entry, game.SetCollection(actor, collection), $"its collection \"{collection.Name}\"");
         if (links.Glamourer is { } state)
         {
-            Record(entry, spawns.ApplyState(actor.ObjectIndex, state), "its Glamourer state");
+            var refused = spawns.ApplyState(actor.ObjectIndex, state);
+            entry.Stated = refused == null;
+            Record(entry, refused, "its Glamourer state");
             if (links.Design is { } skipped)
                 Harmless($"{entry.Label}: skipped its design \"{skipped.Name}\" because its saved Glamourer state already has its look.");
         }
@@ -883,8 +888,25 @@ internal sealed class SceneLoader(ISceneLoadGame game, ActorSpawns spawns)
                     Record(entry, game.ApplyLook(entry.Live!.Value, entry.Scene.Look!, true), "its look");
                 }
         }
-        if (Wait(false, entries.Where(entry => entry.Ready), LookFrames, "the looks' redraws"))
+        if (Wait(false, entries.Where(entry => entry.Ready), LookFrames, "the looks' redraws") && !(PutStatesBack() && frames <= LookFrames))
             Next(SceneLoadStage.Posing);
+    }
+
+    /// <summary>The saved Glamourer state again, once, on each spawn whose look's redraw dropped it; whether any went on, so its redraw is waited for.</summary>
+    private bool PutStatesBack()
+    {
+        var any = false;
+        foreach (var entry in Spawned().Where(entry => entry.Stated && View(entry) is { Glamourer: false }).ToList())
+        {
+            entry.Stated = false;
+            if (spawns.ApplyState(entry.Live!.Value.ObjectIndex, entry.Scene.Links!.Glamourer!) is { } why)
+                left.Add($"{entry.Label}: couldn't put back its Glamourer state after its look, so colours set in Glamourer may be missing: {why.TrimEnd('.')}.");
+            else
+                any = true;
+        }
+        if (any)
+            quiet = 0;
+        return any;
     }
 
     private void Posing()
