@@ -233,6 +233,7 @@
     <Compile Include="..\InstantPose\Posing\PoseAutoSaves.cs" Link="Plugin\PoseAutoSaves.cs" />
     <Compile Include="..\InstantPose\Posing\RecycleBin.cs" Link="Plugin\RecycleBin.cs" />
     <Compile Include="..\InstantPose\Windows\PoseLibraryState.cs" Link="Plugin\PoseLibraryState.cs" />
+    <Compile Include="..\InstantPose\Windows\TileCache.cs" Link="Plugin\TileCache.cs" />
     <Compile Include="..\InstantPose\SettingsHold.cs" Link="Plugin\SettingsHold.cs" />
     <!-- The window size feature's pure parts (from WindowResize+), tested by Resize\*Tests.cs. -->
     <Compile Include="..\InstantPose\Resize\ReShadeState.cs" Link="Plugin\Resize\ReShadeState.cs" />
