@@ -50,7 +50,7 @@ internal static class CameraFlyScenarios
     private static float ease = 1;
 
     /// <summary>The hooks as the control drives them, with the update hook's flight refusal settable.</summary>
-    private sealed class FakeHooks : ICameraSwitches
+    internal sealed class FakeHooks : ICameraSwitches
     {
         public CameraPlan Plan = CameraPlan.None;
         public bool UpdateOn;
@@ -65,7 +65,7 @@ internal static class CameraFlyScenarios
         public string? FlightProblem => Problem;
     }
 
-    private static (FakeGame Game, FakeHooks Hooks, CameraControl Control, CameraList List) Fixture()
+    internal static (FakeGame Game, FakeHooks Hooks, CameraControl Control, CameraList List) Fixture()
     {
         var (game, _, hooks, control, list) = WithBaseline();
         return (game, hooks, control, list);
@@ -101,7 +101,7 @@ internal static class CameraFlyScenarios
     /// the limits, the eased distance goes toward the distance, the view worked out by <see cref="Orbit"/>), then the placement, or else the
     /// offset and fixed position, then the flight's <c>After</c>.
     /// </summary>
-    private static void Frame(FakeGame game, FakeHooks hooks, float turnH = 0, float turnV = 0)
+    internal static void Frame(FakeGame game, FakeHooks hooks, float turnH = 0, float turnV = 0)
     {
         var plan = hooks.Plan;
         var ours = hooks.UpdateOn && plan.Camera == GPoseCamera && game.ActiveCamera == GPoseCamera;
@@ -130,7 +130,7 @@ internal static class CameraFlyScenarios
     }
 
     /// <summary>Framework ticks and frames until the current camera has settled back (or 60 frames), then two more. The frames it took.</summary>
-    private static int Settle(FakeGame game, FakeHooks hooks, CameraControl control, CameraList list)
+    internal static int Settle(FakeGame game, FakeHooks hooks, CameraControl control, CameraList list)
     {
         var frames = 0;
         while (frames < 60 && (control.Placement != null || list.Current.FlownFrom != null))
@@ -169,7 +169,7 @@ internal static class CameraFlyScenarios
     private static bool Near(Vector3 a, Vector3 b, float tolerance = Tolerance) => Vector3.Distance(a, b) < tolerance;
 
     /// <summary>The view shown is at the pose: its position, yaw and pitch within <see cref="Tolerance"/>.</summary>
-    private static bool At(FakeGame game, FreePose pose, float pitchTolerance = Tolerance)
+    internal static bool At(FakeGame game, FreePose pose, float pitchTolerance = Tolerance)
     {
         var shown = Shown(game);
         return Near(shown.Position, pose.Position) && Near(CameraMaths.Wrap(shown.Yaw - pose.Yaw), 0) && Near(shown.Pitch, pose.Pitch, pitchTolerance);

@@ -373,6 +373,9 @@ internal sealed class CameraControl(ICameraGame game, CameraBaseline baseline, I
     /// <summary>Why the camera can't be written now (no baseline, another camera), whatever plays, or null.</summary>
     private string? BaseProblem => !baseline.Taken ? NoBaseline : game.ActiveCamera != baseline.Address ? OtherCamera : null;
 
+    /// <summary>Whether the update hook can put the camera at a pose (<see cref="StartPlacement"/>), which a free camera's flight needs too.</summary>
+    public bool CanPlace => switches.FlightProblem == null;
+
     /// <summary>The camera's values when it can be set; null otherwise.</summary>
     public CameraValues? Live => Problem == null ? game.Read(game.ActiveCamera) : null;
 

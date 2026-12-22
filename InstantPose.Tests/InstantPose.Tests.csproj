@@ -40,6 +40,8 @@
     <Compile Include="..\InstantPose\Camera\CompositionGuides.cs" Link="Plugin\CompositionGuides.cs" />
     <Compile Include="..\InstantPose\Game\CameraTracking.cs" Link="Plugin\CameraTracking.cs" />
     <Compile Include="..\InstantPose\Game\CameraList.cs" Link="Plugin\CameraList.cs" />
+    <Compile Include="..\InstantPose\Game\CameraList.Framing.cs" Link="Plugin\CameraList.Framing.cs" />
+    <Compile Include="..\InstantPose\Game\CameraFraming.cs" Link="Plugin\CameraFraming.cs" />
     <Compile Include="..\InstantPose\Game\FreeCamera.cs" Link="Plugin\FreeCamera.cs" />
     <Compile Include="..\InstantPose\Game\CameraPlacement.cs" Link="Plugin\CameraPlacement.cs" />
     <Compile Include="..\InstantPose\Game\CameraHistory.cs" Link="Plugin\CameraHistory.cs" />

@@ -53,8 +53,11 @@ internal sealed class VirtualCamera(int id, CameraKind kind, string name)
     public CameraReturn? PlaceAt { get; set; }
 }
 
-/// <summary>Where a flown game camera goes back to as a game camera: the flight's pose, FoV offset, roll and portrait.</summary>
-internal readonly record struct CameraReturn(FreePose Pose, float Zoom, float Roll, bool Portrait);
+/// <summary>
+/// Where a flown game camera goes back to as a game camera: the flight's pose, FoV offset, roll and portrait; or where a framed one
+/// (<see cref="CameraList.Frame"/>) goes, with its <paramref name="Shot"/>.
+/// </summary>
+internal readonly record struct CameraReturn(FreePose Pose, float Zoom, float Roll, bool Portrait, CameraShot? Shot = null);
 
 /// <summary>
 /// The camera list (rows 98 and 99), Brio's model (<c>Game/Camera/VirtualCameraManager.cs</c>, <c>VirtualCamera.cs</c>, GPL-3.0): one game
@@ -76,9 +79,9 @@ internal readonly record struct CameraReturn(FreePose Pose, float Zoom, float Ro
 /// axes) then puts it there, so it orbits its target as before, the offset turning with it, settled over a few updates
 /// (<see cref="CameraPlacement"/>, folded in by <see cref="Tick"/>), and the whole flight is one undo step. A locked game camera, while
 /// current, holds its view against the game's mouse and keys (<see cref="CameraControl.Hold"/>), from a switch to it or its lock until a
-/// switch away or its unlock. No game access: the offline tests compile this file. Framework thread only.
+/// switch away or its unlock. One-click framing's shots are CameraList.Framing.cs. No game access: the offline tests compile this file. Framework thread only.
 /// </summary>
-internal sealed class CameraList
+internal sealed partial class CameraList
 {
     public const int MaxName = 32;
     public const string DefaultName = "Default";
@@ -455,7 +458,8 @@ internal sealed class CameraList
     {
         var from = camera.FlownFrom ?? at.Pose;
         var angle = camera.View.Angle + new Vector2(CameraMaths.Wrap(at.Pose.Yaw - from.Yaw), at.Pose.Pitch - from.Pitch);
-        if (control.Load(camera.Setup with { Portrait = at.Portrait }, camera.View with { Angle = angle, Zoom = at.Zoom, Roll = at.Roll }) is { } why)
+        var (setup, view) = at.Shot is { } shot ? Framed(camera, shot) : (camera.Setup, camera.View);
+        if (control.Load(setup with { Portrait = at.Portrait }, view with { Angle = angle, Zoom = at.Zoom, Roll = at.Roll }) is { } why)
             return why;
         if (!control.Setup.DelimitPitch && control.Live is { } now && CameraMaths.Clamp(angle.Y, now.DirVMin, now.DirVMax) != angle.Y &&
             control.SetDelimitPitch(true) == null)
@@ -488,7 +492,7 @@ internal sealed class CameraList
         if (!control.SettlePlacement())
             return;
         if (placement.GaveUp)
-            Note = NotSettled;
+            Note = Framing ? ShotNotSettled : NotSettled;
         else if (placement.Blocked)
             Note = TooSteep;
         Current.FlownFrom = null;

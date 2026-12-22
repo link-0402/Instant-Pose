@@ -30,7 +30,7 @@ namespace InstantPose.Windows;
 /// mark, and its own rows in place of the game camera's; so does a game camera flown with Fly (<see cref="CameraList.Fly"/>) until Return
 /// puts it back as a game camera where it was left. The cutscene header (<see cref="DrawCutscene"/>) plays an .xcp over the camera. The
 /// presets and the cutscene draw whatever the camera above shows (blocked, free or not) and aren't disabled by a locked camera. The lens rows,
-/// the only FoV control, are CameraPanel.Lens.cs and the composition guides' header comes before the presets (CameraPanel.Guides.cs).
+/// the only FoV control, are CameraPanel.Lens.cs, one-click framing, above the view's rows, CameraPanel.Framing.cs, and the composition guides' header comes before the presets (CameraPanel.Guides.cs).
 /// </summary>
 internal sealed partial class CameraPanel
 {
@@ -79,7 +79,7 @@ internal sealed partial class CameraPanel
         if (control.Live is not { } live)
             Ui.Banner("camera-blocked", Severity.Warning, control.Problem ?? CameraControl.Unreadable);
         else if (control.Flight is { } flight)
-            DrawFree(session, list, control, flight, live, freeKeys, hotkeys, roster);
+            DrawFree(session, list, control, flight, live, freeKeys, hotkeys, roster, editor);
         else
             DrawView(session, list, control, live, freeKeys, hotkeys, editor);
 
@@ -104,7 +104,8 @@ internal sealed partial class CameraPanel
     {
         var setup = control.Setup;
         var refusal = list.EditRefusal;
-        if (refusal != null)
+        // A shot settles within a few frames: a line for that long would only make the rows jump.
+        if (refusal != null && !list.Framing)
             Ui.HintWrapped(refusal);
         else if (list.Current.Kind == CameraKind.Default)
             Ui.HintWrapped(CameraList.DefaultHint);
@@ -118,6 +119,8 @@ internal sealed partial class CameraPanel
                 "Fly this camera with the keys, then press Escape or Return to put it back as a normal camera where you left it."))
             problem = list.Fly(freeKeys?.Speed ?? FreeCameraMotion.DefaultSpeed, freeKeys?.Moves ?? true);
         Ui.HelpTip("Camera changes have their own undo, separate from the pose's. They reset when you leave GPose.");
+
+        DrawFraming(session, control, editor, freeKeys?.Guides);
 
         Ui.SectionHeader("View");
         var angle = new Vector2(live.DirH, live.DirV) * Degrees;
@@ -213,7 +216,7 @@ internal sealed partial class CameraPanel
     /// same rows, with Return in place of Leave.
     /// </summary>
     private void DrawFree(PoseSession session, CameraList list, CameraControl control, FreeFlight flight, CameraValues live, FreeCameraKeys? freeKeys,
-        IReadOnlyDictionary<HotkeyAction, HotkeyBinding> hotkeys, ActorRoster? roster)
+        IReadOnlyDictionary<HotkeyAction, HotkeyBinding> hotkeys, ActorRoster? roster, PoseEditor? editor)
     {
         var refusal = list.EditRefusal;
         if (refusal != null)
@@ -250,6 +253,8 @@ internal sealed partial class CameraPanel
         UiHelpers.SameLineIfFits(UiHelpers.IconTextButtonWidth(FontAwesomeIcon.UndoAlt, "Reset all"));
         if (Ui.IconTextButton(FontAwesomeIcon.UndoAlt, "Reset all", "Reset lens, roll and portrait. The free camera stays where it is."))
             problem = list.Edit(camera => camera.ResetAll(), reset: true);
+
+        DrawFraming(session, control, editor, freeKeys?.Guides);
 
         Ui.SectionHeader("Flight");
         var pose = flight.Pose;
