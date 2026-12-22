@@ -83,6 +83,13 @@ internal sealed class PoseHistory(ActorTransforms? models = null, ExpressionStor
             Add(objectIndex, new HistoryStep(null, null, new ModelStep(before, after), null, joint));
     }
 
+    /// <summary>Records a step that changes nothing on the actor, so the joint change under way is undone and redone from it too; nothing outside one.</summary>
+    public void PushJoint(int objectIndex)
+    {
+        if (joint != 0)
+            Add(objectIndex, new HistoryStep(null, null, null, null, joint));
+    }
+
     private void Add(int objectIndex, HistoryStep step)
     {
         var stacks = Stacks(objectIndex);

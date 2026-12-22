@@ -283,7 +283,7 @@ internal sealed class ActorPanel
     /// The gaze in another mode: with no part ticked yet, the eyes and head (a body turn moves the arms too, so it is left to a tick); a spot
     /// starts ahead of the actor, then at the camera; an actor starts as your character, else the first other one.
     /// </summary>
-    private static ActorGaze WithMode(PoseSession session, ActorId id, ActorGaze gaze, GazeMode mode)
+    internal static ActorGaze WithMode(PoseSession session, ActorId id, ActorGaze gaze, GazeMode mode)
     {
         var parts = gaze.Parts == GazeParts.None && mode != GazeMode.None ? GazeParts.Eyes | GazeParts.Head : gaze.Parts;
         var position = mode == GazeMode.Position && gaze.Mode != GazeMode.Position

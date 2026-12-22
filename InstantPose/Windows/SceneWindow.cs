@@ -68,6 +68,7 @@ internal sealed class SceneWindow : ToolWindow
     private ActorRoster roster = null!;
     private PoseEditor editor = null!;
     private SceneTreeActions actions = null!;
+    private ActorArrangeActions arranging = null!;
     private LightSetupActions setups = null!;
     private LightFolderPanel lightFolders = null!;
 
@@ -189,6 +190,7 @@ internal sealed class SceneWindow : ToolWindow
         session = posed.Session;
         roster = actors;
         actions = tree;
+        arranging = new ActorArrangeActions(session, editor, roster);
         setups = new LightSetupActions(session, roster);
         lightFolders = new LightFolderPanel(setups);
     }
@@ -1011,6 +1013,7 @@ internal sealed class SceneWindow : ToolWindow
         if (picked > 1)
         {
             ImGui.Separator();
+            DrawArrangeMenus();
             if (UiHelpers.MenuItem($"Clone selected ({picked})"))
                 problem = roster.ClonePicked().Problem;
             var ours = roster.PickedOurs;
@@ -1024,6 +1027,38 @@ internal sealed class SceneWindow : ToolWindow
         ImGui.Separator();
         if (UiHelpers.MenuItem("Delete...", roster.Refusal(row, ActorAction.Delete)))
             Confirm($"Delete {row.Shown}?", "Delete", () => Still(id, () => roster.Delete(id.ObjectIndex)));
+    }
+
+    /// <summary>The Arrange and Look at submenus, on every picked actor (<see cref="ActorArrangeActions"/>); the posed one leads when it is picked.</summary>
+    private void DrawArrangeMenus()
+    {
+        if (ImGui.BeginMenu("Arrange"))
+        {
+            var group = arranging.Group(actorRows);
+            void Item(string label, Arrangement arrangement, string? tip = null)
+            {
+                if (UiHelpers.MenuItem(label, arranging.Refusal(arrangement, group), tip))
+                    problem = arranging.Arrange(arrangement, actorRows);
+            }
+            Item("Swap places", Arrangement.Swap);
+            Item("Line up", Arrangement.LineUp, "Put them on a straight line between the two furthest apart.");
+            Item("Space evenly", Arrangement.Space, "Line them up with equal gaps between the two furthest apart.");
+            ImGui.Separator();
+            Item("Face each other", Arrangement.FaceEachOther, group.Actors.Count > 2 ? "Turn them towards the middle of the group." : null);
+            Item("Face the camera", Arrangement.FaceCamera);
+            Item("Same facing", Arrangement.SameFacing, group.Actors.Count > 0 ? $"Turn the others the same way as {group.Actors[0].Row.Shown}." : null);
+            ImGui.EndMenu();
+        }
+        if (ImGui.BeginMenu("Look at"))
+        {
+            if (UiHelpers.MenuItem("Camera", null, "Their gaze follows the camera."))
+                problem = arranging.LookAt(GazeMode.Camera, actorRows);
+            if (arranging.Picked(actorRows) is [var lead, ..] && UiHelpers.MenuItem($"{lead.Shown}##look-at-lead", null, $"The others look at {lead.Shown}."))
+                problem = arranging.LookAt(GazeMode.Actor, actorRows);
+            if (UiHelpers.MenuItem("Off", null, "No gaze: the game's pose."))
+                problem = arranging.LookAt(GazeMode.None, actorRows);
+            ImGui.EndMenu();
+        }
     }
 
     /// <summary>
