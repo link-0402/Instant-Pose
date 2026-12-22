@@ -25,6 +25,8 @@ dotnet run --project InstantPose.Tests -c Debug
 
 The UI uses [LinkUi](https://github.com/link-0402/LinkUi), included as the `LinkUi/` submodule. `LinkUi.dll` ships next to `InstantPose.dll`.
 
+The posing solvers, hand contact and the reading of people's bodies come from [LinkIk](https://github.com/link-0402/LinkIk), included as the `LinkIk/` submodule. `LinkIk.dll` and `LinkIk.Game.dll` ship next to `InstantPose.dll`.
+
 ## License
 
 GPL-3.0, see `LICENSE`. Third-party code and data: `THIRD-PARTY-NOTICES.md`.

@@ -62,7 +62,7 @@ internal sealed partial class BridgeTools
                     var point = arguments["screen"] is JsonArray { Count: 2 } given
                         ? new Vector2(given[0]!.GetValue<float>(), given[1]!.GetValue<float>())
                         : viewport.Pos + viewport.Size / 2;
-                    var (from, along) = SkinMath.Ray(camera.View, camera.Projection, point, viewport.Pos, viewport.Size);
+                    var (from, along) = ModelMath.Ray(camera.View, camera.Projection, point, viewport.Pos, viewport.Size);
                     return (from, along, point);
                 });
                 var max = SurfaceNumber(arguments, "max") ?? 50f;
@@ -91,7 +91,7 @@ internal sealed partial class BridgeTools
             case "forget":
                 session.Surfaces.Forget();
                 lastSurface = null;
-                return new JsonObject { ["message"] = "Forgot the decoded models, the deformers and the last surface." };
+                return new JsonObject { ["message"] = "Forgot the bodies, the decoded models, the deformers and the last surface." };
             default:
                 throw new ArgumentException($"Unknown action '{action}': models, build, closest, ray or forget.");
         }
@@ -157,6 +157,20 @@ internal sealed partial class BridgeTools
                 ["total"] = Ms(t.TotalMs),
             },
             ["totals"] = new JsonArray([.. totals.Select(total => (JsonNode)Ms(total))]),
+            ["bodies"] = new JsonArray([.. build.Bodies.Select(body => (JsonNode)new JsonObject
+            {
+                ["actor"] = body.Actor,
+                ["reader"] = body.Person != null ? "library" : "plugin",
+                ["vertices"] = body.Vertices,
+                ["triangles"] = body.Triangles,
+                ["meshes"] = body.Person is { } person
+                    ? new JsonArray([.. person.Meshes.Select(mesh => (JsonNode)$"{mesh.GamePath ?? mesh.File}: {mesh.Cover}, {mesh.CornerCount / 3} triangles")])
+                    : null,
+                ["skinned"] = body.Used.Skinned,
+                ["used"] = body.Used.Kept,
+                ["droppedMissingBone"] = body.Used.MissingBone,
+                ["droppedLongEdge"] = body.Used.LongEdge,
+            })]),
             ["models"] = new JsonArray([.. build.Models.Select(model => (JsonNode)new JsonObject
             {
                 ["actor"] = model.Actor,
@@ -165,11 +179,6 @@ internal sealed partial class BridgeTools
                 ["triangles"] = model.Triangles,
                 ["kept"] = model.Kept,
                 ["scaling"] = model.Scaling,
-                ["partial"] = model.Partial,
-                ["skinned"] = model.Used.Skinned,
-                ["used"] = model.Used.Kept,
-                ["droppedMissingBone"] = model.Used.MissingBone,
-                ["droppedLongEdge"] = model.Used.LongEdge,
                 ["problem"] = model.Problem,
             })]),
             ["problems"] = new JsonArray([.. build.Problems.Select(problem => (JsonNode)problem)]),

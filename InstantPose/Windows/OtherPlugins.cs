@@ -149,6 +149,7 @@ internal sealed class OtherPlugins : IDisposable
             new("Ctrl snaps", on(config.AllowHoldSnap)),
             new("Shift drops", on(config.AllowRaySnap)),
             new("IK", on(config.Ik)),
+            new("Keep out of bodies", on(config.KeepOutOfBodies)),
             new("Pivot turns", on(config.PivotTurns)),
             new("NSFW bones", on(config.ShowNsfwBones)),
             new("Only moved bones", on(config.OnlyMovedBones)),

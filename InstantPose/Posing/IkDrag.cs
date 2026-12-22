@@ -35,7 +35,7 @@ internal readonly record struct ArmLockRule(string Bone, bool HeadOnly);
 /// comes back with only the bones the solve turned or moved, and the bones below them, replaced, so every other bone keeps its offset
 /// bit for bit (<see cref="PoseGestures.Update"/>). Pure; the offline tests compile this file.
 /// </summary>
-internal sealed class IkDrag
+internal sealed class IkDrag : IContactArm
 {
     private readonly SkeletonDescription skeleton;
     private readonly int primary;
@@ -131,7 +131,7 @@ internal sealed class IkDrag
     public ArmStage ArmCap { get; set; } = ArmStage.Back;
 
     /// <summary>
-    /// What a whole-arm reach keeps its arm out of: the bodies' mesh surface once the editor has read it (<see cref="Contact.PosedSurface"/>);
+    /// What a whole-arm reach keeps its arm out of: the bodies' mesh surface once the editor has read it (<see cref="PosedSurface"/>);
     /// null for the chain's capsules (<see cref="ArmChain.Body"/>).
     /// </summary>
     public IArmObstacle? Obstacle { get; set; }
@@ -141,6 +141,22 @@ internal sealed class IkDrag
 
     /// <summary>Every bone a move's solve may change (its chain, the bones it holds, the hips a head drag moves); empty when the move doesn't drag with IK.</summary>
     public ImmutableArray<int> Touches { get; } = [];
+
+    /// <summary>
+    /// The hands and feet whose limb a move keeps out of bodies (<see cref="Contact.LimbGuard"/>), by index: a dragged hand or foot whose limb alone
+    /// reaches, or the feet a hip drag holds. Empty for any other move: a whole arm keeps itself out (<see cref="Obstacle"/>), and a dragged knee
+    /// or elbow is the end that has to stay where it is dragged.
+    /// </summary>
+    public ImmutableArray<int> Guarded => Moves switch
+    {
+        IkMove.Reach when chain!.Shape == PinChainShape.Limb => [primary],
+        IkMove.Hips => [.. anchors.Where(anchor => anchor.Chain.Shape == PinChainShape.Limb && skeleton.Bones[anchor.Bone].Name is PinChains.FootL or PinChains.FootR)
+            .Select(anchor => anchor.Bone)],
+        _ => [],
+    };
+
+    /// <summary>Every bone that carries skin along while a move runs: <see cref="Touches"/>, and the hips a hip drag moves.</summary>
+    public IEnumerable<int> Carries => Moves == IkMove.Hips ? Touches.Append(hips) : Touches;
 
     /// <summary>
     /// What a move of <paramref name="name"/> solves: which solve, the hips, the chain it bends and its rest, the bones it holds, every
@@ -292,7 +308,7 @@ internal sealed class IkDrag
             if (index.TryGetValue(handName, out var hand) && changed.Contains(hand) && index.TryGetValue(helperName, out var helper) &&
                 !turned.Contains(helper) && skeleton.Bones[helper].Parent == skeleton.Bones[hand].Parent && locked?.Invoke(helper) != true)
             {
-                local[helper] = local[helper] with { Rotation = PoseIk.HelperTurn(skeleton, hand, start[hand].Rotation, local[hand].Rotation, start[helper].Rotation) };
+                local[helper] = local[helper] with { Rotation = MotionMath.HelperTurn(skeleton, hand, start[hand].Rotation, local[hand].Rotation, start[helper].Rotation) };
                 PinSolver.Refresh(skeleton, local, model, helper);
                 changed.Add(helper);
             }

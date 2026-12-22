@@ -12,10 +12,10 @@ namespace InstantPose.Posing.Contact;
 internal static class HandInside
 {
     /// <summary>How deep under the surface a palm centre or fingertip must lie for a hint, and for a Bad one, world metres.</summary>
-    public const float Warn = .015f, Bad = .04f;
+    public const float Warn = HandContactDrag.TipInside, Bad = .04f;
 
     /// <summary>How far down a point's depth is read, world metres; a point deeper reads as this deep.</summary>
-    public const float Reach = .1f;
+    public const float Reach = HandDepth.Reach;
 
     /// <summary>How far from the palm centre the spot its Fix places the palm on may lie, world metres.</summary>
     public const float FixReach = .1f;
@@ -43,15 +43,7 @@ internal static class HandInside
     /// </summary>
     public static (PoseHint? Hint, Vector3 Palm) Check(PalmRig palm, ReadOnlySpan<MotionTransform> pose, ContactSurface surface, Func<int, string?>? owner = null)
     {
-        var centre = palm.CentreOf(pose[palm.Hand]);
-        var world = Vector3.Transform(centre, surface.World);
-        var max = surface.Model(Reach);
-        // Hair is left out: it is soft and often sits off the skin, so a hand in it (behind the head, through a ponytail) isn't in a body.
-        var (deepest, actor) = (-surface.Signed(centre, max, out var at, noHair: true), at);
-        foreach (var chain in palm.Fingers.Chains)
-            if (-surface.Signed(PalmRig.Points(chain, pose)[^1], max, out var tipActor, noHair: true) is var depth && depth > deepest)
-                (deepest, actor) = (depth, tipActor);
-        var metres = deepest * surface.Scale;
+        var (metres, actor, world) = HandDepth.Of(palm, pose, surface);
         if (!(metres > Warn))
             return (null, world);
         var hand = palm.Side == MotionSide.Left ? PinChains.HandL : PinChains.HandR;

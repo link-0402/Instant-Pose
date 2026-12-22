@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using System.Numerics;
 using InstantPose.Camera;
 using InstantPose.Game;
@@ -71,6 +72,14 @@ internal sealed partial class PoseEditor(PoseSession session, Configuration conf
     // The gesture is a one-step tool move (Reach to, Place on body, an inside hint's Fix): its whole arm keeps to the capsules.
     private bool armOneShot;
     private float armOffset;
+    // The Keep out of bodies box: the hands and feet whose limbs a gizmo drag keeps out (none with the box off where it begins), what keeps them
+    // out, made once the build lands, and whether the last send ran with it.
+    private ImmutableArray<int> guardEnds = [];
+    private Task<LimbGuard>? limbGuard;
+    private bool guardSent;
+
+    // The actor and draw object whose body was last read ahead of a drag.
+    private (int Actor, nint Drawn) warmed;
 
     // The IK row, worked out again when the primary bone, its part or the IK box changes.
     private IkChoice choice;
@@ -251,6 +260,13 @@ internal sealed partial class PoseEditor(PoseSession session, Configuration conf
     {
         get => config.Ik;
         set => Set(config.Ik != value, () => config.Ik = value);
+    }
+
+    /// <summary>The Keep out of bodies box: whether a dragged leg or arm swings its knee or elbow out of bodies (<see cref="LimbGuard"/>).</summary>
+    public bool KeepOut
+    {
+        get => config.KeepOutOfBodies;
+        set => Set(config.KeepOutOfBodies != value, () => config.KeepOutOfBodies = value);
     }
 
     /// <summary>The Hold boxes' ticks and a hand drag's Whole arm and Hold head boxes, kept while the plugin runs, as Instant Edit keeps the ticks.</summary>
@@ -459,6 +475,12 @@ internal sealed partial class PoseEditor(PoseSession session, Configuration conf
         {
             Slot = kept;
             Selection.Clear();
+        }
+        // Its body is read ahead, once per draw object, so the first drag finds it ready.
+        if (actor?.Body.Model?.Partial(0) is { Bones.Length: > 0 } && (actor.ObjectIndex, (nint)actor.Slots[(int)SkeletonSlot.Body].DrawObject) is var drawn && drawn != warmed)
+        {
+            warmed = drawn;
+            session.Surfaces.Warm(actor.ObjectIndex);
         }
         var body = SlotModel;
         // A body still being read has no bones yet: its selection waits rather than empties.
@@ -1224,6 +1246,8 @@ internal sealed partial class PoseEditor(PoseSession session, Configuration conf
             ik.Obstacle = ArmObstacle(ik);
         if (contactDrag != null)
             contactSent = contact != null ? (true, Holds.Fit) : (false, ContactFit.Natural);
+        var guard = change.Moves ? GuardNow() : null;
+        guardSent = guard != null;
         var full = contactFull;
         Vector3? twinAim = null;
         float? primaryMiss = null;
@@ -1255,13 +1279,15 @@ internal sealed partial class PoseEditor(PoseSession session, Configuration conf
                 }
                 if (twin == null)
                 {
+                    // The hands and feet stay where the drag has them; their limbs swing out of the bodies.
+                    target = guard?.Apply(target) ?? target;
                     if (mode == null)
                         return target;
-                    // The twins take the plain drag's change; the contact's hand turn and curl stay on the dragged hand.
+                    // The twins take the plain drag's change; the contact's hand turn and curl, and a limb's swing, stay on the dragged side.
                     var twinned = PoseMirror.Twinned(active.Partial, pose, plainTarget, mode, locked);
                     return ReferenceEquals(target, plainTarget) || active.Partial.Description is not { } description
                         ? twinned
-                        : HandContactDrag.Overlay(description, plainTarget, target, twinned);
+                        : ContactDrags.Overlay(description, plainTarget, target, twinned);
                 }
                 if (active.Partial.Description is not { } skeleton)
                     return target;
@@ -1271,7 +1297,7 @@ internal sealed partial class PoseEditor(PoseSession session, Configuration conf
                 var both = twin.MoveTo(target, twinAim.Value, PoseMirror.TwinBend(bend, twinHow));
                 // The primary's miss as the twin's solve left it, against where it was aimed.
                 primaryMiss = Vector3.Distance(both[primary].Position, settled ?? pose[primary].Position + framed.Move);
-                return both;
+                return guard?.Apply(both) ?? both;
             }
             else if (pivot)
                 target = PoseChange.AboutPivot(active.Partial, pose, primary, bones, seen, view);
@@ -1286,6 +1312,8 @@ internal sealed partial class PoseEditor(PoseSession session, Configuration conf
                 : solved;
         if (sent && contact?.Last is { } touched)
             LastContact = touched;
+        if (sent)
+            LastSwings = guard != null ? [.. guard.Swings] : [];
         return sent;
     }
 
@@ -1364,13 +1392,8 @@ internal sealed partial class PoseEditor(PoseSession session, Configuration conf
                 return Capsules(contactBuild == null ? "no bodies read" : contactBuild.IsCompleted ? "the bodies couldn't be read" : "reading the bodies");
             if (bodies.Surface.TriangleCount == 0)
                 return Capsules("no body surface near the arm");
-            // Cut into parts off the framework thread (tens of milliseconds on full bodies), from copies: the bone names resolved here, as they
-            // read the live partials.
-            var boneOf = BodyBoneOf(skeleton);
-            var bones = new Dictionary<string, int>();
-            for (var n = 0; n < bodies.Surface.BoneCount; n++)
-                bones.TryAdd(bodies.Surface.BoneName(n), boneOf(bodies.Surface.BoneName(n)));
-            var (start, turned, actor) = (began.Start.ToArray(), drag.Touches.ToArray(), ActorIndex);
+            // Cut into parts off the framework thread (tens of milliseconds on full bodies), from copies.
+            var (start, turned, actor, bones) = (began.Start.ToArray(), drag.Touches.ToArray(), ActorIndex, BodyBones(bodies, skeleton));
             armSurface = Task.Run(() => new PosedSurface(bodies, skeleton, start, turned, actor, name => bones.GetValueOrDefault(name, -1)));
         }
         if (armSurface.IsFaulted && ArmObstacleState != "capsules: the surface couldn't be cut into parts")
@@ -1393,6 +1416,95 @@ internal sealed partial class PoseEditor(PoseSession session, Configuration conf
     {
         ArmObstacleState = $"capsules: {why}";
         return null;
+    }
+
+    // ---- Limbs kept out of bodies ----
+
+    /// <summary>
+    /// What the last drag of a leg or an arm kept its limbs out of: "surface", or "off: " and why nothing yet (the bodies being read); null before
+    /// the first.
+    /// </summary>
+    public string? GuardState { get; private set; }
+
+    /// <summary>How far each kept-out limb swung in the last send, degrees; empty when none was kept out.</summary>
+    public IReadOnlyList<float> LastSwings { get; private set; } = [];
+
+    /// <summary>
+    /// What keeps the drag's limbs out of bodies now (<see cref="LimbGuard"/>), made once their read has landed and kept for the rest of the drag;
+    /// null until then, when the read failed or found nothing, and with the box off: the drag is the plain one.
+    /// </summary>
+    private LimbGuard? GuardNow()
+    {
+        if (guardEnds.IsEmpty || !KeepOut || ikDrag is not { } drag || gesture is not { } began || began.Partial.Description is not { } skeleton)
+            return null;
+        if (limbGuard == null)
+        {
+            if (ContactBase() is not { } bodies)
+                return Unguarded(contactBuild == null ? "no bodies read" : contactBuild.IsCompleted ? "the bodies couldn't be read" : "reading the bodies");
+            if (bodies.Surface.TriangleCount == 0)
+                return Unguarded("no body surface near the limb");
+            var (start, twin, ends, actor, bones) = (began.Start.ToArray(), twinDrag, guardEnds, ActorIndex, BodyBones(bodies, skeleton));
+            var person = contactBuild!.Result.Bodies.FirstOrDefault(body => body.Actor == actor)?.Person;
+            limbGuard = Task.Run(() => new LimbGuard(bodies, skeleton, start, drag, twin, ends, actor, name => bones.GetValueOrDefault(name, -1), person?.Shape()));
+        }
+        if (limbGuard.IsFaulted && GuardState != "off: the surface couldn't be cut into parts")
+            session.Log.Debug(limbGuard.Exception, "A limb couldn't cut the body surface into parts.");
+        if (!limbGuard.IsCompletedSuccessfully)
+            return Unguarded(limbGuard.IsCompleted ? "the surface couldn't be cut into parts" : "fitting the surface to the bones");
+        GuardState = "surface";
+        return limbGuard.Result;
+    }
+
+    private LimbGuard? Unguarded(string why)
+    {
+        GuardState = $"off: {why}";
+        return null;
+    }
+
+    /// <summary>The drag's <see cref="LimbGuard"/> being made, begun now if its bodies are read (Bridge rounds wait on it); null for none.</summary>
+    public Task? GuardCut()
+    {
+        GuardNow();
+        return limbGuard;
+    }
+
+    /// <summary>
+    /// The hands and feet the drag that began keeps out (<see cref="LimbGuard.Ends"/>): none with the box off, and none for the reasons a whole arm
+    /// keeps its capsules (<see cref="ArmObstacle"/>), an arm under a body gaze and a limb drawn off its built bones.
+    /// </summary>
+    private ImmutableArray<int> GuardEnds()
+    {
+        if (!KeepOut || Slot != SkeletonSlot.Body || ikDrag is not { } drag || gesture is not { Key.Partial: 0 } began || began.Partial.Description is not { } skeleton ||
+            Live() is not { } shown || shown.Partial(0) is not { } drawn)
+            return [];
+        var ends = LimbGuard.Ends(skeleton, drag, twinDrag, LockedIn(Slot, 0, skeleton));
+        if (drag.BackGazed && drag.Moves == IkMove.Reach && skeleton.Bones[primaryIndex].Name is PinChains.HandL or PinChains.HandR)
+        {
+            GuardState = "off: a body gaze turns the chest";
+            return [];
+        }
+        var scale = MathF.Max(MathF.Abs(shown.Scale.X), MathF.Max(MathF.Abs(shown.Scale.Y), MathF.Abs(shown.Scale.Z)));
+        foreach (var end in ends)
+        {
+            var limb = PinSolver.Limb(skeleton, skeleton.Bones[end].Name).Chain;
+            foreach (var bone in new[] { limb.Root, limb.Mid, limb.End })
+                if (bone >= drawn.Length || Vector3.Distance(drawn[bone].Position, began.Start[bone].Position) * scale > MaxArmOffset)
+                {
+                    GuardState = "off: the limb is drawn off its bones (Customize+)";
+                    return [];
+                }
+        }
+        return ends;
+    }
+
+    /// <summary>The surface's bones by name to their index in the body skeleton (<see cref="BodyBoneOf"/>), resolved here as that reads the live partials.</summary>
+    private Dictionary<string, int> BodyBones(ContactSurface bodies, SkeletonDescription skeleton)
+    {
+        var boneOf = BodyBoneOf(skeleton);
+        var bones = new Dictionary<string, int>();
+        for (var n = 0; n < bodies.Surface.BoneCount; n++)
+            bones.TryAdd(bodies.Surface.BoneName(n), boneOf(bodies.Surface.BoneName(n)));
+        return bones;
     }
 
     /// <summary>A surface bone's name to its index in the body skeleton: its own, or for a face's or hair's bone the body bone its partial hangs from; -1 for none.</summary>
@@ -1437,14 +1549,15 @@ internal sealed partial class PoseEditor(PoseSession session, Configuration conf
 
     /// <summary>
     /// Sends the gizmo drag's last change again when the contact state changed since it was sent (Alt pressed or let go, the box or the Fit
-    /// changed, or the bodies came in) without the mouse moving, and a whole arm's when the bodies came in after it was solved against the
-    /// capsules. The overlay calls it each frame of a drag; the release calls it first.
+    /// changed, or the bodies came in) without the mouse moving, a whole arm's when the bodies came in after it was solved against the
+    /// capsules, and a limb's when what keeps it out came in or its box changed. The overlay calls it each frame of a drag; the release calls it first.
     /// </summary>
     public void ContactCheck()
     {
         if (Drag == null || lastChange is not { Moves: true } change || !Editing)
             return;
-        if (contactDrag != null && contactSent != ContactState() || ikDrag is { Moves: IkMove.ArmReach, Last.Obstacle: "capsules" } arm && ArmObstacle(arm) != null)
+        if (contactDrag != null && contactSent != ContactState() || ikDrag is { Moves: IkMove.ArmReach, Last.Obstacle: "capsules" } arm && ArmObstacle(arm) != null ||
+            guardSent != (GuardNow() != null))
             Send(change);
     }
 
@@ -1458,14 +1571,24 @@ internal sealed partial class PoseEditor(PoseSession session, Configuration conf
             : Matrix4x4.Identity;
 
     /// <summary>
-    /// Reads the bodies near the dragged shoulder (<see cref="ContactRadius"/>, <see cref="BodiesNear"/>) for hand contact and a whole arm alike. Read
-    /// once per drag, never again while it lasts.
+    /// Reads the bodies near the dragged shoulder (<see cref="ContactRadius"/>, <see cref="BodiesNear"/>) for hand contact, a whole arm and a limb kept
+    /// out of bodies alike; for a dragged foot or the hips, those near the leg's root or the hips. Read once per drag, never again while it lasts.
     /// </summary>
     private void BeginContactBuild()
     {
-        if (contactBuild != null || DraggedArm() is not { } arm || Live() is not { } shown || shown.Partial(0) is not { } body || arm.Upper >= body.Length)
+        if (contactBuild != null || Live() is not { } shown || shown.Partial(0) is not { } body)
             return;
         contactWorld = PoseGizmo.World(shown.Position, shown.Rotation, shown.Scale);
+        if (DraggedArm() is not { } arm)
+        {
+            // The whole body: each limb leaves its own bones out of what it keeps out of (LimbGuard).
+            if (!guardEnds.IsEmpty && ikDrag is { } drag && gesture?.Partial.Description is { } skeleton &&
+                (drag.Moves == IkMove.Hips ? primaryIndex : PinSolver.Limb(skeleton, skeleton.Bones[primaryIndex].Name).Chain.Root) is var from && from < body.Length)
+                contactBuild = BodiesNear([], Vector3.Transform(body[from].Position, contactWorld), ContactRadius).Build;
+            return;
+        }
+        if (arm.Upper >= body.Length)
+            return;
         // With a mirror mode on, the twin arm follows the drag: it isn't where it was read, so it is left out too.
         var mirrored = PrimaryBone is { } bone && MirrorModeOf(bone) != MirrorMode.None;
         contactBuild = BodiesNear(arm.Side, Vector3.Transform(body[arm.Upper].Position, contactWorld), ContactRadius, mirrored).Build;
@@ -1490,15 +1613,21 @@ internal sealed partial class PoseEditor(PoseSession session, Configuration conf
     private (Task<SurfaceBuild> Build, List<int> Actors) BodiesNear(MotionSide side, Vector3 shoulder, float radius, bool bothArms = false)
     {
         string[] suffixes = bothArms ? ["_l", "_r"] : [side == MotionSide.Left ? "_l" : "_r"];
-        var requests = new List<SurfaceRequest> { new(ActorIndex, session.Surfaces.WithBonesBelow(ActorIndex, suffixes.SelectMany(suffix => new[] { "j_ude_a" + suffix, "n_hkata" + suffix }))) };
+        return BodiesNear(suffixes.SelectMany(suffix => new[] { "j_ude_a" + suffix, "n_hkata" + suffix }), shoulder, radius);
+    }
+
+    /// <summary>The bodies near <paramref name="centre"/> (world), the posed actor without the bones <paramref name="without"/> and those below them.</summary>
+    private (Task<SurfaceBuild> Build, List<int> Actors) BodiesNear(IEnumerable<string> without, Vector3 centre, float radius)
+    {
+        var requests = new List<SurfaceRequest> { new(ActorIndex, session.Surfaces.WithBonesBelow(ActorIndex, without)) };
         foreach (var other in session.Tracker.Actors)
             if (other.ObjectIndex != ActorIndex && session.Surfaces.BoneWorld(other.ObjectIndex, "j_sebo_c") is { } chest &&
-                Vector3.Distance(chest, shoulder) <= radius + .8f)
+                Vector3.Distance(chest, centre) <= radius + .8f)
                 requests.Add(new SurfaceRequest(other.ObjectIndex, new HashSet<string>()));
         List<int> actors = [.. requests.Select(request => request.ObjectIndex)];
         try
         {
-            return (session.Surfaces.BuildAsync(requests, shoulder, radius, outerLayer: true), actors);
+            return (session.Surfaces.BuildAsync(requests, centre, radius, outerLayer: true), actors);
         }
         catch (Exception e)
         {
@@ -1527,7 +1656,7 @@ internal sealed partial class PoseEditor(PoseSession session, Configuration conf
         {
             contactFull = false;
         }
-        return LastContact is { Full: true, OutOfReach: true } ? HandContactDrag.OutOfReach : null;
+        return LastContact is { Full: true, OutOfReach: true } ? ContactDrags.OutOfReach : null;
     }
 
     private void Finish()
@@ -1558,6 +1687,9 @@ internal sealed partial class PoseEditor(PoseSession session, Configuration conf
         armSurface = null;
         armOffset = 0;
         armOneShot = false;
+        guardEnds = [];
+        limbGuard = null;
+        guardSent = false;
         lastChange = null;
         ContactHeld = false;
         Drag = null;
@@ -1591,22 +1723,24 @@ internal sealed partial class PoseEditor(PoseSession session, Configuration conf
         LastContact = null;
         armOffset = gesture != null ? ArmDrawnOffset(gesture.Start) : 0;
         armOneShot = !contact;
-        // A whole arm reads the bodies too, to keep out of their surface once read; not for a one-step move (Reach to), which is over before
-        // they could be, nor when it would keep the capsules anyway (ArmObstacle).
-        if (contactDrag != null && Holds.ContactFor(ContactHeld) ||
+        LastSwings = [];
+        guardEnds = contact ? GuardEnds() : [];
+        // A whole arm and a limb kept out of bodies read them too, to keep out of their surface once read; not for a one-step move (Reach to),
+        // which is over before they could be, nor when a whole arm would keep the capsules anyway (ArmObstacle).
+        if (contactDrag != null && Holds.ContactFor(ContactHeld) || !guardEnds.IsEmpty ||
             contact && ikDrag is { Moves: IkMove.ArmReach, BackGazed: false } && armOffset <= MaxArmOffset)
             BeginContactBuild();
         return true;
     }
 
     /// <summary>
-    /// The gesture's hand contact (<see cref="HandContactDrag.For"/>) when <paramref name="ik"/> lets a hand's IK move on the body settle, with the
+    /// The gesture's hand contact (<see cref="ContactDrags.For"/>) when <paramref name="ik"/> lets a hand's IK move on the body settle, with the
     /// posed actor as its own and the drawn palm's offset measured now; null otherwise.
     /// </summary>
     private HandContactDrag? NewContact(IkChoice ik)
     {
         if (!ik.Contacts || Slot != SkeletonSlot.Body || ikDrag is not { Moves: IkMove.Reach or IkMove.ArmReach } drag || gesture is not { Key.Partial: 0 } began ||
-            began.Partial.Description is not { } skeleton || HandContactDrag.For(skeleton, primaryIndex, drag, LockedIn(Slot, 0, skeleton)) is not { } contact)
+            began.Partial.Description is not { } skeleton || ContactDrags.For(skeleton, primaryIndex, drag, LockedIn(Slot, 0, skeleton)) is not { } contact)
             return null;
         contact.OwnActor = ActorIndex;
         // The drawn palm against the built one (Customize+ scale shows the hand elsewhere), measured now, while the drawn pose is the start's.

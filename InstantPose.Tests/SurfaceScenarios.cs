@@ -33,6 +33,8 @@ internal static class SurfaceScenarios
         Scenarios.Run(SkinningRacialDeformer);
         Scenarios.Run(SkinningEightWeights);
         Scenarios.Run(SkinningThroughATurnedParent);
+        Scenarios.Run(ModelsMakeOneSkin);
+        Scenarios.Run(PersonReadByTheLibrary);
         Scenarios.Run(ReaderReadsV6);
         Scenarios.Run(ReaderAttributesAndShapes);
         Scenarios.Run(ReaderRefusesBadFiles);
@@ -391,30 +393,36 @@ internal static class SurfaceScenarios
 
     static BodySurface Build(ContactModel mesh, SurfaceSkeleton skeleton, Vector3 centre, float radius, out SurfaceBuildStats stats,
         IReadOnlySet<string>? exclude = null, Matrix4x4? world = null, RacialDeformer? deformer = null, bool hair = false) =>
-        SurfaceBuilder.Build([new SurfaceActor(201, world ?? Matrix4x4.Identity, [skeleton], [new SurfaceModel(mesh, deformer, hair)], exclude ?? new HashSet<string>())],
-            centre, radius, outerLayer: false, out stats);
+        SurfaceBuilder.Build([Body(world ?? Matrix4x4.Identity, skeleton, [new SurfaceModel(mesh, deformer, hair)], exclude)], centre, radius, outerLayer: false, out stats);
+
+    /// <summary>An actor's models as the plugin's own reader hands them to the library's builder (<see cref="ModelSkin"/>).</summary>
+    static ContactBody Body(Matrix4x4 world, SurfaceSkeleton skeleton, SurfaceModel[] models, IReadOnlySet<string>? exclude = null)
+    {
+        var skin = ModelSkin.Of([skeleton], models);
+        return new ContactBody(201, skin, ModelSkin.Pose(skin, [skeleton]), world, exclude ?? new HashSet<string>());
+    }
 
     static void CoarseModelsKept()
     {
         // Two triangles of 30 cm, beside a fine strip: the vanilla top and legs of Roegadyn and Hrothgar men are coarse, and drawn.
         var big = Model([], [Vector3.Zero, new(0.3f, 0, 0), new(0, 0.3f, 0), new(0.3f, 0.3f, 0)], [0, 1, 2, 1, 3, 2]);
         var fine = Strip(out _, out _);
-        var surface = SurfaceBuilder.Build([new SurfaceActor(201, Matrix4x4.Identity, [Bones(StripBones)],
-            [new SurfaceModel(big, null, false), new SurfaceModel(fine, null, false)], new HashSet<string>())], Vector3.Zero, float.PositiveInfinity, false, out var stats);
-        Assertions.Check(stats.Models[0].Kept == 2 && stats.Models[1].Kept == 100 && surface.TriangleCount == 102,
-            $"a coarse model joins the surface like any other ({stats.Models[0]})");
+        var surface = SurfaceBuilder.Build([Body(Matrix4x4.Identity, Bones(StripBones), [new SurfaceModel(big, null, false), new SurfaceModel(fine, null, false)])],
+            Vector3.Zero, float.PositiveInfinity, false, out var stats);
+        Assertions.Check(stats.Bodies[0].Kept == 102 && surface.TriangleCount == 102 && Enumerable.Range(0, 102).Count(t => Vector3.Distance(surface.Corner(t, 0), surface.Corner(t, 1)) > 0.2f) == 2,
+            $"a coarse model joins the surface like any other ({stats.Bodies[0]})");
     }
 
     static void TrimmedByRadius()
     {
         var mesh = Strip(out var positions, out var triangles);
         var all = Build(mesh, Bones(StripBones), Vector3.Zero, float.PositiveInfinity, out var full);
-        Assertions.Check(all.TriangleCount == 100 && full.Models[0].Skinned == 102, "untrimmed keeps every triangle and vertex");
+        Assertions.Check(all.TriangleCount == 100 && full.Bodies[0].Skinned == 102, "untrimmed keeps every triangle and vertex");
         var trimmed = Build(mesh, Bones(StripBones), Vector3.Zero, 0.31f, out var stats);
         var expected = Enumerable.Range(0, 100).Count(t => Enumerable.Range(0, 3).Any(k => Corner(positions, triangles, t, k).Length() <= 0.31f));
         Assertions.Check(trimmed.TriangleCount == expected && expected == 32, $"a 31 cm sphere keeps the triangles with a corner inside ({trimmed.TriangleCount} of {expected})");
         // Bone b lies 1 m away, past the radius and margin: its vertices are never skinned, nor the triangles touching them.
-        Assertions.Check(stats.Models[0].Skinned == 50, $"only bone a's vertices are skinned ({stats.Models[0].Skinned})");
+        Assertions.Check(stats.Bodies[0].Skinned == 50, $"only bone a's vertices are skinned ({stats.Bodies[0].Skinned})");
         var outside = Enumerable.Range(0, trimmed.TriangleCount).All(t => Enumerable.Range(0, 3).Any(k => trimmed.Corner(t, k).Length() <= 0.31f));
         Assertions.Check(outside, "every kept triangle reaches into the sphere");
     }
@@ -434,15 +442,15 @@ internal static class SurfaceScenarios
         // The skeleton lacks bone b: the triangles with a corner mostly on it go (columns 24 to 49), counted.
         var mesh = Strip(out var positions, out var triangles);
         var surface = Build(mesh, Bones([("a", Vector3.Zero)]), Vector3.Zero, float.PositiveInfinity, out var stats);
-        Assertions.Check(surface.TriangleCount == 48 && stats.Models[0] is { Kept: 48, MissingBone: 52, LongEdge: 0 },
-            $"triangles on a bone the skeleton lacks are dropped and counted ({stats.Models[0]})");
+        Assertions.Check(surface.TriangleCount == 48 && stats.Bodies[0] is { Kept: 48, MissingBone: 52, LongEdge: 0 },
+            $"triangles on a bone the skeleton lacks are dropped and counted ({stats.Bodies[0]})");
 
         // A 60 cm triangle among the strip's 2 cm ones: dropped and counted, the rest kept.
         Vector3[] big = [new(0, 0.1f, 0), new(0.6f, 0.1f, 0), new(0, 0.7f, 0)];
         var withBig = Model(["a", "b"], [.. positions, .. big], [.. triangles, 102, 103, 104], v => ([v < 102 && positions[v].X >= 0.49f ? 1 : 0], [1f]));
         var kept = Build(withBig, Bones(StripBones), Vector3.Zero, float.PositiveInfinity, out var edges);
-        Assertions.Check(kept.TriangleCount == 100 && edges.Models[0] is { Kept: 100, LongEdge: 1, MissingBone: 0 },
-            $"a triangle with an edge over {SurfaceBuilder.MaxEdge} m is dropped and counted ({edges.Models[0]})");
+        Assertions.Check(kept.TriangleCount == 100 && edges.Bodies[0] is { Kept: 100, LongEdge: 1, MissingBone: 0 },
+            $"a triangle with an edge over {SurfaceBuilder.MaxEdge} m is dropped and counted ({edges.Bodies[0]})");
     }
 
     static void SkinningBindPoseWorld()
@@ -505,7 +513,7 @@ internal static class SurfaceScenarios
         Assertions.Check(deformer.BoneCount == 1 && PoseFixture.Near(deformer.For("j_a").Point(new Vector3(1, 2, 3)), new Vector3(2.1f, 2, 3)),
             "the deformer reads the bone's matrix");
         var p = new Vector3(0.3f, 1, 0.2f);
-        Assertions.Check(PoseFixture.Near(Vector3.Transform(p, SkinMath.Matrix(deformer.For("j_a"))), deformer.For("j_a").Point(p)), "its row-vector matrix moves a point alike");
+        Assertions.Check(PoseFixture.Near(Vector3.Transform(p, ModelMath.Matrix(deformer.For("j_a"))), deformer.For("j_a").Point(p)), "its row-vector matrix moves a point alike");
         Assertions.Check(RacialDeformer.Create(Pbd(), 801, 801).BoneCount == 0, "the same race needs no deformer");
         Assertions.Reject(() => RacialDeformer.Create(Pbd(), 201, 801), "a race that isn't an ancestor is refused");
 
@@ -522,7 +530,7 @@ internal static class SurfaceScenarios
         // transform then the parent's (local * bind[parent] for row vectors), at (0, 1, -0.5) turned like the parent.
         var parentTurn = Quaternion.CreateFromAxisAngle(Vector3.UnitY, MathF.PI / 2);
         var childAt = new Vector3(0, 1, 0) + Vector3.Transform(new Vector3(0.5f, 0, 0), parentTurn);
-        var bind = SkinMath.Bind([At(new(0, 1, 0), parentTurn), At(new(0.5f, 0, 0))], [-1, 0]);
+        var bind = ModelMath.Bind([At(new(0, 1, 0), parentTurn), At(new(0.5f, 0, 0))], [-1, 0]);
         Assertions.Check(PoseFixture.Near(bind[1].Translation, childAt, 1e-5f) && PoseFixture.Near(bind[1].Translation, new Vector3(0, 1, -0.5f), 1e-5f),
             "a child's bind place goes through its parent's turned reference");
 
@@ -554,7 +562,54 @@ internal static class SurfaceScenarios
         Assertions.Check(mesh.Stride == 8 && mesh.Counts[0] == 8 && MathF.Abs(mesh.SkinWeights.Take(8).Sum() - 1) < 1e-6f, "eight influences are kept and their weights normalised");
         var surface = Build(mesh, skeleton, Vector3.Zero, float.PositiveInfinity, out _);
         var mean = offsets.Aggregate(Vector3.Zero, (sum, offset) => sum + offset) / 8;
-        Assertions.Check(PoseFixture.Near(surface.Corner(0, 0), p + mean, 1e-5f), "a vertex on eight bones moves by their weighted blend");
+        // The skin keeps a weight as a share of 255, as the game's models do.
+        Assertions.Check(PoseFixture.Near(surface.Corner(0, 0), p + mean, 3e-4f), "a vertex on eight bones moves by their weighted blend");
+    }
+
+    static void ModelsMakeOneSkin()
+    {
+        // A race's top, drawn through a deformer, over legs of the actor's own race: each on its own copy of j_a, a corner's weights sum to 255.
+        var deformer = RacialDeformer.Create(Pbd(), 801, 201);
+        var skeleton = Bones([("j_a", new Vector3(0, 1, 0)), ("j_b", new Vector3(0, 2, 0))]);
+        var p = new Vector3(0.3f, 1, 0.2f);
+        Vector3[] corners = [p, p + Vector3.UnitX * 0.01f, p + Vector3.UnitZ * 0.01f];
+        var top = Model(["j_b", "j_a"], corners, [0, 1, 2], _ => ([1, 0], [1f / 3, 2f / 3]));
+        var legs = Model(["j_a"], corners, [0, 1, 2], _ => ([0], [1f]));
+        var skin = ModelSkin.Of([skeleton], [new SurfaceModel(top, deformer, false), new SurfaceModel(legs, null, true)]);
+        Assertions.Check(skin.Bones.SequenceEqual(["j_b", "j_a", "j_a"]) && skin.Positions.Length == 6 && skin.Triangles.SequenceEqual([0, 1, 2, 3, 4, 5]) &&
+                         skin.Hair.SequenceEqual([false, true]), "an actor's models make one skin, each with its own bones");
+        Assertions.Check(skin.SkinWeights.Chunk(skin.Slots).All(weights => weights.Sum(weight => weight) == 255), "a vertex's weights sum to 255");
+        var surface = SurfaceBuilder.Build([new ContactBody(201, skin, ModelSkin.Pose(skin, [skeleton]), Matrix4x4.Identity, new HashSet<string>())],
+            Vector3.Zero, float.PositiveInfinity, false, out _);
+        Assertions.Check(PoseFixture.Near(surface.Corner(0, 0), Vector3.Lerp(p, deformer.For("j_a").Point(p), 1f / 3), 1e-3f) && PoseFixture.Near(surface.Corner(1, 0), p, 1e-5f),
+            "the deformer reshapes only its own model");
+    }
+
+    static void PersonReadByTheLibrary()
+    {
+        // The V6 model through LinkIk's reader, then posed by names as the plugin copies them: a bone moved takes its vertices along.
+        const string path = "chara/equipment/e6001/model/c0801e6001_top.mdl";
+        LinkIk.BoneTransform rest = new(Vector3.Zero, Quaternion.Identity, Vector3.One);
+        var input = new LinkIk.CharacterInput(801, [new LinkIk.SkeletonInput(["j_x", "j_y", "j_z"], [-1, 0, 1], [rest, rest, rest])], [new LinkIk.ModelInput(path, path, 1)]);
+        var body = new LinkIk.BodyReader(file => file == path ? Mdl() : null).Read(input);
+        Assertions.Require(body.Meshes.Length == 1 && body.Corners.Length == 6, $"the library reads the model's two triangles ({string.Join(" ", body.Problems)})");
+        var skin = ContactSkin.From(body);
+        var moved = new Vector3(0.1f, 0.2f, 0.3f);
+        var skeletons = new[]
+        {
+            new SurfaceSkeleton(["j_x", "j_y", "j_z"], [-1, 0, 1], [At(default), At(default), At(default)], [At(moved), At(default), At(default)]),
+            // Another partial's bone of the same name: the first, the body's, gives it.
+            new SurfaceSkeleton(["j_x"], [-1], [At(default)], [At(Vector3.One)]),
+        };
+        var world = Matrix4x4.CreateTranslation(0, 0, 5);
+        var surface = SurfaceBuilder.Build([new ContactBody(200, skin, ModelSkin.Pose(skin, skeletons), Matrix4x4.Identity, new HashSet<string>()),
+            new ContactBody(201, skin, ModelSkin.Pose(skin, skeletons), world, new HashSet<string>())], Vector3.Zero, float.PositiveInfinity, false, out var stats);
+        Assertions.Check(surface.TriangleCount == 4 && stats.Bodies.Count == 2 && surface.Actors.SequenceEqual([200, 201]), "two people make one surface, each told apart");
+        // Corner 1 of the first triangle is wholly on j_x.
+        var corners = Enumerable.Range(0, 4).SelectMany(t => Enumerable.Range(0, 3).Select(k => surface.Corner(t, k))).ToList();
+        var expected = new Vector3(0.02f, 0, 0) + moved;
+        Assertions.Check(corners.Any(at => PoseFixture.Near(at, expected, 1e-4f)) && corners.Any(at => PoseFixture.Near(at, expected + new Vector3(0, 0, 5), 1e-4f)),
+            "the pose moves the skin, then each actor's place");
     }
 
     // ---- Model reader ----
@@ -889,10 +944,10 @@ internal static class SurfaceScenarios
         var world = Matrix4x4.CreateRotationY(0.6f) * Matrix4x4.CreateTranslation(12, 0, -4);
         var chest = Vector3.Transform(BodyParts[3].Centre, world);
         var exclude = new HashSet<string> { "j_ude_a_r", "j_ude_b_r", "j_te_r" };
-        var actor = new SurfaceActor(201, world, [skeleton], [.. models.Select(model => new SurfaceModel(model, null, false))], new HashSet<string>());
+        var actor = Body(world, skeleton, [.. models.Select(model => new SurfaceModel(model, null, false))]);
         var dragged = actor with { Exclude = exclude };
 
-        BodySurface Once(SurfaceActor who, float radius, bool outer, out SurfaceBuildStats stats, out double ms)
+        BodySurface Once(ContactBody who, float radius, bool outer, out SurfaceBuildStats stats, out double ms)
         {
             var clock = Stopwatch.StartNew();
             var built = SurfaceBuilder.Build([who], chest, radius, outer, out stats);
@@ -904,7 +959,7 @@ internal static class SurfaceScenarios
         Once(actor, float.PositiveInfinity, true, out _, out _);
         Once(dragged, 1.2f, false, out _, out _);
 
-        string Row(string name, SurfaceActor who, float radius, bool outer, out BodySurface surface)
+        string Row(string name, ContactBody who, float radius, bool outer, out BodySurface surface)
         {
             var totals = new List<double>();
             var skins = new List<double>();

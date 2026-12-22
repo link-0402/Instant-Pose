@@ -219,7 +219,7 @@ internal static class HandContactScenarios
     internal static Mesh Torso => Capsule(new Vector3(0, 0.98f, 0), new Vector3(0, 1.38f, 0), 0.13f);
 
     /// <summary>The meshes as one surface, each on its actor (0 the posed one, object 200; 1 a partner, object 201).</summary>
-    static BodySurface Surface(params (Mesh Mesh, int Actor)[] shells)
+    internal static BodySurface Surface(params (Mesh Mesh, int Actor)[] shells)
     {
         var positions = new List<Vector3>();
         var normals = new List<Vector3>();
@@ -245,7 +245,7 @@ internal static class HandContactScenarios
     {
         var at = rig.At(hand);
         var drag = new IkDrag(rig.Skeleton, at, [at], [hand], holds ?? new DragHolds(), true, false, locked);
-        var contact = HandContactDrag.For(rig.Skeleton, at, drag, locked);
+        var contact = ContactDrags.For(rig.Skeleton, at, drag, locked);
         Assertions.Require(contact != null, $"{hand}'s drag has hand contact");
         contact!.Surface = surface != null ? new ContactSurface(surface, world ?? Matrix4x4.Identity) : null;
         contact.OwnActor = 200;
@@ -434,7 +434,7 @@ internal static class HandContactScenarios
         Assertions.Check(ReferenceEquals(settled, plain), "the hand stays where the drag left it, bit for bit");
         Assertions.Check(settled[hand] != rig.Pose[hand], "not back where the drag began");
         Assertions.Check(drag.Last is { } last && last.Aim == report!.Aim && last.Miss == report.Miss, "the drag's report is the plain solve's");
-        Assertions.Check(HandContactDrag.OutOfReach.StartsWith("Out of reach", StringComparison.Ordinal), "the status line says Out of reach");
+        Assertions.Check(ContactDrags.OutOfReach.StartsWith("Out of reach", StringComparison.Ordinal), "the status line says Out of reach");
     }
 
     static void NothingNearLeavesTheDrag()
@@ -636,7 +636,7 @@ internal static class HandContactScenarios
         var names = rig.Skeleton.Bones.Select(bone => bone.Name).ToArray();
         MirrorMode Mode(int bone) => names[bone].EndsWith("_l", StringComparison.Ordinal) ? MirrorMode.Mirror : MirrorMode.None;
         var twinned = PoseMirror.Twinned(rig.Partial, rig.Pose, plain, Mode);
-        var both = HandContactDrag.Overlay(rig.Skeleton, plain, settled, twinned);
+        var both = ContactDrags.Overlay(rig.Skeleton, plain, settled, twinned);
         var left = Enumerable.Range(0, names.Length).Where(b => names[b].EndsWith("_l", StringComparison.Ordinal)).ToArray();
         var right = Enumerable.Range(0, names.Length).Where(b => names[b].EndsWith("_r", StringComparison.Ordinal)).ToArray();
         // 0.1°: Degrees reads float noise in a unit quaternion's dot as up to 0.04°.
@@ -672,7 +672,7 @@ internal static class HandContactScenarios
             Assertions.Require(MathF.Abs(Lean(rig, settled) - Lean(rig, plain)) > 0.05f,
                 $"{when}: the settled back leans differently ({Lean(rig, settled):F2}° against {Lean(rig, plain):F2}°)");
             var twinned = PoseMirror.Twinned(rig.Partial, rig.Pose, plain, Mode, bone => bone == forearm);
-            var both = HandContactDrag.Overlay(rig.Skeleton, plain, settled, twinned);
+            var both = ContactDrags.Overlay(rig.Skeleton, plain, settled, twinned);
             var (start, mirrored, now) = (MotionMath.LocalSpace(rig.Skeleton, rig.Pose), MotionMath.LocalSpace(rig.Skeleton, twinned), MotionMath.LocalSpace(rig.Skeleton, both));
             Assertions.Require(Degrees(start[upper].Rotation, mirrored[upper].Rotation) > 30, $"{when}: the plain drag's mirror turns the right upper arm");
             Assertions.Check(Degrees(mirrored[upper].Rotation, now[upper].Rotation) < 0.1f,

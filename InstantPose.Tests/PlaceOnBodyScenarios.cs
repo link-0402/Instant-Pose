@@ -81,7 +81,7 @@ internal static class PlaceOnBodyScenarios
     {
         var at = rig.At(hand);
         var drag = new IkDrag(rig.Skeleton, at, [at], [hand], holds ?? new DragHolds(), true, false);
-        var contact = HandContactDrag.For(rig.Skeleton, at, drag, null);
+        var contact = ContactDrags.For(rig.Skeleton, at, drag, null);
         Assertions.Require(contact != null, $"{hand}'s drag has hand contact");
         contact!.Surface = new ContactSurface(surface, world ?? Matrix4x4.Identity);
         contact.OwnActor = 200;
@@ -437,7 +437,7 @@ internal static class PlaceOnBodyScenarios
         var spot = Pick(surface, new Vector3(0.4f, 1.3f, 1.2f), new Vector3(0.06f, 1.25f, 0.115f), "the chest");
         var at = rig.At("j_te_l");
         var drag = new IkDrag(rig.Skeleton, at, [at], ["j_te_l"], new DragHolds(), true, false);
-        var contact = HandContactDrag.For(rig.Skeleton, at, drag, null)!;
+        var contact = ContactDrags.For(rig.Skeleton, at, drag, null)!;
         contact.Surface = new ContactSurface(surface, Matrix4x4.Identity);
         contact.Placed = spot.Point;
         var aim = rig.Pose[at].Position + BodyPlace.Move(contact.Palm, rig.Pose[at], spot, ContactFits.Gap(ContactFit.Natural), Matrix4x4.Identity)!.Value;

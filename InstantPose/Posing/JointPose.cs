@@ -198,7 +198,7 @@ internal static class JointPose
     /// turn under its parent: the shoulder's (<c>n_hkata</c>) twisted back <see cref="ShoulderTwist"/> of the upper arm's twist about its
     /// own X, its clavicle following <paramref name="chest"/> as the reference holds it, with no swing; the elbow's (<c>n_hhiji</c>) halfway
     /// between the upper arm and the forearm, half of the forearm's turn from rest back, as Instant Edit's <c>NaturalJoints</c> puts it;
-    /// the wrist's (<c>n_hte</c>) rolled half the hand's roll about the forearm (<see cref="PoseIk.HelperTurn(Vector3, Quaternion, Quaternion, Quaternion)"/>).
+    /// the wrist's (<c>n_hte</c>) rolled half the hand's roll about the forearm (<see cref="MotionMath.HelperTurn(Vector3, Quaternion, Quaternion, Quaternion)"/>).
     /// Each only once the bones it follows are written and the reference has it.
     /// </summary>
     private static void Helpers(Work pose, string side, Quaternion? chest)
@@ -222,7 +222,7 @@ internal static class JointPose
         if (pose.Posed(hand) is { } palm && pose.Has(wrist))
         {
             var axis = Vector3.Transform(pose.At(hand) - pose.At(lower), Quaternion.Inverse(forearmRest));
-            pose.Set(wrist, forearm * PoseIk.HelperTurn(axis, Local(forearmRest, pose.Turn(hand)), Local(forearm, palm), Local(forearmRest, pose.Turn(wrist))));
+            pose.Set(wrist, forearm * MotionMath.HelperTurn(axis, Local(forearmRest, pose.Turn(hand)), Local(forearm, palm), Local(forearmRest, pose.Turn(wrist))));
         }
     }
 

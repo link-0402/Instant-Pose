@@ -190,14 +190,14 @@ internal static class BodyPlace
         !drawable ? (true, null) : lights ? (true, LightsTook) : places ? (true, PlacesTook) : (false, null);
 
     /// <summary>
-    /// The world ray under <paramref name="mouse"/> (<paramref name="origin"/> and <paramref name="size"/> the viewport's): <see cref="SkinMath.Ray"/>
+    /// The world ray under <paramref name="mouse"/> (<paramref name="origin"/> and <paramref name="size"/> the viewport's): <see cref="ModelMath.Ray"/>
     /// for a perspective camera, and for an orthographic one (<see cref="PoseGizmo.IsOrtho"/>) the line through the near and far planes there,
     /// from the one nearer the camera (the game's depth may run reversed). Null when the camera can't be undone.
     /// </summary>
     public static (Vector3 Origin, Vector3 Direction)? Ray(Matrix4x4 view, Matrix4x4 projection, Vector2 mouse, Vector2 origin, Vector2 size)
     {
         if (!PoseGizmo.IsOrtho(projection))
-            return SkinMath.Ray(view, projection, mouse, origin, size);
+            return ModelMath.Ray(view, projection, mouse, origin, size);
         if (!Matrix4x4.Invert(view, out var toWorld) || !Matrix4x4.Invert(projection, out var toView))
             return null;
         var at = (mouse - origin) / size;

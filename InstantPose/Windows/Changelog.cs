@@ -29,6 +29,7 @@ internal static class ChangelogCatalog
             Highlight("High-quality still: a picture with clean edges and, if you want, real depth of field. It's on the Effects page."),
             Highlight("Undo and redo for lights, props, the world and effects: use the buttons next to their name, or Ctrl+Z while one is picked."),
             Highlight("Slappy window: link actors with Slappy & Grabby, line them up, play animations on them in step and change each actor's settings. Scenes save it too."),
+            Entry("Keep out of bodies: a dragged leg or arm swings its knee or elbow around a body. It's in the IK row."),
             Entry("Take a photo without the UI: the camera button in the main window, or a hotkey you set."),
             Entry("Arrange selected actors: swap, line up, space evenly or face each other or the camera, and set where they all look."),
             Entry("Pose library: load a random pose, make missing thumbnails and pin folders to the top."),

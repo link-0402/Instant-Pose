@@ -68,6 +68,18 @@ internal sealed partial class BridgeTools
                     // The arm keeps the capsules; ik.last.armSurface says why.
                 }
             }
+            // And what keeps a leg or an arm out of the bodies.
+            if (OnFramework(() => editor.GuardCut()) is { } guard)
+            {
+                try
+                {
+                    guard.Wait(TimeSpan.FromSeconds(10));
+                }
+                catch (AggregateException)
+                {
+                    // The drag is the plain one; ik.guard says why.
+                }
+            }
         }
         // place_on_body begins the pick on one frame and waits here for its bodies, then places on another. After a Shift place the pick reads
         // them again a couple of the writer's frames on: that read is waited for to begin (up to 3 s), then to end.
@@ -592,13 +604,15 @@ internal sealed partial class BridgeTools
     }
 
     /// <summary>
-    /// ik: sets the IK box, the Bend slider, the Whole arm and Hold head boxes, the Hand contact box and its Fit (hand_contact, fit) and the Hold
+    /// ik: sets the IK box, the Keep out of bodies box (keep_out), the Bend slider, the Whole arm and Hold head boxes, the Hand contact box and its Fit (hand_contact, fit) and the Hold
     /// boxes the primary bone's drag shows, as the window's controls do.
     /// </summary>
     private string IkSettings(JsonObject arguments)
     {
         if (arguments["enabled"] is JsonValue)
             editor.Ik = Bool(arguments, "enabled");
+        if (arguments["keep_out"] is JsonValue)
+            editor.KeepOut = Bool(arguments, "keep_out");
         if (arguments["bend"] is JsonValue)
             editor.DragBend = Math.Clamp(Float(arguments, "bend"), -180, 180);
         if (arguments["whole_arm"] is JsonValue)
@@ -854,6 +868,9 @@ internal sealed partial class BridgeTools
             ["enabled"] = choice.IkEnabled,
             ["drags"] = choice.Drags,
             ["tip"] = choice.Tip,
+            ["keepOut"] = editor.KeepOut,
+            ["guard"] = editor.GuardState,
+            ["swings"] = new JsonArray(editor.LastSwings.Select(swing => (JsonNode)Round(swing)).ToArray()),
             ["bendShown"] = choice.Bends,
             ["bend"] = Round(editor.DragBend),
             ["wholeArmShown"] = choice.Arms,

@@ -54,7 +54,7 @@ internal sealed class PoseSession : IDisposable
             Models = new ModelTransformService(Tracker, objects, Transforms, () => GPose.IsGPosing, hooks, log);
             Spawner = new ActorSpawner(Tracker, objects, () => GPose.IsGPosing, () => YourCopy.Index, hooks, log);
             Collections = new PenumbraCollections(pluginInterface, log);
-            Surfaces = new BodySurfaces(framework, data, Tracker, Writer, Collections, log);
+            Surfaces = new BodySurfaces(pluginInterface, framework, data, Tracker, Writer, Collections, log);
             Animations = new AnimationPlayer(Tracker, () => GPose.IsGPosing, new AnimationFit(data, Collections, log), log);
             // A spawn about to be deleted plays nothing more: its playback is forgotten before the game frees it.
             Spawner.BeforeDelete = Animations.ActorGone;
@@ -1195,6 +1195,7 @@ internal sealed class PoseSession : IDisposable
         // What we added to it is forgotten, with no game call.
         Statuses.ForgetActor(objectIndex);
         Models.Forget(objectIndex);
+        Surfaces.Forget(objectIndex);
         var dropped = ForgetEdits(objectIndex);
         Captures.ClearActor(objectIndex);
         LastImports.Remove(objectIndex);

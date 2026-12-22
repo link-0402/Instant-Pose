@@ -1632,7 +1632,7 @@ internal sealed class PosingWindow : ToolWindow
 
     /// <summary>
     /// The IK row, after Instant Edit's gizmo row (<c>Ui/Timeline/BoneEditor.cs</c>, <c>DrawGizmoChoice</c>): the IK box with its tip and the
-    /// Pivot box, the Hold boxes while a drag moves the hips, the head or a back bone, and the Bend slider while it drags a hand or a foot,
+    /// Pivot and Keep out of bodies boxes, the Hold boxes while a drag moves the hips, the head or a back bone, and the Bend slider while it drags a hand or a foot,
     /// with a hand's Whole arm and Hand contact boxes above it.
     /// With no bone selected the IK box shows and sets the IK setting itself.
     /// </summary>
@@ -1653,6 +1653,14 @@ internal sealed class PosingWindow : ToolWindow
         if (Ui.Checkbox("Pivot##gizmo-pivot", ref pivot))
             editor.Pivot = pivot;
         Ui.Tooltip("Rotate several selected bones as one piece around the active bone, without IK. Off, each rotates in place.");
+        UiHelpers.SameLineIfFits(ImGui.GetFrameHeight() + ImGui.GetStyle().ItemInnerSpacing.X + ImGui.CalcTextSize("Keep out of bodies").X);
+        using (Ui.Disabled(!editor.Ik))
+        {
+            var keepOut = editor.KeepOut;
+            if (Ui.Checkbox("Keep out of bodies##gizmo-keep-out", ref keepOut))
+                editor.KeepOut = keepOut;
+        }
+        Ui.Tooltip("Knees and elbows swing aside instead of sinking into a body while you drag.");
         if (choice.Ik && !editor.MotionFrozen)
             Ui.HintWrapped("Motion is running, so IK works from the pose at the drag's start. Use Freeze actor for a still pose.");
         if (editor.PrimarySkeleton is not { } skeleton || editor.PrimaryBone is not { } bone)

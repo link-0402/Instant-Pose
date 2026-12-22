@@ -1,5 +1,6 @@
 using System.Collections.Immutable;
 using System.Numerics;
+using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Text;
 
@@ -11,6 +12,17 @@ internal sealed record BoneTransform(Vector3 Position, Quaternion Rotation, Vect
 /// <summary>One bone of a <see cref="SkeletonDescription"/>: its name, its parent's index (-1 for a root) and its reference local transform.</summary>
 internal sealed record SkeletonBone(string Name, short Parent, BoneTransform Reference);
 
+/// <summary>A bone's transform between a description's form and the solvers'.</summary>
+internal static class BoneTransforms
+{
+    extension(MotionTransform)
+    {
+        public static MotionTransform From(BoneTransform value) => new(value.Position, value.Rotation, value.Scale);
+    }
+
+    public static BoneTransform ToBone(this MotionTransform value) => new(value.Position, value.Rotation, value.Scale);
+}
+
 /// <summary>
 /// One partial skeleton as the solvers see it: bone names, parents before their children, and the reference pose (the
 /// skeleton's bind pose in local space, not the character's Customize+-scaled one). A slim copy of Instant Edit's
@@ -19,6 +31,12 @@ internal sealed record SkeletonBone(string Name, short Parent, BoneTransform Ref
 /// </summary>
 internal sealed record SkeletonDescription(string Name, ImmutableArray<SkeletonBone> Bones)
 {
+    private static readonly ConditionalWeakTable<SkeletonDescription, PoseRig> Rigs = new();
+
+    /// <summary>The skeleton as the solvers take it: made once, as it keeps what they work out from it.</summary>
+    public static implicit operator PoseRig(SkeletonDescription skeleton) => Rigs.GetValue(skeleton, static description =>
+        new PoseRig(description.Name, [.. description.Bones.Select(bone => new RigBone(bone.Name, bone.Parent, MotionTransform.From(bone.Reference)))]));
+
     /// <summary>Every bone's model-space transform in the skeleton's rest pose.</summary>
     public MotionTransform[] RestModel() =>
         MotionMath.ModelSpace(this, Bones.Select(bone => MotionTransform.From(bone.Reference)).ToArray());

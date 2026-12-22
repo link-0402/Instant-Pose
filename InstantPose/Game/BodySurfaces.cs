@@ -1,11 +1,15 @@
 using System.Diagnostics;
 using System.Numerics;
 using System.Text;
+using Dalamud.Plugin;
 using Dalamud.Plugin.Services;
 using FFXIVClientStructs.FFXIV.Client.Graphics.Scene;
 using InstantPose.Camera;
 using InstantPose.Posing;
 using InstantPose.Posing.Contact;
+using LinkIk;
+using LinkIk.Game;
+using Bone = InstantPose.Posing.Bone;
 
 namespace InstantPose.Game;
 
@@ -28,12 +32,13 @@ internal sealed record SurfaceModelInfo(int Slot, string SlotName, string File, 
 }
 
 /// <summary>
-/// One model of a build: its actor, what it is, its drawn vertices and triangles, whether the decode was kept from before, the racial scaling
-/// it was drawn with ("c0201 to c0801", or null), the partial skeleton its bones reach deepest into, what the build skinned, kept and dropped
-/// of it, and why it couldn't be read.
+/// One model of a body the library didn't read: its actor, what it is, its drawn vertices and triangles, whether the decode was kept from before,
+/// the racial scaling it was drawn with ("c0201 to c0801", or null), and why it couldn't be read.
 /// </summary>
-internal sealed record SurfaceModelReport(int Actor, SurfaceModelInfo Info, int Vertices, int Triangles, bool Kept, string? Scaling,
-    int Partial, SurfaceModelStats Used, string? Problem);
+internal sealed record SurfaceModelReport(int Actor, SurfaceModelInfo Info, int Vertices, int Triangles, bool Kept, string? Scaling, string? Problem);
+
+/// <summary>One body of a build: whose, the person the library read (null for a body this plugin read), its vertices and triangles, and what the build skinned, kept and dropped of it.</summary>
+internal sealed record SurfaceBodyReport(int Actor, CharacterBody? Person, int Vertices, int Triangles, SurfaceBodyStats Used);
 
 /// <summary>
 /// A build's times, milliseconds: the framework-thread copy, the models' load (wall clock, read and decode on several threads) with the reads'
@@ -43,19 +48,22 @@ internal sealed record SurfaceTimings(double FrameworkMs, double LoadMs, double 
     double OuterMs, double TotalMs);
 
 /// <summary>A built surface with what went into it.</summary>
-internal sealed record SurfaceBuild(BodySurface Surface, IReadOnlyList<SurfaceModelReport> Models, SurfaceTimings Timings, IReadOnlyList<string> Problems);
+internal sealed record SurfaceBuild(BodySurface Surface, IReadOnlyList<SurfaceBodyReport> Bodies, IReadOnlyList<SurfaceModelReport> Models, SurfaceTimings Timings,
+    IReadOnlyList<string> Problems);
 
 /// <summary>
-/// Builds body surfaces (step H1 of the contact map) from what the game draws: every model on an actor's body draw object
-/// (<c>CharacterBase.Models</c>) by the file its resource handle names, the enabled attributes and shapes, the draw-time pose the overlay
-/// reads (so Customize+ scale counts) with each skeleton's place, and, for a person's model of another race, the racial deformer the game draws
-/// it with from the <c>human.pbd</c> the actor's collection loads. Gear another slot hides is left out, as Instant Edit's look picker leaves it
-/// out (<c>Services/ModelVisibility.cs</c>: the render model's bit 0 at 0x28), and so is the placeholder body. The copy is made on the
-/// framework thread (Penumbra's resource list and path resolve are called there); the files, the decode, the skinning and the grid run on the thread pool, and decoded
-/// models are kept by file, attributes and shapes (<see cref="ModelCache"/>). After Instant Edit's <c>LookPicker</c>.
+/// Builds body surfaces from what the game draws, posed with the draw-time pose the overlay reads (so Customize+ scale counts) and put where each
+/// skeleton stands. A person's body is read by the library (<see cref="CharacterCapture"/>, <see cref="BodyReader"/>) once per outfit, on the thread
+/// pool, and kept while the draw object and its files stay the same (<see cref="Warm"/> begins it when an actor is picked). Any other body, and a
+/// person the library can't copy (one whose body plays no animation), is read here for each build: every model on the body draw object
+/// (<c>CharacterBase.Models</c>) by the file its resource handle names, the enabled attributes and shapes, and, for a person's model of another
+/// race, the racial deformer the game draws it with from the <c>human.pbd</c> the actor's collection loads. Gear another slot hides is left out, as
+/// Instant Edit's look picker leaves it out (<c>Services/ModelVisibility.cs</c>: the render model's bit 0 at 0x28), and so is the placeholder body.
+/// The copy is made on the framework thread (Penumbra's resource list and path resolve are called there); the files, the decode, the skinning and
+/// the grid run on the thread pool, and decoded models are kept by file, attributes and shapes (<see cref="ModelCache"/>).
 /// </summary>
-internal sealed class BodySurfaces(IFramework framework, IDataManager data, ActorTracker tracker, PoseWriter writer, PenumbraCollections collections,
-    IPluginLog log)
+internal sealed class BodySurfaces(IDalamudPluginInterface pluginInterface, IFramework framework, IDataManager data, ActorTracker tracker, PoseWriter writer,
+    PenumbraCollections collections, IPluginLog log)
 {
     private const int MaximumModels = 64;
     private const int GearSlots = 10;
@@ -69,15 +77,21 @@ internal sealed class BodySurfaces(IFramework framework, IDataManager data, Acto
     // Locked with gamePaths.
     private readonly Dictionary<(int ObjectIndex, nint Draw), long> emptyLists = [];
     private const long EmptyListMs = 10_000;
+    // The people read by the library, one body per actor; locked on itself.
+    private readonly CharacterCapture capture = new(pluginInterface, data, log);
+    private readonly Dictionary<int, Person> people = [];
     private readonly Lock deformerGate = new();
     private readonly Dictionary<(string File, long Length, long Written, ushort Skeleton, ushort Model), (RacialDeformer? Deformer, string? Problem)> deformers = [];
 
     /// <summary>The decoded models kept between builds.</summary>
     public ModelCache Cache => cache;
 
-    /// <summary>Forgets the decoded models, the racial deformers and the game paths, so the next build reads everything again.</summary>
+    /// <summary>Forgets the people's bodies, the decoded models, the racial deformers and the game paths, so the next build reads everything again.</summary>
     public void Forget()
     {
+        lock (people)
+            people.Clear();
+        capture.Reader.Forget();
         cache.Clear();
         lock (deformerGate)
             deformers.Clear();
@@ -86,6 +100,20 @@ internal sealed class BodySurfaces(IFramework framework, IDataManager data, Acto
             gamePaths.Clear();
             emptyLists.Clear();
         }
+    }
+
+    /// <summary>Forgets the body read for an actor that is gone.</summary>
+    public void Forget(int objectIndex)
+    {
+        lock (people)
+            people.Remove(objectIndex);
+    }
+
+    /// <summary>Begins reading a person's body, so a drag finds it ready; nothing for any other body, or for one that is read. Framework thread.</summary>
+    public unsafe void Warm(int objectIndex)
+    {
+        if (tracker.Find(objectIndex) is { } actor && tracker.Validate(actor) is var character && character != null)
+            PersonOf(objectIndex, (nint)character);
     }
 
     /// <summary>One actor's surface, see <see cref="BuildAsync(IReadOnlyList{SurfaceRequest}, Vector3, float, bool)"/>.</summary>
@@ -109,7 +137,7 @@ internal sealed class BodySurfaces(IFramework framework, IDataManager data, Acto
     }
 
     /// <summary>The models the actor's body draw object has loaded, hidden ones included; empty when it isn't tracked. Framework thread.</summary>
-    public IReadOnlyList<SurfaceModelInfo> Models(int objectIndex) => Copy(objectIndex, new HashSet<string>()).Models;
+    public IReadOnlyList<SurfaceModelInfo> Models(int objectIndex) => Copy(objectIndex, new HashSet<string>(), listed: true).Models;
 
     /// <summary>A body bone's place in the world from the draw-time pose; null when the actor or bone isn't there. Framework thread.</summary>
     public Vector3? BoneWorld(int objectIndex, string bone)
@@ -165,17 +193,92 @@ internal sealed class BodySurfaces(IFramework framework, IDataManager data, Acto
         return names;
     }
 
+    // ---- People, read by the library ----
+
+    /// <summary>A person's body and its skin for contact, with the disk files it was read from as they were.</summary>
+    private sealed record PersonBody(CharacterBody Body, ContactSkin Skin, (long Length, long Written)[] Files, long ReadAt);
+
+    /// <summary>
+    /// One person's body: the draw object and the outfit's signature it is for, what was copied of it, its read, and when the copy is made again
+    /// because Penumbra didn't say which game path a mod's file stands for (<see cref="EmptyListMs"/>).
+    /// </summary>
+    private sealed class Person(nint drawn, ulong signature, CharacterInput input, long askAgain, Task<PersonBody> read)
+    {
+        public nint Drawn { get; } = drawn;
+        public ulong Signature { get; } = signature;
+        public CharacterInput Input { get; } = input;
+        public long AskAgain { get; set; } = askAgain;
+        public Task<PersonBody> Read { get; set; } = read;
+        public bool Unnamed => Input.Models.Any(model => !model.Hidden && model.GamePath == null && ModelPaths.IsDisk(model.File));
+    }
+
+    /// <summary>
+    /// The actor's body as the library reads it, its read begun when the actor, its draw object or its outfit is new; null for anything the library
+    /// can't copy: not a person, or not animated. Framework thread.
+    /// </summary>
+    private unsafe Person? PersonOf(int objectIndex, nint character)
+    {
+        var signature = capture.Signature(character);
+        var drawn = (nint)((FFXIVClientStructs.FFXIV.Client.Game.Object.GameObject*)character)->DrawObject;
+        var now = Environment.TickCount64;
+        lock (people)
+        {
+            var known = people.GetValueOrDefault(objectIndex);
+            if (signature == 0 || known != null && (known.Drawn != drawn || known.Signature != signature))
+            {
+                people.Remove(objectIndex);
+                known = null;
+            }
+            if (signature == 0 || known != null && (!known.Unnamed || now < known.AskAgain))
+                return known;
+            if (capture.Copy(character) is not { } input)
+                return known;
+            if (known != null && known.Input.Models.SequenceEqual(input.Models))
+            {
+                known.AskAgain = now + EmptyListMs;
+                return known;
+            }
+            return people[objectIndex] = new Person(drawn, signature, input, now + EmptyListMs, Task.Run(() => ReadPerson(input)));
+        }
+    }
+
+    private PersonBody ReadPerson(CharacterInput input)
+    {
+        var files = Stamps(input);
+        var body = capture.Reader.Read(input);
+        return new PersonBody(body, ContactSkin.From(body), files, Environment.TickCount64);
+    }
+
+    /// <summary>The person's body, read again first when a file was written since, or after a while when one couldn't be read. Off the framework thread.</summary>
+    private Task<PersonBody> Current(Person person)
+    {
+        lock (person)
+        {
+            var read = person.Read.IsCompletedSuccessfully ? person.Read.Result : null;
+            if (person.Read.IsFaulted || read != null &&
+                (!read.Files.AsSpan().SequenceEqual(Stamps(person.Input)) || !read.Body.Whole && Environment.TickCount64 > read.ReadAt + EmptyListMs))
+                person.Read = Task.Run(() => ReadPerson(person.Input));
+            return person.Read;
+        }
+    }
+
+    private static (long, long)[] Stamps(CharacterInput input) => [.. input.Models.Select(model => Stamp(model.File)).Append(input.RaceFile is { } file ? Stamp(file) : default)];
+
     // ---- The copy, on the framework thread ----
 
-    /// <summary>What a build needs of one actor, copied on the framework thread: null fields and a problem when it can't be read.</summary>
-    private sealed record ActorCopy(int ObjectIndex, ushort Race, Matrix4x4 World, IReadOnlyList<SurfaceSkeleton> Skeletons, IReadOnlyDictionary<string, int> BonePartials,
+    /// <summary>
+    /// What a build needs of one actor, copied on the framework thread: null fields and a problem when it can't be read. A <paramref name="Person"/>
+    /// the library reads has no models here.
+    /// </summary>
+    private sealed record ActorCopy(int ObjectIndex, ushort Race, Matrix4x4 World, IReadOnlyList<SurfaceSkeleton> Skeletons, Person? Person,
         IReadOnlyList<SurfaceModelInfo> Models, string? Pbd, IReadOnlySet<string> Exclude, string? Problem);
 
     private List<ActorCopy> Copy(IReadOnlyList<SurfaceRequest> actors) => [.. actors.Select(actor => Copy(actor.ObjectIndex, actor.Exclude))];
 
-    private unsafe ActorCopy Copy(int objectIndex, IReadOnlySet<string> exclude)
+    /// <summary>The actor as it is drawn; with <paramref name="listed"/> its models are listed even when the library reads them.</summary>
+    private unsafe ActorCopy Copy(int objectIndex, IReadOnlySet<string> exclude, bool listed = false)
     {
-        ActorCopy Failed(string problem) => new(objectIndex, 0, Matrix4x4.Identity, [], new Dictionary<string, int>(), [], null, exclude, problem);
+        ActorCopy Failed(string problem) => new(objectIndex, 0, Matrix4x4.Identity, [], null, [], null, exclude, problem);
         var actor = tracker.Find(objectIndex);
         var character = actor != null ? tracker.Validate(actor) : null;
         if (character == null)
@@ -186,7 +289,6 @@ internal sealed class BodySurfaces(IFramework framework, IDataManager data, Acto
             return Failed($"Actor {objectIndex}'s body isn't drawn.");
 
         var skeletons = new List<SurfaceSkeleton>();
-        var bonePartials = new Dictionary<string, int>(StringComparer.Ordinal);
         for (var p = 0; p < model.Partials.Count; p++)
         {
             if (live.Partial(p) is not { } pose || model.Partial(p)?.Description is not { } description || description.Bones.Length != pose.Length)
@@ -194,9 +296,10 @@ internal sealed class BodySurfaces(IFramework framework, IDataManager data, Acto
             var bones = description.Bones;
             skeletons.Add(new SurfaceSkeleton([.. bones.Select(bone => bone.Name)], [.. bones.Select(bone => bone.Parent)],
                 [.. bones.Select(bone => MotionTransform.From(bone.Reference))], [.. pose]));
-            foreach (var bone in bones)
-                bonePartials.TryAdd(bone.Name, p);
         }
+        var world = PoseGizmo.World(live.Position, live.Rotation, live.Scale);
+        if (!listed && PersonOf(objectIndex, (nint)character) is { } person)
+            return new ActorCopy(objectIndex, 0, world, skeletons, person, [], null, exclude, null);
 
         var human = chara->GetModelType() == CharacterBase.ModelType.Human;
         var race = human ? ((Human*)chara)->RaceSexId : (ushort)0;
@@ -265,7 +368,7 @@ internal sealed class BodySurfaces(IFramework framework, IDataManager data, Acto
                 catch (IOException e) { log.Debug(e, "The body surface reads the game's racial deformer file."); }
             }
         }
-        return new ActorCopy(objectIndex, race, PoseGizmo.World(live.Position, live.Rotation, live.Scale), skeletons, bonePartials, models, pbd, exclude, null);
+        return new ActorCopy(objectIndex, race, world, skeletons, null, models, pbd, exclude, null);
     }
 
     // ---- The build, on the thread pool ----
@@ -274,6 +377,7 @@ internal sealed class BodySurfaces(IFramework framework, IDataManager data, Acto
     {
         var problems = new List<string>();
         var watch = Stopwatch.StartNew();
+        var reads = copies.Select(copy => copy.Person is { } person ? Current(person) : null).ToList();
         var loads = new List<(int Actor, SurfaceModelInfo Info, Task<CachedModel> Task, bool Kept)>();
         for (var a = 0; a < copies.Count; a++)
         {
@@ -288,15 +392,40 @@ internal sealed class BodySurfaces(IFramework framework, IDataManager data, Acto
             }
         }
         await Task.WhenAll(loads.Select(load => load.Task)).ConfigureAwait(false);
+        var read = new PersonBody?[copies.Count];
+        for (var a = 0; a < copies.Count; a++)
+            if (reads[a] is { } reading)
+            {
+                try
+                {
+                    read[a] = await reading.ConfigureAwait(false);
+                    problems.AddRange(read[a]!.Body.Problems);
+                }
+                catch (Exception e)
+                {
+                    // The other bodies still count.
+                    log.Debug(e, $"Actor {copies[a].ObjectIndex}'s body couldn't be read.");
+                    problems.Add($"Actor {copies[a].ObjectIndex}'s body couldn't be read: {e.Message}");
+                }
+            }
         var loadMs = watch.Elapsed.TotalMilliseconds;
 
         watch.Restart();
-        var actors = new List<SurfaceActor>();
-        var used = new List<int>();
+        var bodies = new List<ContactBody>();
+        var persons = new List<CharacterBody?>();
         var scalings = new string?[loads.Count];
         for (var a = 0; a < copies.Count; a++)
         {
             var copy = copies[a];
+            // An actor that couldn't be read has no body.
+            if (copy.Problem != null || copy.Person != null && read[a] == null)
+                continue;
+            if (read[a] is { } person)
+            {
+                bodies.Add(new ContactBody(copy.ObjectIndex, person.Skin, ModelSkin.Pose(person.Skin, copy.Skeletons), copy.World, copy.Exclude));
+                persons.Add(person.Body);
+                continue;
+            }
             var models = new List<SurfaceModel>();
             for (var i = 0; i < loads.Count; i++)
             {
@@ -313,36 +442,32 @@ internal sealed class BodySurfaces(IFramework framework, IDataManager data, Acto
                         scalings[i] = $"c{modelRace:D4} to c{copy.Race:D4}";
                 }
                 models.Add(new SurfaceModel(mesh, deformer, load.Info.Hair));
-                used.Add(i);
             }
-            // An actor that couldn't be read has no models.
-            if (copy.Problem == null)
-                actors.Add(new SurfaceActor(copy.ObjectIndex, copy.World, copy.Skeletons, models, copy.Exclude));
+            var skin = ModelSkin.Of(copy.Skeletons, models);
+            bodies.Add(new ContactBody(copy.ObjectIndex, skin, ModelSkin.Pose(skin, copy.Skeletons), copy.World, copy.Exclude));
+            persons.Add(null);
         }
         var deformerMs = watch.Elapsed.TotalMilliseconds;
 
-        var surface = SurfaceBuilder.Build(actors, centre, radius, outerLayer, out var stats);
-        var counts = new Dictionary<int, SurfaceModelStats>();
-        for (var i = 0; i < used.Count && i < stats.Models.Count; i++)
-            counts[used[i]] = stats.Models[i];
+        var surface = SurfaceBuilder.Build(bodies, centre, radius, outerLayer, out var stats);
         var reports = new List<SurfaceModelReport>();
         for (var i = 0; i < loads.Count; i++)
         {
             var (a, info, task, kept) = loads[i];
             var cached = task.Result;
             var mesh = cached.Model;
-            var partial = mesh == null ? -1 : mesh.Bones.Select(bone => copies[a].BonePartials.GetValueOrDefault(bone, -1)).DefaultIfEmpty(-1).Max();
-            reports.Add(new SurfaceModelReport(copies[a].ObjectIndex, info, mesh?.VisibleVertices ?? 0, mesh?.TriangleCount ?? 0, kept,
-                scalings[i], partial, counts.GetValueOrDefault(i), cached.Problem));
+            reports.Add(new SurfaceModelReport(copies[a].ObjectIndex, info, mesh?.VisibleVertices ?? 0, mesh?.TriangleCount ?? 0, kept, scalings[i], cached.Problem));
             if (cached.Problem != null)
                 problems.Add($"{info.File}: {cached.Problem}");
         }
         foreach (var copy in copies)
             foreach (var info in copy.Models.Where(info => !info.Drawn))
-                reports.Add(new SurfaceModelReport(copy.ObjectIndex, info, 0, 0, false, null, -1, default, null));
+                reports.Add(new SurfaceModelReport(copy.ObjectIndex, info, 0, 0, false, null, null));
         var timings = new SurfaceTimings(frameworkMs, loadMs, loads.Where(load => !load.Kept).Sum(load => load.Task.Result.ReadMs),
             loads.Where(load => !load.Kept).Sum(load => load.Task.Result.DecodeMs), deformerMs, stats.SkinMs, stats.GridMs, stats.OuterMs, total.Elapsed.TotalMilliseconds);
-        return new SurfaceBuild(surface, reports, timings, problems);
+        List<SurfaceBodyReport> parts = [.. bodies.Select((body, b) =>
+            new SurfaceBodyReport(body.Actor, persons[b], body.Skin.Positions.Length, body.Skin.Hair.Length, stats.Bodies[b]))];
+        return new SurfaceBuild(surface, parts, reports, timings, problems);
     }
 
     /// <summary>The racial deformer for a model race on a skeleton race from a pbd file, kept by the file's stamp.</summary>
