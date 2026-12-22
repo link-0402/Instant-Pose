@@ -33,6 +33,7 @@ internal static class PoseHintScenarios
         Scenarios.Run(CoupledSwing);
         Scenarios.Run(SwingFixHolds);
         Scenarios.Run(SwingReadsEveryFrame);
+        Scenarios.Run(CheckInSteps);
         Scenarios.Run(FixAndFixAllOneUndoStepEach);
         Scenarios.Run(OnlyEditedBonesFlagged);
         Scenarios.Run(IgnorePerActorUntilCleared);
@@ -597,7 +598,21 @@ internal static class PoseHintScenarios
             every += watch.Elapsed;
         }
         var limited = Enumerable.Range(0, skeleton.Bones.Length).Count(b => skeleton.Bones[b].Parent >= 0 && JointLimits.For(skeleton, b) != null);
-        Console.WriteLine($"  hint check on a 60 fps window: {one.TotalMilliseconds / Runs:F3} ms with one bone edited, {every.TotalMilliseconds / Runs:F3} ms with all {limited} limited bones");
+        // The recheck's worst frame, a few joints at a time.
+        var step = TimeSpan.Zero;
+        for (var run = 0; run < Runs; run++)
+        {
+            var check = new PoseHintCheck(skeleton, OffsetConverter.Placed(partial, Coupled(time), edit), null, live.For(201, skeleton));
+            var worstStep = TimeSpan.Zero;
+            for (var done = false; !done;)
+            {
+                watch.Restart();
+                done = check.Step(PoseHintCheck.JointsAFrame);
+                worstStep = watch.Elapsed > worstStep ? watch.Elapsed : worstStep;
+            }
+            step += worstStep;
+        }
+        Console.WriteLine($"  hint check on a 60 fps window: {one.TotalMilliseconds / Runs:F3} ms with one bone edited, {every.TotalMilliseconds / Runs:F3} ms with all {limited} limited bones, {step.TotalMilliseconds / Runs:F3} ms in a recheck's worst frame");
     }
 
     static Quaternion RandomTurn(Random random, float maxDegrees)
@@ -778,6 +793,49 @@ internal static class PoseHintScenarios
             }
             Assertions.Check(worst < within, $"a base swinging at {hz} Hz read {fps} times a second: the room's band within {worst:F3}° of every read's (under {within}°)");
         }
+    }
+
+    /// <summary>
+    /// A check done a few joints a frame (<see cref="PoseHintCheck"/>): stepped to its end it finds exactly what one done at once does, with the
+    /// base read on between the steps the same joints and axes, in a step for every few edited joints and one more at most; one with nothing
+    /// edited, or a pose that doesn't fit, is done in the first step.
+    /// </summary>
+    static void CheckInSteps()
+    {
+        var (_, skeleton, at) = Setup();
+        static float Wave(double t) => MathF.Sin((float)(2 * Math.PI * t / 10));
+        MotionTransform[] Base(double t) => NaturalScenarios.Posed(skeleton, (at("j_ude_b_l"), new(0, 0, -60 + 10 * Wave(t))), (at("j_kubi"), new(0, 0, 4 * Wave(t))));
+        var swing = new BaseSwing();
+        var time = 0d;
+        for (; time <= 10; time += 1d / 60)
+            swing.Add(201, skeleton, Base(time), time);
+        var limited = Enumerable.Range(0, skeleton.Bones.Length).Where(b => skeleton.Bones[b].Parent >= 0 && JointLimits.For(skeleton, b) != null).ToArray();
+        var posed = NaturalScenarios.Posed(skeleton, [.. limited.Select(b => (b, new Vector3(70, 50, 80)))]);
+        int Steps(PoseHintCheck check, Action? between = null)
+        {
+            var steps = 1;
+            for (; !check.Step(PoseHintCheck.JointsAFrame); steps++)
+                between?.Invoke();
+            return steps;
+        }
+        foreach (var (what, room) in new[] { ("no room", null), ("a swinging base", swing.For(201, skeleton)) })
+        {
+            var whole = PoseHints.Check(skeleton, posed, null, room);
+            var stepped = new PoseHintCheck(skeleton, posed, null, room);
+            var steps = Steps(stepped);
+            Assertions.Check(whole.Count > limited.Length && whole.Any(hint => hint.Axis == HintAxis.HeadTilt) && stepped.Hints.SequenceEqual(whole) &&
+                             steps >= limited.Length / PoseHintCheck.JointsAFrame && steps <= limited.Length / PoseHintCheck.JointsAFrame + 2,
+                $"{what}: {limited.Length} joints in {steps} steps find the {whole.Count} hints one check does, in the same order");
+        }
+        var before = PoseHints.Check(skeleton, posed, null, swing.For(201, skeleton));
+        var going = new PoseHintCheck(skeleton, posed, null, swing.For(201, skeleton));
+        Steps(going, () => swing.Add(201, skeleton, Base(time += 1d / 60), time));
+        Assertions.Check(going.Hints.Select(hint => hint.Key).Order().SequenceEqual(before.Select(hint => hint.Key).Order()) &&
+                         going.Hints.All(hint => MathF.Abs(hint.Degrees - before.First(other => other.Key == hint.Key).Degrees) < .5f),
+            "the base read on between the steps: the same hints, within half a degree");
+        var untouched = new PoseHintCheck(skeleton, posed, _ => false, swing.For(201, skeleton));
+        Assertions.Check(untouched.Step(PoseHintCheck.JointsAFrame) && untouched.Hints.Count == 0 && new PoseHintCheck(skeleton, []).Step(1),
+            "nothing edited, or a pose that doesn't fit: done in one step, no hints");
     }
 
     /// <summary>

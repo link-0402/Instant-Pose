@@ -447,6 +447,7 @@ internal sealed partial class PoseEditor(PoseSession session, Configuration conf
             Locks.Clear();
             Mirrors.Clear();
             HintBook.Clear();
+            hintCheck = null;
             baseSwing.Reset();
             ForgetInside();
             // The session put the model transforms back and dropped the undo steps: a change under way ends with nothing to record.
@@ -532,6 +533,8 @@ internal sealed partial class PoseEditor(PoseSession session, Configuration conf
         Locks.ForgetActor(objectIndex);
         Mirrors.ForgetActor(objectIndex);
         HintBook.ForgetActor(objectIndex);
+        if (hintCheck?.Actor == objectIndex)
+            hintCheck = null;
         baseSwing.ForgetActor(objectIndex);
         if (objectIndex != ActorIndex)
             return;
@@ -1079,6 +1082,9 @@ internal sealed partial class PoseEditor(PoseSession session, Configuration conf
     // Read off the pose the game made before the edits (PoseCapture.Base), so edits, undo, Reset and imports never change it.
     private readonly BaseSwing baseSwing = new();
 
+    // The recheck under way, a few joints a frame, and what it reads.
+    private (PoseHintCheck Check, int Actor, object Edits, PartialSkeleton Partial)? hintCheck;
+
     /// <summary>The chosen actor's hints, worst first, less the ignored ones; the same list until they change.</summary>
     public IReadOnlyList<PoseHint> Hints => HintBook.For(ActorIndex);
 
@@ -1114,8 +1120,9 @@ internal sealed partial class PoseEditor(PoseSession session, Configuration conf
     /// <summary>
     /// Works the chosen actor's hints out again when <see cref="PoseHintBook.Due"/> says so, or with <paramref name="force"/> (still never under a
     /// gesture, but past a preview's wait, so the Bridge reads them fresh): from the body partial's latest copy with the edits as they are now
-    /// (<see cref="PoseHints.Source"/>), so an edit that ended this frame shows at once, flagging edited bones only. Every
-    /// <see cref="PoseHintBook.Interval"/> frames otherwise, as the base pose may move. Run each tick by <see cref="Refresh"/>, in GPose only; with
+    /// (<see cref="PoseHints.Source"/>), so an edit that ended this frame shows at once, flagging edited bones only. Again
+    /// <see cref="PoseHintBook.Interval"/> frames after the last one otherwise, as the base pose may move, or while a preview sends poses; those
+    /// are done a few joints a frame (<see cref="PoseHintCheck"/>), as the whole body at once stutters. Run each tick by <see cref="Refresh"/>, in GPose only; with
     /// no copy yet the last result stays and the next tick tries again. The hands' inside check is stepped here too (<see cref="StepInside"/>).
     /// </summary>
     public void CheckHints(bool force = false)
@@ -1123,23 +1130,34 @@ internal sealed partial class PoseEditor(PoseSession session, Configuration conf
         if (!session.GPose.IsGPosing || Actor == null)
             return;
         if (force)
+        {
             HintBook.Invalidate();
+            hintCheck = null;
+        }
         var key = new PartialKey(ActorIndex, SkeletonSlot.Body, 0);
         var capture = session.Captures.Latest(key);
         var edits = session.Edits.Snapshot;
         // The base pose's swing is read every frame (the limited bones' local turns only), so a low frame cap still catches its peaks.
         if (capture?.Partial.Description is { } read && OffsetConverter.Fits(capture.Partial))
             baseSwing.Add(ActorIndex, read, capture.Base, Environment.TickCount64 / 1000d);
-        if (HintBook.Due(ActorIndex, edits, capture?.Partial, session.Frame, session.Gestures.Active != null, !force && session.Gestures.Group != null) &&
-            capture != null)
+        var (busy, preview) = (session.Gestures.Active != null, !force && session.Gestures.Group != null);
+        // One under way is let go under a gesture, for another actor or a rebuilt body, and for edits that are due a whole check now.
+        if (hintCheck is { } running && (busy || running.Actor != ActorIndex || !ReferenceEquals(running.Partial, capture?.Partial) ||
+                                         !preview && !ReferenceEquals(running.Edits, edits)))
+            hintCheck = null;
+        if (hintCheck == null && capture != null && HintBook.Due(ActorIndex, edits, capture.Partial, session.Frame, busy, preview))
         {
-            List<PoseHint> hints = [];
             if (capture.Partial.Description is { } skeleton && OffsetConverter.Fits(capture.Partial))
-            {
-                hints = PoseHints.Check(skeleton, PoseHints.Source(capture, edits, key), PoseHints.Edited(capture.Partial, edits, key),
-                    baseSwing.For(ActorIndex, skeleton));
-            }
-            HintBook.Store(ActorIndex, edits, capture.Partial, session.Frame, hints);
+                hintCheck = (new PoseHintCheck(skeleton, PoseHints.Source(capture, edits, key), PoseHints.Edited(capture.Partial, edits, key),
+                    baseSwing.For(ActorIndex, skeleton)), ActorIndex, edits, capture.Partial);
+            else
+                HintBook.Store(ActorIndex, edits, capture.Partial, session.Frame, []);
+        }
+        if (hintCheck is { } check &&
+            check.Check.Step(!preview && HintBook.Changed(ActorIndex, edits, capture?.Partial) ? int.MaxValue : PoseHintCheck.JointsAFrame))
+        {
+            HintBook.Store(check.Actor, check.Edits, check.Partial, session.Frame, check.Check.Hints);
+            hintCheck = null;
         }
         StepInside();
     }

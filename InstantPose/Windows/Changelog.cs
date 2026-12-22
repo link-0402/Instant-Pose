@@ -47,6 +47,8 @@ internal static class ChangelogCatalog
             Entry("Old autosaves go to the Recycle Bin instead of being deleted."),
             Entry("ReShade depth works on versions newer than 6.8.0."),
             Entry("Camera fixes: an offset turns with the camera, a locked camera holds its view and flying keeps the roll."),
+            Entry("Fixed a stutter several times a second while an actor with many edited bones was selected."),
+            Entry("The bone map and the Hair page cost much less to draw."),
             Entry("Fixed resized lighting setups changing brightness."),
             Entry("Fixed the Slappy & Grabby section offering child characters: only adults can be paired."),
             Entry("Fixed objects being deleted for everyone when you rejoined a GPose Together lobby after leaving GPose."),

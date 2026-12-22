@@ -105,58 +105,47 @@ internal static class PoseHints
     /// </summary>
     public static List<PoseHint> Check(SkeletonDescription skeleton, MotionTransform[] model, Func<int, bool>? edited = null, BaseRoom? room = null)
     {
-        var hints = new List<PoseHint>();
-        if (model.Length != skeleton.Bones.Length)
-            return hints;
-        var local = MotionMath.LocalSpace(skeleton, model);
-        var angles = new Vector3?[skeleton.Bones.Length];
-        for (var b = 0; b < skeleton.Bones.Length; b++)
+        var check = new PoseHintCheck(skeleton, model, edited, room);
+        check.Step(int.MaxValue);
+        return check.Hints;
+    }
+
+    /// <summary>One joint's hints, each axis on its own: read over the posed cycle where <paramref name="room"/> holds its turns, else as it stands.</summary>
+    internal static void Joint(List<PoseHint> hints, string bone, int index, JointLimit limit, Vector3 at, Quaternion posed, BaseRoom? room)
+    {
+        var side = SideOf(bone);
+        if (room != null && room.Reads(index))
         {
-            var bone = skeleton.Bones[b];
-            // A partial's root (a face's own j_kao) is no joint.
-            if (bone.Parent < 0 || JointLimits.For(skeleton, b) is not { } limit)
-                continue;
-            var at = JointLimits.Angles(bone.Reference.Rotation, local[b].Rotation);
-            angles[b] = at;
-            if (edited?.Invoke(b) == false)
-                continue;
-            var side = SideOf(bone.Name);
-            if (room != null && room.Reads(b))
-            {
-                var (least, most) = room.Band(b, room.Edit(b, local[b].Rotation), at);
-                var (ownLeast, ownMost) = room.Own(b);
-                Add(hints, bone.Name, side, HintAxis.Twist, limit.Twist, least.X, most.X, false, ownLeast.X, ownMost.X);
-                Add(hints, bone.Name, side, HintAxis.Side, limit.SwingY, least.Y, most.Y, false, ownLeast.Y, ownMost.Y);
-                Add(hints, bone.Name, side, HintAxis.Bend, limit.SwingZ, least.Z, most.Z, IsHinge(bone.Name), ownLeast.Z, ownMost.Z);
-            }
-            else
-            {
-                Add(hints, bone.Name, side, HintAxis.Twist, limit.Twist, at.X, at.X, false);
-                Add(hints, bone.Name, side, HintAxis.Side, limit.SwingY, at.Y, at.Y, false);
-                Add(hints, bone.Name, side, HintAxis.Bend, limit.SwingZ, at.Z, at.Z, IsHinge(bone.Name));
-            }
+            var (least, most) = room.Band(index, room.Edit(index, posed), at);
+            var (ownLeast, ownMost) = room.Own(index);
+            Add(hints, bone, side, HintAxis.Twist, limit.Twist, least.X, most.X, false, ownLeast.X, ownMost.X);
+            Add(hints, bone, side, HintAxis.Side, limit.SwingY, least.Y, most.Y, false, ownLeast.Y, ownMost.Y);
+            Add(hints, bone, side, HintAxis.Bend, limit.SwingZ, least.Z, most.Z, IsHinge(bone), ownLeast.Z, ownMost.Z);
         }
-        var index = MotionMath.Index(skeleton);
-        if (index.TryGetValue("j_kubi", out var neck) && index.TryGetValue("j_kao", out var head) && angles[neck] is { } neckAngles &&
-            angles[head] is { } headAngles && (edited == null || edited(neck) || edited(head)))
+        else
         {
-            var sum = neckAngles.Z + headAngles.Z;
-            // Forward at the cycle's most forward, back at its most back: without room, |sum| past the limit on its side.
-            var (forward, back) = (sum - HeadTiltForward, 0 - sum - HeadTiltBack);
-            if (room != null && room.HasTilt)
-            {
-                var (least, most) = room.TiltBand(room.Edit(neck, local[neck].Rotation), room.Edit(head, local[head].Rotation), sum);
-                // Less what the base's own tilt is past at its own worst phase.
-                var (ownLeast, ownMost) = room.TiltOwn();
-                (forward, back) = (most - HeadTiltForward - MathF.Max(0, ownMost - HeadTiltForward),
-                    -least - HeadTiltBack - MathF.Max(0, -ownLeast - HeadTiltBack));
-            }
-            var (past, limit) = forward >= back ? (forward, HeadTiltForward) : (back, HeadTiltBack);
-            if (past > MinDegrees)
-                hints.Add(new PoseHint("j_kubi", null, HintAxis.HeadTilt, past, past > BadPast(limit) ? HintSeverity.Bad : HintSeverity.Warn));
+            Add(hints, bone, side, HintAxis.Twist, limit.Twist, at.X, at.X, false);
+            Add(hints, bone, side, HintAxis.Side, limit.SwingY, at.Y, at.Y, false);
+            Add(hints, bone, side, HintAxis.Bend, limit.SwingZ, at.Z, at.Z, IsHinge(bone));
         }
-        hints.Sort(Worst);
-        return hints;
+    }
+
+    /// <summary>The neck and head's tilt hint, from the sum of their bends and their local turns as posed.</summary>
+    internal static void Tilt(List<PoseHint> hints, float sum, int neck, Quaternion neckPosed, int head, Quaternion headPosed, BaseRoom? room)
+    {
+        // Forward at the cycle's most forward, back at its most back: without room, |sum| past the limit on its side.
+        var (forward, back) = (sum - HeadTiltForward, 0 - sum - HeadTiltBack);
+        if (room != null && room.HasTilt)
+        {
+            var (least, most) = room.TiltBand(room.Edit(neck, neckPosed), room.Edit(head, headPosed), sum);
+            // Less what the base's own tilt is past at its own worst phase.
+            var (ownLeast, ownMost) = room.TiltOwn();
+            (forward, back) = (most - HeadTiltForward - MathF.Max(0, ownMost - HeadTiltForward),
+                -least - HeadTiltBack - MathF.Max(0, -ownLeast - HeadTiltBack));
+        }
+        var (past, limit) = forward >= back ? (forward, HeadTiltForward) : (back, HeadTiltBack);
+        if (past > MinDegrees)
+            hints.Add(new PoseHint("j_kubi", null, HintAxis.HeadTilt, past, past > BadPast(limit) ? HintSeverity.Bad : HintSeverity.Warn));
     }
 
     /// <summary>Bad before Warn, then the most degrees past first; ties by bone and axis, so the order holds from one check to the next.</summary>
@@ -434,6 +423,70 @@ internal static class PoseHints
 }
 
 /// <summary>
+/// A check of the hints (<see cref="PoseHints.Check"/>) done a few joints at a time: with every joint of a body edited, reading each over ten
+/// seconds of its base's turns takes milliseconds, a stutter when done in one frame. The pose, the edits and the base's turn now are the ones it
+/// began with. The base's cycle is read off the swing's ring as it goes on, so a later joint can take in reads newer than the first one's: still
+/// the same base's turns. Only for as long as the actor and its skeleton stay. Pure; the offline tests compile this file.
+/// </summary>
+internal sealed class PoseHintCheck
+{
+    /// <summary>The joints read over the base's cycle in one frame.</summary>
+    public const int JointsAFrame = 4;
+
+    private readonly SkeletonDescription skeleton;
+    private readonly Func<int, bool>? edited;
+    private readonly BaseRoom? room;
+    private readonly MotionTransform[] local;
+    private readonly Vector3?[] angles;
+    private int next;
+
+    public PoseHintCheck(SkeletonDescription skeleton, MotionTransform[] model, Func<int, bool>? edited = null, BaseRoom? room = null)
+    {
+        (this.skeleton, this.edited, this.room) = (skeleton, edited, room);
+        // A pose that doesn't fit the skeleton has no hints.
+        Done = model.Length != skeleton.Bones.Length;
+        local = Done ? [] : MotionMath.LocalSpace(skeleton, model);
+        angles = new Vector3?[local.Length];
+    }
+
+    /// <summary>The hints found, worst first once <see cref="Done"/>.</summary>
+    public List<PoseHint> Hints { get; } = [];
+
+    public bool Done { get; private set; }
+
+    /// <summary>Goes on by up to <paramref name="joints"/> edited joints (the neck and head's tilt counts as one); true once every one is read.</summary>
+    public bool Step(int joints)
+    {
+        for (; !Done && next < local.Length; next++)
+        {
+            var bone = skeleton.Bones[next];
+            // A partial's root (a face's own j_kao) is no joint.
+            if (bone.Parent < 0 || JointLimits.For(skeleton, next) is not { } limit)
+                continue;
+            var counts = edited?.Invoke(next) != false;
+            if (counts && joints-- <= 0)
+                return false;
+            var at = JointLimits.Angles(bone.Reference.Rotation, local[next].Rotation);
+            angles[next] = at;
+            if (counts)
+                PoseHints.Joint(Hints, bone.Name, next, limit, at, local[next].Rotation, room);
+        }
+        if (Done)
+            return true;
+        var index = MotionMath.Index(skeleton);
+        if (index.TryGetValue("j_kubi", out var neck) && index.TryGetValue("j_kao", out var head) && angles[neck] is { } neckAngles &&
+            angles[head] is { } headAngles && (edited == null || edited(neck) || edited(head)))
+        {
+            if (joints <= 0)
+                return false;
+            PoseHints.Tilt(Hints, neckAngles.Z + headAngles.Z, neck, local[neck].Rotation, head, local[head].Rotation, room);
+        }
+        Hints.Sort(PoseHints.Worst);
+        return Done = true;
+    }
+}
+
+/// <summary>
 /// The hints worked out per actor and the ones ignored: <see cref="For"/> shows an actor's last check less what Ignore took off it. Ignores last
 /// until GPose ends (<see cref="Clear"/>) or the actor stops being tracked (<see cref="ForgetActor"/>). <see cref="Due"/> says when to check
 /// again: never while a gesture is under way (no flicker mid-drag), once after the edits, the actor or the body's bones changed, and every
@@ -477,9 +530,12 @@ internal sealed class PoseHintBook
         if (busy)
             return false;
         var waited = frame - checkedFrame >= Interval;
-        var changed = actor != checkedActor || !ReferenceEquals(edits, checkedEdits) || !ReferenceEquals(partial, checkedPartial);
-        return changed ? !preview || waited : waited;
+        return Changed(actor, edits, partial) ? !preview || waited : waited;
     }
+
+    /// <summary>Whether the actor, its edits or its body's bones aren't the ones the last check read.</summary>
+    public bool Changed(int actor, object? edits, object? partial) =>
+        actor != checkedActor || !ReferenceEquals(edits, checkedEdits) || !ReferenceEquals(partial, checkedPartial);
 
     /// <summary>Keeps a check's result for the actor and what it read (<see cref="Due"/>); the same hints as before keep the list <see cref="For"/> gives.</summary>
     public void Store(int actor, object? edits, object? partial, long frame, List<PoseHint> hints)
@@ -555,7 +611,8 @@ internal sealed class PoseHintBook
 /// least and most (a channel of its own, so the two moving against each other swing it not at all). An edit is a bone's turn on top of the base's local turn
 /// (<see cref="OffsetConverter"/> writes it as <c>base local x offset</c>, so the same at every frame whatever the base does), so the posed
 /// cycle is <see cref="Edit"/> on each turn held: <see cref="Band"/> and <see cref="TiltBand"/> read it, <see cref="Own"/> and
-/// <see cref="TiltOwn"/> the base's own. It reads the swing's ring as it is: valid until the swing's next <see cref="BaseSwing.Add"/>.
+/// <see cref="TiltOwn"/> the base's own. It reads the swing's ring as it is, so after the swing's next <see cref="BaseSwing.Add"/> it takes in
+/// reads newer than its own now (<see cref="PoseHintCheck"/> goes on over a few), and holds only while the swing reads the same actor's skeleton.
 /// </summary>
 internal sealed class BaseRoom
 {
@@ -842,8 +899,8 @@ internal sealed class BaseSwing
         MathF.Round((before.X - at.X) / 360), MathF.Round((before.Y - at.Y) / 360), MathF.Round((before.Z - at.Z) / 360));
 
     /// <summary>
-    /// The base's cycle up to its latest read for <paramref name="actor"/> on <paramref name="skeleton"/>, for the checker and Fix, valid until
-    /// the next <see cref="Add"/>; null when it isn't the one read.
+    /// The base's cycle up to its latest read for <paramref name="actor"/> on <paramref name="skeleton"/>, for the checker and Fix; null when it
+    /// isn't the one read.
     /// </summary>
     public BaseRoom? For(int actor, SkeletonDescription skeleton)
     {

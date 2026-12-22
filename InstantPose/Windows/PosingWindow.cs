@@ -105,10 +105,22 @@ internal sealed class PosingWindow : ToolWindow
     private int mapPage;
     private readonly List<MapSpot> mapSpots = [];
     private readonly List<string> mapSections = [];
+    // The body or face page as laid out, from the pane's corner: its pictures, and its dots with the dot each one's line goes to (-1 for none).
+    // Kept until something it is made from changes.
+    private readonly List<(string Key, string Resource, Vector2 At, Vector2 Size)> mapPictures = [];
+    private readonly List<(MapSpot Spot, int Above)> mapLaid = [];
+    private (Skeleton? Model, int Filter, int Page, string? Race, bool Front, Vector2 Size, float Scale) mapFor;
+    private PartialSkeleton?[] mapParts = [];
     private Bone? mapMenuBone;
     // The Hair page's spoke angles, by each chain's first bone, kept per skeleton; and the skeleton and overflow the page was last centred for.
     private readonly ConditionalWeakTable<Skeleton, Dictionary<Bone, float?>> hairAngles = new();
     private (Skeleton? Model, bool X, bool Y) hairCentred;
+    // The Hair page's chains, kept until the body's partials or the filter change, and their layout, until the pane or an angle does too (null: to lay out).
+    private List<HairChain> hairChains = [];
+    private (Skeleton? Model, int Filter) hairFor;
+    private PartialSkeleton?[] hairParts = [];
+    private HairScalpLayout? hairLayout;
+    private (Vector2 Pane, float Scale) hairLaidFor;
 
     // The hand menu's choices: the hand (left, right, both), the shape, and Curl and Spread in percent.
     private int handSide = 2;
@@ -1086,7 +1098,6 @@ internal sealed class PosingWindow : ToolWindow
         MapDrawnFrame = ImGui.GetFrameCount();
         mapSpots.Clear();
         mapSections.Clear();
-        Bone? Spotted(string name) => model.FirstVisible(name) is { } bone && !editor.Filter.Gated(name) ? bone : null;
 
         var origin = ImGui.GetCursorScreenPos();
         var size = Vector2.Max(ImGui.GetContentRegionAvail(), Vector2.One);
@@ -1096,53 +1107,35 @@ internal sealed class PosingWindow : ToolWindow
         var rightClicked = ImGui.IsItemClicked(ImGuiMouseButton.Right);
         var drawList = ImGui.GetWindowDrawList();
 
-        List<PosePlacement> placements;
-        if (mapPage == 1)
-            placements = PoseMap.FaceLayout(PoseMap.FaceSection(PoseMap.Race(actor.Body.RaceCode, model.Partial(0)?.FileName), name => model.FirstVisible(name) != null), size);
-        else
+        LayOutMap(editor, actor, size, scale);
+        foreach (var picture in mapPictures)
         {
-            var (armor, toes, groin, tail) = PoseMap.Extras(name => Spotted(name) != null);
-            placements = PoseMap.Layout(size, 8 * scale, armor, toes, groin, tail);
+            var min = origin + picture.At;
+            var image = textures.GetFromManifestResource(typeof(PosingWindow).Assembly, picture.Resource).GetWrapOrEmpty();
+            drawList.AddImage(image.Handle, min, min + picture.Size);
+            mapSections.Add(picture.Key);
         }
-        foreach (var placement in placements)
-        {
-            var min = origin + placement.Origin;
-            var image = textures.GetFromManifestResource(typeof(PosingWindow).Assembly, PoseMap.Resource(placement.Section)).GetWrapOrEmpty();
-            drawList.AddImage(image.Handle, min, min + placement.Section.Size * placement.Scale);
-            mapSections.Add(placement.Section.Key);
-            foreach (var spot in PoseMap.Place(placement.Section, config.MapFrontView))
-                if (Spotted(spot.Bone) is { } bone)
-                    mapSpots.Add(new MapSpot(bone, placement.Section.Key, min + spot.Position * placement.Scale, spot.Handle));
-        }
+        foreach (var (spot, _) in mapLaid)
+            mapSpots.Add(spot with { At = origin + spot.At });
         var hover = hovered ? MapHit(mapSpots, ImGui.GetMousePos(), MapReach) : -1;
 
         // Lines first, from each dot to the nearest dot above it on the same picture.
-        var placed = new Dictionary<(string, Bone), Vector2>();
-        foreach (var spot in mapSpots)
-            if (!spot.Handle)
-                placed[(spot.Section, spot.Bone)] = spot.At;
         var primary = editor.PrimaryBone;
         var radius = 6 * scale;
         var lineColour = ImGui.GetColorU32(p.Muted with { W = .35f });
         var litColour = ImGui.GetColorU32(p.Accent with { W = .85f });
-        foreach (var spot in mapSpots)
+        for (var i = 0; i < mapSpots.Count; i++)
         {
-            if (spot.Handle)
+            if (mapLaid[i].Above < 0)
                 continue;
-            for (var parent = spot.Bone.Parent; parent != null; parent = parent.Parent)
-            {
-                if (!placed.TryGetValue((spot.Section, parent), out var above))
-                    continue;
-                var along = above - spot.At;
-                if (along.LengthSquared() > radius * radius * 4)
-                {
-                    var step = Vector2.Normalize(along) * radius;
-                    // A lit line: the bone moves with the primary bone.
-                    var lit = BoneTree.IsBelow(spot.Bone, primary);
-                    drawList.AddLine(spot.At + step, above - step, lit ? litColour : lineColour, (lit ? 2 : 1) * scale);
-                }
-                break;
-            }
+            var (at, above) = (mapSpots[i].At, mapSpots[mapLaid[i].Above].At);
+            var along = above - at;
+            if (along.LengthSquared() <= radius * radius * 4)
+                continue;
+            var step = Vector2.Normalize(along) * radius;
+            // A lit line: the bone moves with the primary bone.
+            var lit = BoneTree.IsBelow(mapSpots[i].Bone, primary);
+            drawList.AddLine(at + step, above - step, lit ? litColour : lineColour, (lit ? 2 : 1) * scale);
         }
         if (mapSpots.Count == 0)
         {
@@ -1153,6 +1146,63 @@ internal sealed class PosingWindow : ToolWindow
         for (var i = 0; i < mapSpots.Count; i++)
             MapDot(editor, drawList, mapSpots[i], radius, i == hover);
         MapAnswer(editor, hover, clicked, rightClicked);
+    }
+
+    /// <summary>
+    /// The body or face page laid out in a pane of <paramref name="size"/> (<see cref="mapPictures"/>, <see cref="mapLaid"/>), when the body's
+    /// partials, the filter, the page, the race, the side it faces, the pane or the scale changed since the last time.
+    /// </summary>
+    private void LayOutMap(PoseEditor editor, ActorPose actor, Vector2 size, float scale)
+    {
+        var model = actor.Body.Model;
+        var now = (model, editor.Filter.Version, mapPage, actor.Body.RaceCode, config.MapFrontView, size, scale);
+        if (mapFor == now && SameParts(mapParts, model))
+            return;
+        (mapFor, mapParts) = (now, [.. model.Partials]);
+        mapPictures.Clear();
+        mapLaid.Clear();
+        Bone? Spotted(string name) => model.FirstVisible(name) is { } bone && !editor.Filter.Gated(name) ? bone : null;
+        List<PosePlacement> placements;
+        if (mapPage == 1)
+            placements = PoseMap.FaceLayout(PoseMap.FaceSection(PoseMap.Race(actor.Body.RaceCode, model.Partial(0)?.FileName), name => model.FirstVisible(name) != null), size);
+        else
+        {
+            var (armor, toes, groin, tail) = PoseMap.Extras(name => Spotted(name) != null);
+            placements = PoseMap.Layout(size, 8 * scale, armor, toes, groin, tail);
+        }
+        var dots = new Dictionary<Bone, int>();
+        foreach (var (section, at, zoom) in placements)
+        {
+            mapPictures.Add((section.Key, PoseMap.Resource(section), at, section.Size * zoom));
+            dots.Clear();
+            var first = mapLaid.Count;
+            foreach (var spot in PoseMap.Place(section, config.MapFrontView))
+                if (Spotted(spot.Bone) is { } bone)
+                {
+                    if (!spot.Handle)
+                        dots[bone] = mapLaid.Count;
+                    mapLaid.Add((new MapSpot(bone, section.Key, at + spot.Position * zoom, spot.Handle), -1));
+                }
+            for (var i = first; i < mapLaid.Count; i++)
+                if (!mapLaid[i].Spot.Handle)
+                    for (var parent = mapLaid[i].Spot.Bone.Parent; parent != null; parent = parent.Parent)
+                        if (dots.TryGetValue(parent, out var above))
+                        {
+                            mapLaid[i] = (mapLaid[i].Spot, above);
+                            break;
+                        }
+        }
+    }
+
+    /// <summary>Whether <paramref name="parts"/> are the partials <paramref name="model"/> has now: one built again is a new one, and its links with it.</summary>
+    private static bool SameParts(PartialSkeleton?[] parts, Skeleton model)
+    {
+        if (parts.Length != model.Partials.Count)
+            return false;
+        for (var p = 0; p < parts.Length; p++)
+            if (parts[p] != model.Partials[p])
+                return false;
+        return true;
     }
 
     /// <summary>
@@ -1234,7 +1284,14 @@ internal sealed class PosingWindow : ToolWindow
         MapDrawnFrame = ImGui.GetFrameCount();
         mapSpots.Clear();
         mapSections.Clear();
-        var chains = HairChains.Build(model, bone => !editor.Filter.Gated(bone.Name));
+        if (hairFor != (model, editor.Filter.Version) || !SameParts(hairParts, model))
+        {
+            hairFor = (model, editor.Filter.Version);
+            hairParts = [.. model.Partials];
+            hairChains = HairChains.Build(model, bone => !editor.Filter.Gated(bone.Name));
+            hairLayout = null;
+        }
+        var chains = hairChains;
         if (chains.Count == 0)
         {
             Ui.HintWrapped(model.Partial(0) is { Bones.Length: > 0 } ? "This skeleton has no hair bones." : "Loading the skeleton…");
@@ -1249,6 +1306,7 @@ internal sealed class PosingWindow : ToolWindow
         if (chains.Any(chain => !angles.ContainsKey(chain.Bones[0])))
         {
             angles.Clear();
+            hairLayout = null;
             if (editor.Live() is { } live && TakeHairAngles(model, live, chains) is { } taken)
                 foreach (var (bone, angle) in taken)
                     angles[bone] = angle;
@@ -1263,14 +1321,19 @@ internal sealed class PosingWindow : ToolWindow
         var pad = 10 * scale;
         var labelHeight = ImGui.GetTextLineHeight();
         var radius = 6 * scale;
-        var minSep = 2.6f * radius;
-        var minHead = 30 * scale;
-        // The step between a spoke's dots fits the deepest dot in the page's shorter side when it can, between a tight and a loose spacing.
-        var head = HairScalp.HeadRadius(chains.Count, minSep, minHead);
-        var deepest = HairScalp.Steps(chains).Values.Max();
-        var room = MathF.Min(available.X, available.Y) / 2 - pad - labelHeight - head;
-        var step = deepest > 0 ? Math.Clamp(room / deepest, 18 * scale, 30 * scale) : 30 * scale;
-        var layout = HairScalp.Place(chains, [.. chains.Select(chain => angles.GetValueOrDefault(chain.Bones[0]))], minSep, step, minHead);
+        if (hairLayout == null || hairLaidFor != (available, scale))
+        {
+            hairLaidFor = (available, scale);
+            var minSep = 2.6f * radius;
+            var minHead = 30 * scale;
+            // The step between a spoke's dots fits the deepest dot in the page's shorter side when it can, between a tight and a loose spacing.
+            var head = HairScalp.HeadRadius(chains.Count, minSep, minHead);
+            var deepest = HairScalp.Steps(chains).Values.Max();
+            var room = MathF.Min(available.X, available.Y) / 2 - pad - labelHeight - head;
+            var step = deepest > 0 ? Math.Clamp(room / deepest, 18 * scale, 30 * scale) : 30 * scale;
+            hairLayout = HairScalp.Place(chains, [.. chains.Select(chain => angles.GetValueOrDefault(chain.Bones[0]))], minSep, step, minHead);
+        }
+        var layout = hairLayout;
         var origin = ImGui.GetCursorScreenPos();
         var size = Vector2.Max(available, new Vector2(2 * (layout.Reach + pad + labelHeight)));
         ImGui.InvisibleButton("##hair-map", size, ImGuiButtonFlags.MouseButtonLeft | ImGuiButtonFlags.MouseButtonRight);
@@ -1290,14 +1353,9 @@ internal sealed class PosingWindow : ToolWindow
                 ImGui.SetScrollY((size.Y - available.Y) / 2);
         }
 
-        var at = new Dictionary<Bone, Vector2>();
         foreach (var chain in chains)
             foreach (var bone in chain.Bones)
-            {
-                var spot = centre + layout.At[bone];
-                at[bone] = spot;
-                mapSpots.Add(new MapSpot(bone, "hair", spot, false));
-            }
+                mapSpots.Add(new MapSpot(bone, "hair", centre + layout.At[bone], false));
         var hover = hovered ? MapHit(mapSpots, ImGui.GetMousePos(), MapReach) : -1;
 
         // The head first: a dashed circle, the front named above the spokes and the back below.
@@ -1320,7 +1378,7 @@ internal sealed class PosingWindow : ToolWindow
         var litColour = ImGui.GetColorU32(p.Accent with { W = .85f });
         void Join(Vector2 from, Bone bone)
         {
-            var to = at[bone];
+            var to = centre + layout.At[bone];
             var along = to - from;
             if (along.LengthSquared() <= radius * radius * 4)
                 return;
@@ -1330,10 +1388,10 @@ internal sealed class PosingWindow : ToolWindow
         }
         foreach (var chain in chains)
         {
-            if (chain.From != null && at.TryGetValue(chain.From, out var fork))
-                Join(fork, chain.Bones[0]);
+            if (chain.From != null && layout.At.TryGetValue(chain.From, out var fork))
+                Join(centre + fork, chain.Bones[0]);
             for (var i = 1; i < chain.Bones.Count; i++)
-                Join(at[chain.Bones[i - 1]], chain.Bones[i]);
+                Join(centre + layout.At[chain.Bones[i - 1]], chain.Bones[i]);
         }
         for (var i = 0; i < mapSpots.Count; i++)
             MapDot(editor, drawList, mapSpots[i], radius, i == hover);
@@ -1478,10 +1536,7 @@ internal sealed class PosingWindow : ToolWindow
     private void BuildTree(PoseEditor editor, Skeleton model)
     {
         var shown = editor.ShownVersion;
-        var same = model == treeModel && treeParts.Length == model.Partials.Count && treeFilter == shown;
-        for (var p = 0; same && p < treeParts.Length; p++)
-            same = treeParts[p] == model.Partials[p];
-        if (same)
+        if (model == treeModel && treeFilter == shown && SameParts(treeParts, model))
             return;
         treeModel = model;
         treeParts = [.. model.Partials];
