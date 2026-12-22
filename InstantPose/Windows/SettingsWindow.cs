@@ -332,11 +332,13 @@ internal sealed class SettingsWindow : ToolWindow
         ("Camera", "Free camera keys work while held with their ticked modifiers. Escape in the game stops the free camera."),
         ("Cutscene", "Cutscene keys work with the game or this window in front, even while the windows are hidden."),
         ("Guides", "Works in GPose with the game or this window in front, even with the windows closed."),
+        ("Photo", "Works in GPose with any window in front, except while you type or a cutscene plays."),
     ];
 
     /// <summary>The action's group in <see cref="HotkeyGroups"/>: the cutscene's keys, the camera's (the free camera's among them), else posing.</summary>
     private static int HotkeyGroup(HotkeyAction action) =>
-        Hotkeys.IsGuides(action) ? 3
+        Hotkeys.IsPhoto(action) ? 4
+        : Hotkeys.IsGuides(action) ? 3
         : Hotkeys.IsCutscene(action) ? 2
         : Hotkeys.IsFlight(action) || action is HotkeyAction.CameraNext or HotkeyAction.CameraPrevious or HotkeyAction.CameraUndo or HotkeyAction.CameraRedo ? 1
         : 0;
@@ -351,7 +353,7 @@ internal sealed class SettingsWindow : ToolWindow
         if (conflicts.Count > 0)
             Ui.Banner("hotkey-conflicts", Severity.Warning, "These share a key, so only the first runs: " +
                 string.Join("; ", conflicts.Select(pair => $"{Hotkeys.Name(pair.First)} and {Hotkeys.Name(pair.Second)}")));
-        Ui.HintWrapped("Keys work with the Posing window in front, or with the game in front while an actor is picked (in GPose). The free camera's, the cutscene's and the guides' work with the windows closed too.");
+        Ui.HintWrapped("Keys work with the Posing window in front, or with the game in front while an actor is picked (in GPose). The free camera's, the cutscene's, the guides' and the photo's work with the windows closed too.");
         Ui.HintWrapped("Undo and redo also work with the main window in front, whatever is picked. Over the camera panel, they act on the camera. With a light, a prop, the world or the effects picked, they act on the scene, unless the Posing window is in front.");
         if (Hotkeys.UsesPlainEscape(editor.HotkeyTable))
             Ui.HintWrapped("Escape also closes popups. With bones selected, it clears the selection and the window stays open.");

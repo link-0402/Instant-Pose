@@ -82,6 +82,9 @@ public enum HotkeyAction
 
     /// <summary>The scene's own redo: unbound by default; the pose's redo keys run it while a light, a prop, the world or the effects are picked.</summary>
     SceneRedo,
+
+    /// <summary>Takes a plain photo (<c>StillKeys.TakePhoto</c>): read on the framework tick (<see cref="Hotkeys.PhotoListens"/>), unbound by default.</summary>
+    TakePhoto,
 }
 
 /// <summary>
@@ -142,7 +145,7 @@ internal static class Hotkeys
     ];
 
     /// <summary>The actions a key press runs while the posing window listens (<see cref="Listening"/>), in <see cref="Order"/>.</summary>
-    public static readonly HotkeyAction[] Pressing = [.. Order.Where(action => !IsFlight(action) && !IsCutscene(action) && !IsGuides(action))];
+    public static readonly HotkeyAction[] Pressing = [.. Order.Where(action => !IsFlight(action) && !IsCutscene(action) && !IsGuides(action) && !IsPhoto(action))];
 
     /// <summary>The free camera's keys, held while it flies.</summary>
     public static readonly HotkeyAction[] Flight = [.. Order.Where(IsFlight)];
@@ -192,8 +195,19 @@ internal static class Hotkeys
     /// <summary>Whether the action is the guides' toggle, pressed but read on the framework tick (<c>FreeCameraKeys.GuideKey</c>), never by the window.</summary>
     public static bool IsGuides(HotkeyAction action) => action == HotkeyAction.ToggleGuides;
 
+    /// <summary>Whether the action is the photo's key, pressed but read on the framework tick (<c>StillKeys</c>), never by the window.</summary>
+    public static bool IsPhoto(HotkeyAction action) => action == HotkeyAction.TakePhoto;
+
     /// <summary>
-    /// Whether a cutscene key went down this tick: bound, its key down now and not on the tick before (<paramref name="wasDown"/>), with exactly
+    /// Whether the photo's key is ours now: in GPose with the game or any of its windows in front, whichever has the keyboard, and nothing taking
+    /// text. While a cutscene plays it stays the game's, and a <paramref name="flying"/> free camera keeps its own keys (<see cref="YieldsToCamera"/>).
+    /// </summary>
+    public static bool PhotoListens(IReadOnlyDictionary<HotkeyAction, HotkeyBinding> table, bool wantText, bool gposing, bool gameInFront, bool gameTyping,
+        bool cutscenePlaying, bool flying) =>
+        gposing && gameInFront && !wantText && !gameTyping && !cutscenePlaying && !YieldsToCamera(table, Of(table, HotkeyAction.TakePhoto).Key, false, flying, false);
+
+    /// <summary>
+    /// Whether a cutscene key, or the photo's, went down this tick: bound, its key down now and not on the tick before (<paramref name="wasDown"/>), with exactly
     /// its modifiers held.
     /// </summary>
     public static bool Pressed(HotkeyBinding binding, bool wasDown, Func<int, bool> down) =>
@@ -265,7 +279,7 @@ internal static class Hotkeys
     public static List<(HotkeyAction First, HotkeyAction Second)> Conflicts(IReadOnlyDictionary<HotkeyAction, HotkeyBinding> table)
     {
         var conflicts = new List<(HotkeyAction, HotkeyAction)>();
-        foreach (var group in new HotkeyAction[][] { [.. Pressing, .. Cutscene, HotkeyAction.ToggleGuides], Flight })
+        foreach (var group in new HotkeyAction[][] { [.. Pressing, .. Cutscene, HotkeyAction.ToggleGuides, HotkeyAction.TakePhoto], Flight })
             for (var i = 0; i < group.Length; i++)
             for (var j = i + 1; j < group.Length; j++)
             {
@@ -395,6 +409,7 @@ internal static class Hotkeys
         HotkeyAction.CutscenePlayStop => "Cutscene: play or stop",
         HotkeyAction.CutsceneStop => "Cutscene: stop",
         HotkeyAction.ToggleGuides => "Toggle guides",
+        HotkeyAction.TakePhoto => "Take a photo",
         _ => action.ToString(),
     };
 

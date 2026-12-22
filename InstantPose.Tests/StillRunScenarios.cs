@@ -15,6 +15,7 @@ internal static class StillRunScenarios
     public static void Run()
     {
         Scenarios.Run(TakesEveryShift);
+        Scenarios.Run(PlainPhoto);
         Scenarios.Run(LateDrawing);
         Scenarios.Run(WaitsForTheCamera);
         Scenarios.Run(Refusals);
@@ -153,6 +154,25 @@ internal static class StillRunScenarios
             Assertions.Check(game.Run.State == StillState.Idle && game.Run is { Failed: false, LastPath: not null } && game.Run.Message!.Contains("a.png"), "the saved file is named");
             Assertions.Check(game.Run.Refusal(false) == null, "the next run may start");
         }
+    }
+
+    // As StillKeys.TakePhoto starts it.
+    private static void PlainPhoto()
+    {
+        var game = new Fixture { Dof = DofSettings.Default with { FocusMode = DofFocusMode.ScreenPoint } };
+        var photo = new StillOptions(1, StillOptics.MinSettle, false, "folder");
+        Assertions.Check(game.Run.Start(photo) == null && game.Run.Total == 1, "a photo starts, whatever the depth of field effect focuses on");
+        var frames = 0;
+        game.Until(() => { frames++; return game.Run.State == StillState.Saving; });
+        Assertions.Check(game.Added.Count == 1 && game.Added[0] == default && frames < 12, $"one frame is taken, the camera not shifted, within a few frames ({frames})");
+        Assertions.Check(game.LetGo && game.Saves.Count == 1 && game.Saves[0].Folder == "folder", "everything is let go and the picture saved in the stills' folder");
+        Assertions.Check(game.Run.Start(photo) == "The last still is being saved.", "a second photo meanwhile is refused, with why");
+        game.Save.SetResult(new PictureSaved(Path.Combine("folder", "a.png"), null));
+        game.Frame();
+        Assertions.Check(game.Run is { State: StillState.Idle, Failed: false, Message: "Saved a.png." }, "the saved file is named");
+
+        game = new Fixture().Started();
+        Assertions.Check(game.Run.Start(photo) == "A still is being taken." && game.Run is { Running: true, Total: 16, Taken: 3 }, "during a still a photo is refused and the still goes on");
     }
 
     // A frame the graphics card draws after the next shift was written still shows the one before.

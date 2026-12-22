@@ -156,6 +156,8 @@ public sealed class Plugin : IAsyncDalamudPlugin
         // Dalamud's settings button and the main window's cog open the settings.
         settingsWindow = new SettingsWindow(posingWindow);
         windowSystem.AddWindow(settingsWindow);
+        // The still's path with one frame; its key and what it says come with the posing core (stillKeys).
+        sceneWindow.HeaderActions.Add(new HeaderAction(FontAwesomeIcon.Camera, "Take a photo (no UI or ReShade effects)", () => stillKeys?.TakePhoto()));
         sceneWindow.HeaderActions.Add(new HeaderAction(FontAwesomeIcon.Cog, "Settings", settingsWindow.Toggle, () => settingsWindow.IsOpen));
         detailsWindow = new ExportDetailsWindow(textures);
         windowSystem.AddWindow(detailsWindow);
@@ -395,7 +397,7 @@ public sealed class Plugin : IAsyncDalamudPlugin
             roster = new ActorRoster(session, editor, configuration, settings.Save, targets, objects, () => sceneWindow.IsOpen, log);
             framework.Update += roster.Tick;
             // Before the free camera's, so an Escape that stops a still doesn't also leave it.
-            stillKeys = new StillKeys(session, keys);
+            stillKeys = new StillKeys(session, editor, keys, () => posingWindow.Still.Folder, PhotoToast);
             framework.Update += stillKeys.Tick;
             freeKeys = new FreeCameraKeys(session, editor, configuration, settings.Save, keys);
             framework.Update += freeKeys.Tick;
@@ -994,6 +996,14 @@ public sealed class Plugin : IAsyncDalamudPlugin
         session?.SceneHistory.Tick(PosingWindow.SceneBusy);
         references?.Draw();
     }
+
+    /// <summary>How a photo ended, or why it was refused, as a toast: the main window may be closed or on another page.</summary>
+    private void PhotoToast(string message, bool failed) => notifications.AddNotification(new Notification
+    {
+        Title = "Photo",
+        Content = message,
+        Type = failed ? NotificationType.Warning : NotificationType.Info,
+    });
 
     /// <summary>The TerritoryType sheet's place name for the territory, or null (the load window's map line, looked up once per territory).</summary>
     private string? PlaceName(uint territory) =>

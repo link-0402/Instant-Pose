@@ -14,6 +14,7 @@ internal static class ExtrasScenarios
         Scenarios.Run(HotkeyModifiersMatchExactly);
         Scenarios.Run(HotkeyConflictsFound);
         Scenarios.Run(RetiredGizmoKeysLeaveTheList);
+        Scenarios.Run(PhotoKey);
         Scenarios.Run(PlaceInAFrame);
         Scenarios.Run(HairChainsFollowTheHair);
         Scenarios.Run(HairScalpQuadrants);
@@ -225,6 +226,47 @@ internal static class ExtrasScenarios
         Assertions.Check(redo >= 0 && Hotkeys.Order[redo + 1] == HotkeyAction.SceneUndo && Hotkeys.Order[redo + 2] == HotkeyAction.SceneRedo,
             "the scene's undo keys are listed right after the pose's");
         Assertions.Check(Hotkeys.Order.Length == Enum.GetValues<HotkeyAction>().Length - Hotkeys.Retired.Length, "every other action is listed");
+    }
+
+    static void PhotoKey()
+    {
+        const HotkeyAction photo = HotkeyAction.TakePhoto;
+        Assertions.Check(photo > HotkeyAction.SceneRedo,
+            "the photo's action is after the ones saved tables already name");
+        Assertions.Check(!Hotkeys.Defaults.ContainsKey(photo) && !Hotkeys.Of(new Dictionary<HotkeyAction, HotkeyBinding>(), photo).IsBound, "the photo's key is unbound by default");
+        Assertions.Check(Hotkeys.Order.Count(action => action == photo) == 1 && Hotkeys.Order[Array.IndexOf(Hotkeys.Order, HotkeyAction.ToggleGuides) + 1] == photo && Hotkeys.Name(photo) == "Take a photo",
+            "it is listed once, after the guides', and named");
+        Assertions.Check(Hotkeys.IsPhoto(photo) && !Hotkeys.IsPhoto(HotkeyAction.ToggleGuides) && !Hotkeys.Pressing.Contains(photo) && !Hotkeys.Flight.Contains(photo) &&
+                         !Hotkeys.Cutscene.Contains(photo) && !Hotkeys.IsGuides(photo), "it is read on the tick alone, not with the window's, the free camera's or the cutscene's keys");
+        var table = new Dictionary<HotkeyAction, HotkeyBinding>(Hotkeys.Defaults) { [photo] = new(Hotkeys.Y) };
+        Assertions.Check(Hotkeys.Match(table, Hotkeys.Y, false, false, false) == null && !Hotkeys.UsesPlainEscape(new Dictionary<HotkeyAction, HotkeyBinding>
+            { [HotkeyAction.ClearSelection] = HotkeyBinding.None, [photo] = new(Hotkeys.Escape) }), "the window's own key handling never runs it");
+        Assertions.Check(Hotkeys.Route(photo, true) == photo && Hotkeys.Route(photo, false, true) == photo, "over the camera or with the scene picked it stays the photo's");
+
+        // PhotoListens(table, wantText, gposing, gameInFront, gameTyping, cutscenePlaying, flying)
+        Assertions.Check(Hotkeys.PhotoListens(table, false, true, true, false, false, false), "in GPose with the game or any window in front it runs");
+        Assertions.Check(!Hotkeys.PhotoListens(table, true, true, true, false, false, false) && !Hotkeys.PhotoListens(table, false, true, true, true, false, false),
+            "a field or the game's chat taking text: it doesn't");
+        Assertions.Check(!Hotkeys.PhotoListens(table, false, false, true, false, false, false), "outside GPose the key is the game's");
+        Assertions.Check(!Hotkeys.PhotoListens(table, false, true, false, false, false, false), "another program in front: nothing");
+        Assertions.Check(!Hotkeys.PhotoListens(table, false, true, true, false, true, false), "while a cutscene plays: nothing");
+        Assertions.Check(Hotkeys.PhotoListens(table, false, true, true, false, false, true), "a key the free camera doesn't fly on runs while it flies");
+        table[photo] = new(Hotkeys.W);
+        Assertions.Check(!Hotkeys.PhotoListens(table, false, true, true, false, false, true) && Hotkeys.PhotoListens(table, false, true, true, false, false, false),
+            "one it flies on stays the camera's while it flies");
+
+        // As StillKeys reads it: the key down this tick, and whether it was on the tick before.
+        table[photo] = new(Hotkeys.Y, Ctrl: true);
+        var (taken, wasDown) = (0, false);
+        foreach (var keys in new int[][] { [Hotkeys.Y, Hotkeys.ControlKey], [Hotkeys.Y, Hotkeys.ControlKey], [Hotkeys.Y], [Hotkeys.Y, Hotkeys.ControlKey] })
+        {
+            if (Hotkeys.Pressed(table[photo], wasDown, key => keys.Contains(key)))
+                taken++;
+            wasDown = keys.Contains(Hotkeys.Y);
+        }
+        Assertions.Check(taken == 1, "held, its modifier let go and pressed again, it takes one photo");
+        table[photo] = new(Hotkeys.Z, Ctrl: true);
+        Assertions.Check(Hotkeys.Conflicts(table).SequenceEqual([(HotkeyAction.Undo, photo)]), "on undo's key it is listed as shared");
     }
 
     static void HotkeyConflictsFound()
