@@ -540,6 +540,7 @@ public sealed class Plugin : IAsyncDalamudPlugin
                 ? new Together.WebSocketDirectoryLink(presence)
                 : new Together.ClosedDirectoryLink($"The relay address isn't a wss:// address: {Configuration.TogetherRelay}"),
             together, contacts.Read, TogetherIdentity, () => configuration.TogetherListed, () => configuration.TogetherAskFirst,
+            new Together.PresenceBook(pluginInterface.GetPluginConfigDirectory(), message => log.Warning("{Message}", message)),
             hideNames: () => configuration.HidePlayerNames,
             worldName: world => data.GetExcelSheet<Lumina.Excel.Sheets.World>().TryGetRow(world, out var row) ? row.Name.ExtractText() : null,
             zoneName: PlaceName,

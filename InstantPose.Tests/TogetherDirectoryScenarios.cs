@@ -12,6 +12,7 @@ namespace InstantPose.Tests;
 /// mutual listing, hellos only on a change, a knock let in at once or asked first (let in, declined, expired), the not-in-lobby and full
 /// answers, a knock without an answer, invites (join, dismiss, expiry, leave and join) and the Invited grey, a message from a non-contact
 /// dropped, listing off, a reconnect after a drop and its schedule, a newer connection superseding, a character change, and the masked names.
+/// Who is confirmed, and someone else under a friend's tag: TogetherDirectoryScenarios.Trust.cs.
 /// </summary>
 internal static partial class TogetherDirectoryScenarios
 {
@@ -40,6 +41,14 @@ internal static partial class TogetherDirectoryScenarios
         Scenarios.Run(LateCodeWhileConnecting);
         Scenarios.Run(KnockFlood);
         Scenarios.Run(AnswerWhileReconnecting);
+        Scenarios.Run(FirstKnockAsks);
+        Scenarios.Run(AnotherKeyAsks);
+        Scenarios.Run(CopiedKey);
+        Scenarios.Run(PromptKeepsItsKey);
+        Scenarios.Run(InviteKeepsItsKey);
+        Scenarios.Run(AnswerFromAnotherKey);
+        Scenarios.Run(InviteUnconfirmed);
+        Scenarios.Run(KeysKept);
         RunLive();
     }
 
@@ -87,6 +96,9 @@ internal static partial class TogetherDirectoryScenarios
         Assertions.Check(Encoding.UTF8.GetString(DirectoryMessages.Encode(new DirectoryMessage(DirectoryMessage.Knock))) == """{"v":1,"k":"knock"}""" &&
                          Encoding.UTF8.GetString(DirectoryMessages.Encode(new DirectoryMessage(DirectoryMessage.No, Why: "declined"))) == """{"v":1,"k":"no","why":"declined"}""",
             "the wire shape: v, k, and code or why");
+        Assertions.Check(Encoding.UTF8.GetString(DirectoryMessages.Encode(new DirectoryMessage(DirectoryMessage.Knock, From: TagA))) == $$"""{"v":1,"k":"knock","from":"{{TagA}}"}""" &&
+                         DirectoryMessages.Decode(Encoding.UTF8.GetBytes($$"""{"v":1,"k":"no","why":"full","from":"{{TagA}}"}""")) == new DirectoryMessage(DirectoryMessage.No, Why: "full", From: TagA),
+            "and from, the sender's tag");
         Assertions.Check(DirectoryMessages.Decode("""{"v":2,"k":"knock"}"""u8) == null && DirectoryMessages.Decode("""{"v":1,"k":"wave"}"""u8) == null &&
                          DirectoryMessages.Decode("""{"v":1,"k":"code","code":"nope"}"""u8) == null && DirectoryMessages.Decode("""{"v":1,"k":"no","why":"bored"}"""u8) == null &&
                          DirectoryMessages.Decode("not json"u8) == null,
@@ -443,16 +455,16 @@ internal static partial class TogetherDirectoryScenarios
         var (ann, bea) = (people[0], people[1]);
         Friends(ann, bea);
         Wait(people, 500);
-        // A second game (or the plugin loaded again) with the same character.
-        var again = new Person(relay, directory, "Ann", ann.Self);
+        // A second game (or the plugin loaded again) with the same character, and so the same key.
+        var again = new Person(relay, directory, "Ann", ann.Self, ann.Book);
         again.Knows(bea);
         Wait([.. people, again], 300);
         Assertions.Check(again.Directory.State == DirectoryState.Connected && ann.Directory.State == DirectoryState.Off && directory.Listed == 2 &&
                          ann.Directory.Problem?.StartsWith("Another Instant Pose took over your listing", StringComparison.Ordinal) == true,
             "the newer connection with your tag supersedes the older (4005), which stops and says so");
         Wait([.. people, again], 10_000);
-        Assertions.Check(ann.Directory.State == DirectoryState.Off && again.Directory.State == DirectoryState.Connected && bea.Directory.Rows.Count == 1,
-            "the superseded one doesn't come back to fight it");
+        Assertions.Check(ann.Directory.State == DirectoryState.Off && again.Directory.State == DirectoryState.Connected && bea.Directory.Rows is [{ Trust: PeerTrust.Confirmed }],
+            "the superseded one doesn't come back to fight it, and Bea still knows the newer one");
         Done([.. people, again]);
     }
 
@@ -481,6 +493,9 @@ internal static partial class TogetherDirectoryScenarios
         ann.Contacts[^1] = ann.Contacts[^1] with { Synced = true };
         bea.Knows(ann);
         cid.Knows(ann);
+        ann.Trusts(bea);
+        ann.Trusts(cid);
+        bea.Trusts(ann);
         ann.Hide = true;
         bea.Session.Create(bea.Me);
         Wait(people, 500);
@@ -618,6 +633,7 @@ internal static partial class TogetherDirectoryScenarios
         ann.Session.Create(ann.Me);
         // A peer's client knocking ten times a second, straight on the directory.
         using var keys = new PresenceKeys();
+        ann.Book.Confirm(rawTag, keys.PublicKey);
         using var raw = directory.Connect();
         var heard = new List<DirectoryFrame>();
         raw.Received += heard.Add;
@@ -684,8 +700,19 @@ internal static partial class TogetherDirectoryScenarios
         return (relay, directory, [.. names.Select((name, i) => new Person(relay, directory, name, (ulong)i + 1))]);
     }
 
-    /// <summary>The first person and every other know each other as friends.</summary>
+    /// <summary>The first person and every other know each other as friends, confirmed on both sides.</summary>
     static void Friends(Person first, params Person[] others)
+    {
+        Strangers(first, others);
+        foreach (var other in others)
+        {
+            first.Trusts(other);
+            other.Trusts(first);
+        }
+    }
+
+    /// <summary>The first person and every other are on each other's friend list, not confirmed yet.</summary>
+    static void Strangers(Person first, params Person[] others)
     {
         foreach (var other in others)
         {
@@ -731,17 +758,19 @@ internal static partial class TogetherDirectoryScenarios
         public readonly TogetherIdentity Me;
         public readonly TogetherSession Session;
         public readonly TogetherDirectory Directory;
+        public readonly PresenceBook Book;
         public Tap? Tap;
 
-        public Person(LoopbackRelay relay, LoopbackDirectory directory, string name, ulong self)
-            : this(relay.Connect, directory.Connect, name, self)
+        public Person(LoopbackRelay relay, LoopbackDirectory directory, string name, ulong self, PresenceBook? book = null)
+            : this(relay.Connect, directory.Connect, name, self, book: book)
         {
         }
 
         /// <summary>A player on any relay and directory; <paramref name="clock"/> instead of <see cref="Now"/> (the live relay's real time).</summary>
-        public Person(Func<string, ITransport> lobby, Func<IDirectoryLink> directory, string name, ulong self, Func<long>? clock = null)
+        public Person(Func<string, ITransport> lobby, Func<IDirectoryLink> directory, string name, ulong self, Func<long>? clock = null, PresenceBook? book = null)
         {
             clock ??= () => Now;
+            Book = book ?? new PresenceBook(null);
             Name = name;
             Self = self;
             Me = new TogetherIdentity("0.1.0.0", name, 40);
@@ -752,13 +781,24 @@ internal static partial class TogetherDirectoryScenarios
             var feed = new ChangeFeed(gestures, transforms, captures, new NoGame(), ids, clock);
             Session = new TogetherSession(lobby, ids, feed, new RemoteApply(new NoTarget(), ids, feed), clock);
             Directory = new TogetherDirectory(() => Broken ? new ClosedDirectoryLink("The relay couldn't be reached: test") : Tap = new Tap(directory()), Session,
-                () => LoggedIn ? new DirectoryContacts(Self, 1, Loading ? null : Contacts) : null, () => LoggedIn ? Me : null, () => Listed, () => AskFirst, clock, Notices.Add,
+                () => LoggedIn ? new DirectoryContacts(Self, 1, Loading ? null : Contacts) : null, () => LoggedIn ? Me : null, () => Listed, () => AskFirst, Book, clock, Notices.Add,
                 () => Hide, world => world == 40 ? "Alpha" : null, zone => zone == 2 ? "Limsa" : null);
         }
 
         public string Tag => PresenceTags.Tag(Self);
 
         public void Knows(Person other, ContactKind kind = ContactKind.Friend, uint zone = 0) => Contacts.Add(new DirectoryContact(other.Self, other.Name, 40, kind, zone));
+
+        public string Key
+        {
+            get
+            {
+                using var keys = Book.Keys(Tag);
+                return keys.PublicKey;
+            }
+        }
+
+        public void Trusts(Person other) => Book.Confirm(other.Tag, other.Key);
     }
 
     /// <summary>A link that passes everything on, records what was sent, and raises frames a test injects (a relay that misbehaves).</summary>

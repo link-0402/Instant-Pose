@@ -274,6 +274,7 @@
     <Compile Include="..\InstantPose\Together\DirectoryCrypto.cs" Link="Plugin\Together\DirectoryCrypto.cs" />
     <Compile Include="..\InstantPose\Together\DirectoryFrames.cs" Link="Plugin\Together\DirectoryFrames.cs" />
     <Compile Include="..\InstantPose\Together\LoopbackDirectory.cs" Link="Plugin\Together\LoopbackDirectory.cs" />
+    <Compile Include="..\InstantPose\Together\PresenceBook.cs" Link="Plugin\Together\PresenceBook.cs" />
     <Compile Include="..\InstantPose\Together\TogetherDirectory.cs" Link="Plugin\Together\TogetherDirectory.cs" />
     <!-- Animation sync's clock and remote playback (TogetherScenarios.Anim.cs); RemoteAnimGame.cs is the game side and stays out. -->
     <Compile Include="..\InstantPose\Together\RelayClock.cs" Link="Plugin\Together\RelayClock.cs" />

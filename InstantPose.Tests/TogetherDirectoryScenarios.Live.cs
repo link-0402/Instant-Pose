@@ -32,9 +32,9 @@ internal static partial class TogetherDirectoryScenarios
         Scenarios.Run(LiveDirectoryKeepAlive);
     }
 
-    static Person LivePerson(string name, ulong? self = null) =>
+    static Person LivePerson(string name, ulong? self = null, PresenceBook? book = null) =>
         new(lobbyId => new WebSocketTransport(WebSocketTransport.LobbyUri(live!, lobbyId)!), () => new WebSocketDirectoryLink(WebSocketTransport.PresenceUri(live!)!),
-            name, self ?? (ulong)Random.Shared.NextInt64(1, long.MaxValue), () => Environment.TickCount64);
+            name, self ?? (ulong)Random.Shared.NextInt64(1, long.MaxValue), () => Environment.TickCount64, book);
 
     /// <summary>Ticks every person (the session, then the directory) every 10 ms until <paramref name="done"/> or <paramref name="seconds"/> pass; whether it came.</summary>
     static bool Until(Person[] people, Func<bool> done, double seconds = 5)
@@ -231,7 +231,7 @@ internal static partial class TogetherDirectoryScenarios
         var (ann, bea) = (people[0], people[1]);
         Friends(ann, bea);
         Assertions.Check(Until(people, () => Sees(ann, bea) && Sees(bea, ann)), $"connected ({Describe(people)})");
-        var again = LivePerson("Ann", ann.Self);
+        var again = LivePerson("Ann", ann.Self, ann.Book);
         again.Knows(bea);
         Person[] all = [.. people, again];
         Assertions.Check(Until(all, () => again.Directory.State == DirectoryState.Connected && ann.Directory.State == DirectoryState.Off) &&

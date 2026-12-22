@@ -229,9 +229,10 @@ internal sealed class TogetherWindow : ToolWindow
     }
 
     /// <summary>
-    /// Party &amp; friends (G6, section 3.15): the open prompts first (an invite's Join or Leave and join, Dismiss; a knock's Let in, Decline),
-    /// the two switches, the directory's problem, then a muted line while listing is off, logged out or (re)connecting, else a row per party
-    /// member or friend online with Instant Pose (Join, Asking…, Invite, Invited) or the empty state.
+    /// Party &amp; friends (G6, section 3.15): the open prompts first (an invite's Join or Leave and join, Dismiss; a knock's Let in, Decline; your
+    /// own invite's Send, Cancel to someone not confirmed yet), the two switches, the directory's problem, then a muted line while listing is off,
+    /// logged out or (re)connecting, else a row per party member or friend online with Instant Pose (Join, Asking…, Invite, Invited) or the empty
+    /// state.
     /// </summary>
     private void DrawDirectory(TogetherSession lobby)
     {
@@ -244,13 +245,18 @@ internal sealed class TogetherWindow : ToolWindow
         {
             ImGui.PushID($"prompt-{prompt.Kind}-{prompt.Tag}");
             ImGui.AlignTextToFramePadding();
-            Ui.Icon(prompt.Kind == PromptKind.Invite ? FontAwesomeIcon.Envelope : FontAwesomeIcon.DoorOpen, p.Accent);
+            Ui.Icon(prompt.Kind == PromptKind.Knock ? FontAwesomeIcon.DoorOpen : FontAwesomeIcon.Envelope, prompt.Trust == PeerTrust.Changed ? p.Warning : p.Accent);
             ImGui.SameLine();
+            ImGui.PushTextWrapPos(0);
             ImGui.TextUnformatted(TogetherTexts.Prompt(prompt));
+            ImGui.PopTextWrapPos();
+            // The longer line for someone not confirmed wraps: its buttons go under it.
+            var beside = prompt.Trust == PeerTrust.Confirmed;
             if (prompt.Kind == PromptKind.Invite)
             {
                 var label = lobby.InLobby ? "Leave and join" : "Join";
-                UiHelpers.SameLineIfFits(UiHelpers.IconTextButtonWidth(FontAwesomeIcon.SignInAlt, label));
+                if (beside)
+                    UiHelpers.SameLineIfFits(UiHelpers.IconTextButtonWidth(FontAwesomeIcon.SignInAlt, label));
                 if (Ui.IconTextButton(FontAwesomeIcon.SignInAlt, label, lobby.InLobby ? "Leave your lobby and join theirs." : "Join their lobby."))
                 {
                     endGhost?.Invoke();
@@ -261,9 +267,18 @@ internal sealed class TogetherWindow : ToolWindow
                 if (Ui.IconTextButton(FontAwesomeIcon.Times, "Dismiss", "Don't join."))
                     people.Dismiss(prompt.Tag);
             }
+            else if (prompt.Kind == PromptKind.Send)
+            {
+                if (Ui.IconTextButton(FontAwesomeIcon.Envelope, "Send", "Invite them. You aren't asked about them again."))
+                    people.SendInvite(prompt.Tag);
+                ImGui.SameLine();
+                if (Ui.IconTextButton(FontAwesomeIcon.Times, "Cancel", "Don't invite them."))
+                    people.CancelInvite(prompt.Tag);
+            }
             else
             {
-                UiHelpers.SameLineIfFits(UiHelpers.IconTextButtonWidth(FontAwesomeIcon.Check, "Let in"));
+                if (beside)
+                    UiHelpers.SameLineIfFits(UiHelpers.IconTextButtonWidth(FontAwesomeIcon.Check, "Let in"));
                 if (Ui.IconTextButton(FontAwesomeIcon.Check, "Let in", "Send them your lobby's code."))
                     people.LetIn(prompt.Tag);
                 ImGui.SameLine();
@@ -285,7 +300,7 @@ internal sealed class TogetherWindow : ToolWindow
             config.TogetherAskFirst = ask;
             save();
         }
-        Ui.Tooltip("When a party member or friend asks to join your lobby, ask you first instead of letting them in at once.");
+        Ui.Tooltip("When a party member or friend asks to join your lobby, ask you first instead of letting them in at once.\nThe first time someone asks, you're always asked.");
         if (people.Shown(people.Problem) is { } why)
             Ui.Banner("together-directory-problem", Severity.Warning, why);
         if (people.Status is { } status)

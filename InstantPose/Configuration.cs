@@ -74,7 +74,10 @@ public sealed class Configuration : IPluginConfiguration
     /// </summary>
     public bool TogetherListed { get; set; } = true;
 
-    /// <summary>Whether a party member's or friend's knock on your lobby asks you first (Let in / Decline) instead of letting them in at once; off by default.</summary>
+    /// <summary>
+    /// Whether a party member's or friend's knock on your lobby asks you first (Let in / Decline) instead of letting them in at once; off by default.
+    /// One you haven't confirmed yet (<see cref="Together.PresenceBook"/>) always asks.
+    /// </summary>
     public bool TogetherAskFirst { get; set; }
 
     /// <summary>The main window's list height above its details, in pixels at 100 %; changed only by dragging the splitter between them.</summary>

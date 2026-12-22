@@ -139,14 +139,28 @@ internal static class TogetherTexts
     /// <summary>The directory's empty state: connected, and none of your party members or friends is there.</summary>
     public const string NoPeople = "No party members or friends online with Instant Pose.";
 
-    /// <summary>A prompt's line: "{name} invites you to their lobby." or "{name} asks to join your lobby."</summary>
-    public static string Prompt(DirectoryPrompt prompt) =>
-        prompt.Kind == PromptKind.Invite ? $"{prompt.Name} invites you to their lobby." : $"{prompt.Name} asks to join your lobby.";
+    /// <summary>
+    /// A prompt's line: "{name} invites you to their lobby.", "{name} asks to join your lobby." or "Send {name} your lobby's code?", and for someone
+    /// you haven't confirmed, that you should check.
+    /// </summary>
+    public static string Prompt(DirectoryPrompt prompt) => prompt.Kind switch
+    {
+        PromptKind.Invite => $"{prompt.Name} invites you to their lobby.",
+        PromptKind.Knock => $"{prompt.Name} asks to join your lobby.",
+        _ => $"Send {prompt.Name} your lobby's code?",
+    } + prompt.Trust switch
+    {
+        PeerTrust.New => " This is the first time, so check with them that it's really them.",
+        PeerTrust.Changed => " This isn't the Instant Pose you confirmed as theirs: check with them that it's really them.",
+        _ => "",
+    };
 
-    /// <summary>A directory row's hint after the name: "party" or "friend", "in a lobby", "synced", and their zone when it isn't yours.</summary>
+    /// <summary>A directory row's hint after the name: "party" or "friend", whether you haven't confirmed them, "in a lobby", "synced", and their zone when it isn't yours.</summary>
     public static string Flags(DirectoryRow row)
     {
         var flags = new List<string> { row.Kind == ContactKind.Party ? "party" : "friend" };
+        if (row.Trust != PeerTrust.Confirmed)
+            flags.Add(row.Trust == PeerTrust.New ? "not confirmed yet" : "not who you confirmed");
         if (row.InLobby)
             flags.Add("in a lobby");
         if (row.Synced)
@@ -159,7 +173,7 @@ internal static class TogetherTexts
     /// <summary>A directory row's button: its label and tooltip, or null for none.</summary>
     public static (string Label, string Tooltip)? Action(DirectoryAction action) => action switch
     {
-        DirectoryAction.Join => ("Join", "Ask to join their lobby. They let you in at once unless they chose to be asked."),
+        DirectoryAction.Join => ("Join", "Ask to join their lobby. They let you in at once unless it's your first time or they chose to be asked."),
         DirectoryAction.Asking => ("Asking…", "Waiting for their answer."),
         DirectoryAction.Invite => ("Invite", "Invite them to your lobby."),
         DirectoryAction.Invited => ("Invited", "They got your invite."),

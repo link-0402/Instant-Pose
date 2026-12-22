@@ -24,15 +24,54 @@ internal static class PresenceTags
 }
 
 /// <summary>
-/// This run's ECDH P-256 key pair (section 3.15): its public key as base64 SubjectPublicKeyInfo DER, and each pair's key, HKDF-SHA256 over the
+/// A character's ECDH P-256 key pair (section 3.15): its public key as base64 SubjectPublicKeyInfo DER, and each pair's key, HKDF-SHA256 over the
 /// raw ECDH secret, salted with <see cref="PresenceTags.Salt"/>, info <c>pair:&lt;lower tag&gt;:&lt;higher tag&gt;</c> (ordinal order), 32 bytes for
-/// a <see cref="PayloadCrypto"/>. A fresh pair every run, kept across reconnects. No game access: the offline tests compile this file.
+/// a <see cref="PayloadCrypto"/>. A fresh pair, or one kept by <see cref="PresenceBook"/>. No game access: the offline tests compile this file.
 /// </summary>
 internal sealed class PresenceKeys : IDisposable
 {
-    private readonly ECDiffieHellman own = ECDiffieHellman.Create(ECCurve.NamedCurves.nistP256);
+    private readonly ECDiffieHellman own;
 
-    public PresenceKeys() => PublicKey = Convert.ToBase64String(own.ExportSubjectPublicKeyInfo());
+    public PresenceKeys()
+        : this(ECDiffieHellman.Create(ECCurve.NamedCurves.nistP256))
+    {
+    }
+
+    private PresenceKeys(ECDiffieHellman own)
+    {
+        this.own = own;
+        PublicKey = Convert.ToBase64String(own.ExportSubjectPublicKeyInfo());
+    }
+
+    /// <summary>A pair kept with <see cref="Save"/>, or null when the text isn't a P-256 one.</summary>
+    public static PresenceKeys? Load(string saved)
+    {
+        var own = ECDiffieHellman.Create();
+        try
+        {
+            own.ImportPkcs8PrivateKey(Convert.FromBase64String(saved), out _);
+            if (own.KeySize == 256)
+                return new PresenceKeys(own);
+        }
+        catch (Exception error) when (error is CryptographicException or FormatException or NotSupportedException)
+        {
+        }
+        own.Dispose();
+        return null;
+    }
+
+    /// <summary>The private key as base64 PKCS #8, to be kept; null when the system gives none out (Wine may not).</summary>
+    public string? Save()
+    {
+        try
+        {
+            return Convert.ToBase64String(own.ExportPkcs8PrivateKey());
+        }
+        catch (Exception error) when (error is CryptographicException or NotSupportedException)
+        {
+            return null;
+        }
+    }
 
     /// <summary>Yours as the relay hands it out.</summary>
     public string PublicKey { get; }
@@ -67,9 +106,10 @@ internal sealed class PresenceKeys : IDisposable
 /// <summary>
 /// A message sealed between two tags (section 3.15), <c>{"v":1,"k":...}</c>: <c>knock</c> (let me into your lobby), <c>code</c> (the answer to
 /// a knock let in), <c>invite</c> (both with the lobby's display code) and <c>no</c> (why: <see cref="NotInLobby"/>, <see cref="Full"/>,
-/// <see cref="Declined"/>).
+/// <see cref="Declined"/>). <c>from</c> is the sender's tag: the pair's key is the same both ways, so without it your own message sent back to
+/// you would read as theirs (null from an older version).
 /// </summary>
-internal sealed record DirectoryMessage(string Kind, string? Code = null, string? Why = null)
+internal sealed record DirectoryMessage(string Kind, string? Code = null, string? Why = null, string? From = null)
 {
     public const string Knock = "knock", Answer = "code", Invite = "invite", No = "no";
 
@@ -94,6 +134,8 @@ internal static class DirectoryMessages
                 json.WriteString("code", message.Code);
             if (message.Why != null)
                 json.WriteString("why", message.Why);
+            if (message.From != null)
+                json.WriteString("from", message.From);
             json.WriteEndObject();
         }
         return stream.ToArray();
@@ -108,14 +150,14 @@ internal static class DirectoryMessages
             if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("v", out var version) || version.ValueKind != JsonValueKind.Number ||
                 !version.TryGetInt32(out var v) || v != 1)
                 return null;
-            var code = Text(root, "code");
+            var (code, from) = (Text(root, "code"), Text(root, "from"));
             return Text(root, "k") switch
             {
-                DirectoryMessage.Knock => new DirectoryMessage(DirectoryMessage.Knock),
-                DirectoryMessage.Answer when LobbyCode.Parse(code) != null => new DirectoryMessage(DirectoryMessage.Answer, code),
-                DirectoryMessage.Invite when LobbyCode.Parse(code) != null => new DirectoryMessage(DirectoryMessage.Invite, code),
+                DirectoryMessage.Knock => new DirectoryMessage(DirectoryMessage.Knock, From: from),
+                DirectoryMessage.Answer when LobbyCode.Parse(code) != null => new DirectoryMessage(DirectoryMessage.Answer, code, From: from),
+                DirectoryMessage.Invite when LobbyCode.Parse(code) != null => new DirectoryMessage(DirectoryMessage.Invite, code, From: from),
                 DirectoryMessage.No when Text(root, "why") is DirectoryMessage.NotInLobby or DirectoryMessage.Full or DirectoryMessage.Declined =>
-                    new DirectoryMessage(DirectoryMessage.No, Why: Text(root, "why")),
+                    new DirectoryMessage(DirectoryMessage.No, Why: Text(root, "why"), From: from),
                 _ => null,
             };
         }
