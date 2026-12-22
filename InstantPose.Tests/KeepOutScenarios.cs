@@ -40,7 +40,8 @@ internal static class KeepOutScenarios
         new(rig.Skeleton, rig.At(bone), [rig.At(bone)], [bone], holds ?? new DragHolds(), true, false, locked);
 
     static LimbGuard Guard(Rig rig, BodySurface surface, IkDrag drag, IkDrag? twin = null, MotionTransform[]? drawn = null) =>
-        new(new ContactSurface(surface, Matrix4x4.Identity), rig.Skeleton, rig.Pose, drag, twin, LimbGuard.Ends(rig.Skeleton, drag, twin, null), 200, drawn: drawn);
+        new(new ContactSurface(surface, Matrix4x4.Identity), rig.Skeleton, rig.Pose, drag, twin, LimbGuard.Ends(rig.Skeleton, drag, twin, null), 200,
+            drawn: drawn != null ? LinkIk.Posing.DrawnPose.For(rig.Skeleton, rig.Pose, drawn) : null);
 
     /// <summary>How deep a joint lies inside the surface, metres; negative outside.</summary>
     static float Inside(BodySurface surface, Vector3 joint) => -new ContactSurface(surface, Matrix4x4.Identity).Signed(joint, 0.3f, out _);
@@ -93,7 +94,7 @@ internal static class KeepOutScenarios
         var (by, place) = (Quaternion.Normalize(rotation * Quaternion.Inverse(from)), pose[at].Position + Vector3.Transform(shift, rotation));
         for (var b = at; b < pose.Length; b++)
             if (b == at || PinChains.IsBelow(rig.Skeleton, b, at))
-                drawn[b] = new(place + scale * Vector3.Transform(pose[b].Position - pose[at].Position, by), Quaternion.Normalize(by * pose[b].Rotation), pose[b].Scale * scale);
+                drawn[b] = new(place + (place - pose[at].Position) + Vector3.Transform(scale * (pose[b].Position - place), by), Quaternion.Normalize(by * pose[b].Rotation), pose[b].Scale * scale);
         return drawn;
     }
 
@@ -116,7 +117,16 @@ internal static class KeepOutScenarios
             var (kept, built) = (Guard(rig, surface, drag, drawn: Shown(rig.Pose)).Apply(solved), Guard(rig, surface, drag).Apply(solved));
             Assertions.Check(Deep(solved) > .02f && Deep(kept) < -.01f,
                 $"{what}: the joint as drawn comes out ({Deep(solved) * 100:F1} cm deep, then {Deep(kept) * 100:F1}; {Deep(built) * 100:F1} by the built bones)");
-            Assertions.Check(Vector3.Distance(solved[end].Position, kept[end].Position) < 1e-4f, $"{what}: the end stays where the drag has it");
+            Assertions.Check(Vector3.Distance(Shown(solved)[end].Position, Shown(kept)[end].Position) < 1e-4f && PoseFixture.Near(Shown(solved)[end].Rotation, Shown(kept)[end].Rotation, 1e-4f),
+                $"{what}: the end stays where and as the drag has it drawn");
+            // On its way there over a few frames too.
+            var ease = new LimbEase(rig.Skeleton, rig.Pose, [end], LinkIk.Posing.DrawnPose.For(rig.Skeleton, rig.Pose, Shown(rig.Pose)));
+            ease.Apply(solved, null);
+            ease.Keep();
+            var eased = ease.Apply(kept, 1 / 60f);
+            Assertions.Check(!ReferenceEquals(eased, kept) && Vector3.Distance(eased[at].Position, solved[at].Position) < Vector3.Distance(kept[at].Position, solved[at].Position) &&
+                Vector3.Distance(Shown(solved)[end].Position, Shown(eased)[end].Position) < 1e-4f && PoseFixture.Near(Shown(solved)[end].Rotation, Shown(eased)[end].Rotation, 1e-4f),
+                $"{what}: a frame on its way out it does as well");
         }
         var plain = HandContactScenarios.Build();
         var foot = Drag(plain, "j_asi_d_l");

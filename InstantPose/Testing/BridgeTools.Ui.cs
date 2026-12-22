@@ -949,7 +949,7 @@ internal sealed partial class BridgeTools
 
     /// <summary>
     /// What the last hand-contact solve did (world metres, degrees), how the bodies' read for the drag stands, and the drawn palm's offset from
-    /// the built one the drag measured at its start (model units, in the forearm's frame; Customize+ scale shows it); null before the first.
+    /// the built one at the drag's start (model space; Customize+ shows it); null before the first.
     /// </summary>
     private JsonObject? ContactNode()
     {

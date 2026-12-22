@@ -243,7 +243,7 @@ internal static class HandContactScenarios
 
     /// <summary>A hand's drag with contact on <paramref name="surface"/> seen through <paramref name="world"/> (identity), the posed actor object 200.</summary>
     static (HandContactDrag Contact, IkDrag Drag) Contact(Rig rig, string hand, BodySurface? surface, DragHolds? holds = null, Func<int, bool>? locked = null,
-        Matrix4x4? world = null, Vector3 offset = default)
+        Matrix4x4? world = null, LinkIk.Posing.DrawnPose? drawn = null)
     {
         var at = rig.At(hand);
         var drag = new IkDrag(rig.Skeleton, at, [at], [hand], holds ?? new DragHolds(), true, false, locked);
@@ -251,7 +251,8 @@ internal static class HandContactScenarios
         Assertions.Require(contact != null, $"{hand}'s drag has hand contact");
         contact!.Surface = surface != null ? new ContactSurface(surface, world ?? Matrix4x4.Identity) : null;
         contact.OwnActor = 200;
-        contact.Offset = offset;
+        if (drawn != null)
+            contact.Draw(drawn);
         return (contact, drag);
     }
 
@@ -291,9 +292,9 @@ internal static class HandContactScenarios
     /// </summary>
     static (HandContactResult Result, MotionTransform[] Pose) Settle(Rig rig, string hand, BodySurface surface, Vector3 near, string where,
         ContactFit fit = ContactFit.Natural, DragHolds? holds = null, Func<int, bool>? locked = null, bool fingers = true, Matrix4x4? world = null,
-        Vector3 offset = default)
+        LinkIk.Posing.DrawnPose? drawn = null)
     {
-        var (contact, drag) = Contact(rig, hand, surface, holds, locked, world, offset);
+        var (contact, drag) = Contact(rig, hand, surface, holds, locked, world, drawn);
         contact.Fit = fit;
         var palm = contact.Palm;
         var aim = AimFor(rig, drag, palm, near);
@@ -657,19 +658,13 @@ internal static class HandContactScenarios
 
     static void DrawnOffsetIsTakenOff()
     {
-        // Customize+ scale draws the hand 2.5 cm from where the bones as built put it: measured in the forearm's frame, then taken off the aim.
+        // Customize+ draws the hand and its fingers off where the bones as built put them, however far: read where the drag begins, then taken off the aim.
         var rig = Build();
         var palm = PalmRig.For(rig.Skeleton, "j_te_l")!;
-        var moved = new Vector3(0, 0.015f, 0.02f);
-        var drawn = (MotionTransform[])rig.Pose.Clone();
-        for (var b = 0; b < drawn.Length; b++)
-            if (Below(rig.Skeleton, b, palm.Hand))
-                drawn[b] = drawn[b] with { Position = drawn[b].Position + moved };
-        var offset = HandContactDrag.DrawnOffset(palm, drawn, rig.Pose, Matrix4x4.Identity);
-        Assertions.Check(Vector3.Distance(Vector3.Transform(offset, rig.Pose[palm.Forearm].Rotation), moved) < 1e-5f, "the offset is measured in the forearm's frame");
-        var far = (MotionTransform[])rig.Pose.Clone();
-        far[palm.Hand] = far[palm.Hand] with { Position = far[palm.Hand].Position + new Vector3(0, 0.2f, 0) };
-        Assertions.Check(HandContactDrag.DrawnOffset(palm, far, rig.Pose, Matrix4x4.Identity) == Vector3.Zero, "an offset past 5 cm is taken for a bad read");
+        LinkIk.Posing.DrawnPose Moved(Vector3 by) => LinkIk.Posing.DrawnPose.For(rig.Skeleton, rig.Pose,
+            [.. rig.Pose.Select((bone, b) => Below(rig.Skeleton, b, palm.Hand) ? bone with { Position = bone.Position + by } : bone)])!;
+        foreach (var moved in new[] { new Vector3(0, 0.015f, 0.02f), new Vector3(0, 0.2f, 0) })
+            Assertions.Check(Vector3.Distance(Contact(rig, "j_te_l", null, drawn: Moved(moved)).Contact.Shift(rig.Pose), moved) < 1e-5f, $"a hand drawn {moved.Length() * 100:F1} cm aside is told so");
         // Settled without an offset, then with one drawing that hand 1.5 cm into the chest (and 1 cm along it): the drawn palm still lands at
         // the gap, where the first solve's would sink in.
         var surface = Surface((Torso, 0));
@@ -677,9 +672,9 @@ internal static class HandContactScenarios
         var seen = new ContactSurface(surface, Matrix4x4.Identity);
         var spot = seen.Closest(palm.CentreOf(first[palm.Hand]), 0.1f)!.Value;
         var along = Vector3.Normalize(Vector3.Cross(spot.Normal, Vector3.UnitY));
-        var into = Vector3.Transform(-spot.Normal * 0.015f + along * 0.01f, Quaternion.Inverse(Quaternion.Normalize(first[palm.Forearm].Rotation)));
-        Settle(rig, "j_te_l", surface, OnChest, "the chest with the hand drawn 1.5 cm in", offset: into);
-        var unmoved = seen.Signed(palm.CentreOf(first[palm.Hand]) + Vector3.Transform(into, first[palm.Forearm].Rotation), 0.1f);
+        var into = Vector3.Transform(-spot.Normal * 0.015f + along * 0.01f, Quaternion.Inverse(Quaternion.Normalize(first[palm.Hand].Rotation)));
+        Settle(rig, "j_te_l", surface, OnChest, "the chest with the hand drawn 1.5 cm in", drawn: Moved(Vector3.Transform(into, rig.Pose[palm.Hand].Rotation)));
+        var unmoved = seen.Signed(palm.CentreOf(first[palm.Hand]) + Vector3.Transform(into, first[palm.Hand].Rotation), 0.1f);
         Assertions.Check(unmoved < ContactFits.Gap(ContactFit.Natural) - 0.01f, $"without taking the offset off, the first solve's drawn palm would be {unmoved * 100:F2} cm off (the test tells them apart)");
     }
 

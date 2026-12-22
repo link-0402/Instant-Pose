@@ -5,8 +5,9 @@ namespace InstantPose.Posing.Contact;
 /// <summary>
 /// Shows a dragged limb's elbow or knee turning to where the solve has it at <see cref="Speed"/> at most: a limb that changes sides round a body, or
 /// one kept out of a body only from the middle of the drag on, goes there over a few frames instead of in one. Only the turn about the line from
-/// the limb's root to its end is eased, measured from the pose last shown, so the hand or foot is always where the solve has it. One object per
-/// drag; a solve is never made from an eased pose. Pure; the offline tests compile this file.
+/// the limb's root to its end is eased, measured from the pose last shown, so the hand or foot is always drawn where the solve has it (with Customize+
+/// the line that keeps the drawn one, <see cref="LinkIk.Posing.DrawnPose.Line"/>). One object per drag; a solve is never made from an eased pose. Pure;
+/// the offline tests compile this file.
 /// </summary>
 internal sealed class LimbEase
 {
@@ -18,6 +19,7 @@ internal sealed class LimbEase
 
     private readonly SkeletonDescription skeleton;
     private readonly MotionTransform[] start;
+    private readonly LinkIk.Posing.DrawnPose? drawn;
     private readonly (PinChain Chain, int Helper)[] limbs;
     // Each limb's line, a unit vector, and its upper bone's turn, in the pose last shown and in the one last eased. The bone's turn tells which way
     // the middle joint lies, for a straight limb too.
@@ -26,9 +28,10 @@ internal sealed class LimbEase
 
     /// <param name="start">The model pose the drag began from, which is the one shown.</param>
     /// <param name="ends">The hands and feet whose limbs are eased.</param>
-    public LimbEase(SkeletonDescription skeleton, MotionTransform[] start, IEnumerable<int> ends)
+    /// <param name="drawn">Where the game draws the bones, measured on <paramref name="start"/>; null when that is where they are built.</param>
+    public LimbEase(SkeletonDescription skeleton, MotionTransform[] start, IEnumerable<int> ends, LinkIk.Posing.DrawnPose? drawn = null)
     {
-        this.skeleton = skeleton;
+        (this.skeleton, this.drawn) = (skeleton, drawn);
         this.start = MotionMath.LocalSpace(skeleton, start);
         limbs = [.. ends.Select(end => (PinSolver.Limb(skeleton, skeleton.Bones[end].Name).Chain, PalmRig.For(skeleton, skeleton.Bones[end].Name)?.Helper ?? -1))];
         shown = [.. limbs.Select(limb => Along(limb.Chain, start))];
@@ -73,15 +76,17 @@ internal sealed class LimbEase
         Behind = behind;
     }
 
-    private static (Vector3 Line, Quaternion Upper) Along(PinChain limb, MotionTransform[] pose) =>
-        (Vector3.Normalize(pose[limb.End].Position - pose[limb.Root].Position), Quaternion.Normalize(pose[limb.Root].Rotation));
+    private (Vector3 Line, Quaternion Upper) Along(PinChain limb, MotionTransform[] pose) =>
+        (Vector3.Normalize(drawn?.Line(pose, limb.Root, limb.End) ?? pose[limb.End].Position - pose[limb.Root].Position), Quaternion.Normalize(pose[limb.Root].Rotation));
 
     /// <summary>The limb turned whole about its line, its end keeping its place and turn, as <see cref="LimbClear"/> swings it.</summary>
     private MotionTransform[] Turned(PinChain limb, int helper, MotionTransform[] pose, Quaternion turn)
     {
         var (local, model) = (MotionMath.LocalSpace(skeleton, pose), (MotionTransform[])pose.Clone());
         PinSolver.HoldTurn(skeleton, local, model, limb.Root, Quaternion.Normalize(turn * Quaternion.Normalize(pose[limb.Root].Rotation)));
-        PinSolver.HoldTurn(skeleton, local, model, limb.End, Quaternion.Normalize(pose[limb.End].Rotation));
+        var holds = Quaternion.Normalize(pose[limb.End].Rotation);
+        PinSolver.HoldTurn(skeleton, local, model, limb.End, drawn != null
+            ? Quaternion.Normalize(Quaternion.Inverse(drawn.Given(model, limb.End)) * drawn.Given(pose, limb.End) * holds) : holds);
         if (helper >= 0)
         {
             local[helper] = local[helper] with
