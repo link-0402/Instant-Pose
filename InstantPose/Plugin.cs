@@ -400,6 +400,7 @@ public sealed class Plugin : IAsyncDalamudPlugin
             // After the session's handler, so the tracker has run this tick.
             roster = new ActorRoster(session, editor, configuration, settings.Save, targets, objects, () => sceneWindow.IsOpen, log);
             framework.Update += roster.Tick;
+            editor.RedrawActors = roster.RedrawPicked;
             // Before the free camera's, so an Escape that stops a still doesn't also leave it.
             stillKeys = new StillKeys(session, editor, keys, () => posingWindow.Still.Folder, PhotoToast);
             framework.Update += stillKeys.Tick;

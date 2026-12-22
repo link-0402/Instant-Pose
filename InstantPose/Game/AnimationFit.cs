@@ -10,6 +10,7 @@ using FFXIVClientStructs.Havok.Common.Base.Types;
 using FFXIVClientStructs.Havok.Common.Serialize.Resource;
 using FFXIVClientStructs.Havok.Common.Serialize.Util;
 using InstantPose.Posing;
+using Lumina.Excel.Sheets;
 
 namespace InstantPose.Game;
 
@@ -31,6 +32,23 @@ internal sealed unsafe class AnimationFit(IDataManager data, PenumbraCollections
     private readonly HashSet<ushort> uncheckedTimelines = [];
     private PapLoadTable? table;
     private bool tableRead;
+
+    /// <summary>Whether the timeline may play on the actor now by <see cref="Check"/>; false too when the check fails.</summary>
+    public bool Fits(int objectIndex, Character* character, ushort timeline)
+    {
+        if (!data.GetExcelSheet<ActionTimeline>().TryGetRow(timeline, out var row))
+            return false;
+        var key = row.Key.ExtractText();
+        try
+        {
+            return Check(objectIndex, character, new AnimationLibraryItem(AnimationLibraryGroup.Other, timeline, key, key, key, row.LoadType)) == null;
+        }
+        catch (Exception error)
+        {
+            log.Warning(error, $"Could not check timeline {timeline} against actor {objectIndex}'s skeleton.");
+            return false;
+        }
+    }
 
     /// <summary>Why <paramref name="item"/> can't play on the actor now; null when it fits or can't be told.</summary>
     public string? Check(int objectIndex, Character* character, AnimationLibraryItem item)

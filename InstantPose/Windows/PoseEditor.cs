@@ -2133,6 +2133,9 @@ internal sealed partial class PoseEditor(PoseSession session, Configuration conf
     /// <summary>The cutscene's game side, which its keys run through (<see cref="Run"/> for the Bridge's press), once the posing core has started.</summary>
     public CutsceneKeys? Cutscene { get; set; }
 
+    /// <summary>Redraws the picked actors or the posed one (<see cref="ActorRoster.RedrawPicked"/>), once the actor list is there.</summary>
+    public Func<(int Done, string? Problem)>? RedrawActors { get; set; }
+
     /// <summary>Binds an action (<see cref="HotkeyBinding.None"/> unbinds it), saved.</summary>
     public void SetHotkey(HotkeyAction action, HotkeyBinding binding)
     {
@@ -2197,6 +2200,9 @@ internal sealed partial class PoseEditor(PoseSession session, Configuration conf
             case HotkeyAction.CutscenePlayStop:
             case HotkeyAction.CutsceneStop:
                 return Cutscene?.Run(action) ?? "The cutscene keys aren't there yet.";
+            case HotkeyAction.RedrawActors:
+                var (redrawn, notRedrawn) = RedrawActors?.Invoke() ?? (0, "The actor list isn't there yet.");
+                return Refused(notRedrawn) ?? $"Redrawing {redrawn}.";
             default:
                 return Hotkeys.IsFlight(action) ? "A free camera key is held while it flies, not pressed (instantpose_camera fly runs its step)." : "Unknown action.";
         }

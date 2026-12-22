@@ -155,6 +155,7 @@
     <Compile Include="..\InstantPose\Game\GroupPose.cs" Link="Plugin\GroupPose.cs" />
     <Compile Include="..\InstantPose\Game\GroupPoseLoader.cs" Link="Plugin\GroupPoseLoader.cs" />
     <Compile Include="..\InstantPose\Game\ActorArrange.cs" Link="Plugin\ActorArrange.cs" />
+    <Compile Include="..\InstantPose\Game\RedrawHold.cs" Link="Plugin\RedrawHold.cs" />
     <Compile Include="..\InstantPose\Game\SceneLoadChoices.cs" Link="Plugin\SceneLoadChoices.cs" />
     <Compile Include="..\InstantPose\Game\SceneTree.cs" Link="Plugin\SceneTree.cs" />
     <Compile Include="..\InstantPose\Game\SceneLibrary.cs" Link="Plugin\SceneLibrary.cs" />

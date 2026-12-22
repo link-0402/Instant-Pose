@@ -30,6 +30,7 @@ internal static class ChangelogCatalog
             Highlight("Undo and redo for lights, props, the world and effects: use the buttons next to their name, or Ctrl+Z while one is picked."),
             Highlight("Slappy window: link actors with Slappy & Grabby, line them up, play animations on them in step and change each actor's settings. Scenes save it too."),
             Entry("Take a photo without the UI: the camera button in the main window, or a hotkey you set."),
+            Highlight("Redraw an actor from its right-click menu or a hotkey. Actors now stay in place and keep their pose when anything redraws them, Penumbra and Glamourer included."),
             Entry("Arrange selected actors: swap, line up, space evenly or face each other or the camera, and set where they all look."),
             Entry("Pose library: load a random pose, make missing thumbnails and pin folders to the top."),
             Entry("Pose hints warn about hands inside a body, and only check bones you've edited."),

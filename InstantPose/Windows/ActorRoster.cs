@@ -168,7 +168,9 @@ internal sealed class ActorRoster : IDisposable
             return action == ActorAction.Delete ? ActorRules.RemoteSpawnDelete : ActorRules.RemoteSpawnRename;
         if (ActorRules.Refusal(row.Kind, action) is { } refused)
             return refused;
-        return action is ActorAction.Hide or ActorAction.MoveToYou or ActorAction.MoveToCamera or ActorAction.Clone ? row.NotReady : null;
+        if (action == ActorAction.Redraw && (row.Hidden ? "Show the actor first." : session.Appearances.Redrawing(row.Index) != null ? ActorAppearances.AlreadyRedrawing : null) is { } busy)
+            return busy;
+        return action is ActorAction.Hide or ActorAction.MoveToYou or ActorAction.MoveToCamera or ActorAction.Clone or ActorAction.Redraw ? row.NotReady : null;
     }
 
     /// <summary>The list's name for the actor; empty goes back to the game's. The game object keeps its name. Why not, or null.</summary>
@@ -183,6 +185,27 @@ internal sealed class ActorRoster : IDisposable
     /// <summary>Hides or shows the actor with its weapons and ornament (<see cref="ActorActions.SetVisible"/>). Why not, or null.</summary>
     public string? SetVisible(int objectIndex, bool visible) =>
         Find(objectIndex, ActorAction.Hide, out _) ?? session.Actions.SetVisible(objectIndex, visible);
+
+    /// <summary>Loads the actor's body again (<see cref="ActorAppearances.Redraw"/>); its place and pose are kept (<see cref="RedrawHold"/>). Why not, or null.</summary>
+    public string? Redraw(int objectIndex) => Find(objectIndex, ActorAction.Redraw, out _) ?? session.Appearances.Redraw(objectIndex);
+
+    /// <summary>Redraws every picked actor, or the posed one when none is picked (the hotkey): how many, and the first problem.</summary>
+    public (int Done, string? Problem) RedrawPicked()
+    {
+        int[] actors = session.Picks.Count > 0 ? [.. session.Picks.Picked.Select(picked => picked.ObjectIndex)] : editor.Actor is { } posed ? [posed.ObjectIndex] : [];
+        if (actors.Length == 0)
+            return (0, "Pick an actor first.");
+        var done = 0;
+        string? first = null;
+        foreach (var index in actors)
+        {
+            if (Redraw(index) is { } problem)
+                first ??= problem;
+            else
+                done++;
+        }
+        return (done, first);
+    }
 
     /// <summary>
     /// Puts the actor at your drawn spot, facing your way (<see cref="ActorActions.MoveToYou"/>). An override of Instant Pose's on it moves

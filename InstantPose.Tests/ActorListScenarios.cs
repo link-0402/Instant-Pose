@@ -326,7 +326,7 @@ internal static class ActorListScenarios
         Assertions.Check(ActorRules.Refusal(ActorKind.NotOurs, ActorAction.Delete) != null && ActorRules.Refusal(ActorKind.Yours, ActorAction.Delete) != null,
             "rules: another tool's actor and your copy can't be deleted");
         Assertions.Check(ActorRules.Refusal(ActorKind.Yours, ActorAction.MoveToYou) != null, "rules: your own copy isn't moved to itself");
-        var others = new[] { ActorAction.Pick, ActorAction.Rename, ActorAction.Hide, ActorAction.MoveToYou, ActorAction.MoveToCamera, ActorAction.Clone };
+        var others = new[] { ActorAction.Pick, ActorAction.Rename, ActorAction.Hide, ActorAction.MoveToYou, ActorAction.MoveToCamera, ActorAction.Clone, ActorAction.Redraw };
         Assertions.Check(others.All(action => ActorRules.Refusal(ActorKind.NotOurs, action) == null && ActorRules.Refusal(ActorKind.Ours, action) == null),
             "rules: every other action is offered on any tracked actor, ours or not");
         Assertions.Check(ActorRules.Label(ActorKind.NotOurs) == "Other", "rules: another tool's actor is marked not ours");

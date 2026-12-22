@@ -55,7 +55,8 @@ internal sealed class PoseSession : IDisposable
             Spawner = new ActorSpawner(Tracker, objects, () => GPose.IsGPosing, () => YourCopy.Index, hooks, log);
             Collections = new PenumbraCollections(pluginInterface, log, index => Tracker.Find(index) != null);
             Surfaces = new BodySurfaces(framework, data, Tracker, Writer, Collections, log);
-            Animations = new AnimationPlayer(Tracker, () => GPose.IsGPosing, new AnimationFit(data, Collections, log), log);
+            var fit = new AnimationFit(data, Collections, log);
+            Animations = new AnimationPlayer(Tracker, () => GPose.IsGPosing, fit, log);
             // A spawn about to be deleted plays nothing more: its playback is forgotten before the game frees it.
             Spawner.BeforeDelete = Animations.ActorGone;
             Slappy = new SlappyIpc(pluginInterface, log);
@@ -88,6 +89,8 @@ internal sealed class PoseSession : IDisposable
             AppearanceHooks = new AppearanceHooks(hooks, log);
             Appearances = new ActorAppearances(AppearanceGame, message => log.Warning(message), AppearanceHooks.Apply,
                 actor => Spawns.DropLook(actor.ObjectIndex, actor.Address), actor => Spawns.CarriesLook(actor.ObjectIndex, actor.Address), Spawns.FollowsSource);
+            RedrawHold = new RedrawHold(new RedrawHoldGame(Tracker, Transforms, Animations, fit, () => GPose.IsGPosing), () => Environment.TickCount64,
+                actor => SpawnSettled(actor) == false);
             Holds = new LookHolds(AppearanceGame, message => log.Warning(message));
             Charas = new CharaApplies(Appearances, Holds, SpawnSettled, message => log.Warning(message),
                 (actor, note) => Spawns.AddNote(actor.ObjectIndex, actor.Address, note));
@@ -327,6 +330,9 @@ internal sealed class PoseSession : IDisposable
 
     /// <summary>The looks Instant Pose changed on GPose actors (200 on), with their redraws, first-touch baselines and override table. Framework thread only.</summary>
     public ActorAppearances Appearances { get; } = null!;
+
+    /// <summary>Keeps each actor's place and pose over any redraw.</summary>
+    public RedrawHold RedrawHold { get; } = null!;
 
     /// <summary>The tints, wetness and shader colours Instant Pose holds on GPose actors (200 on), written again every tick while set. Framework thread only.</summary>
     public LookHolds Holds { get; } = null!;
@@ -801,6 +807,8 @@ internal sealed class PoseSession : IDisposable
             WorldVoid.Tick(framework.UpdateDelta.TotalSeconds);
             // After the tracker and the looks, before the model transforms are written: the line-up's next pass goes on in this frame.
             (SlappyAligner as SlappyAlign)?.Step();
+            // After every redraw's step and the animations' own replay, before the model transforms: a body that came back gets its place and pose.
+            RedrawHold.Step();
             Models.Tick();
             var dt = (float)Math.Max(0.0, framework.UpdateDelta.TotalSeconds);
             Still.Tick();
@@ -1176,6 +1184,7 @@ internal sealed class PoseSession : IDisposable
         Links.ActorGone(objectIndex);
         // Its look's baseline is forgotten; a redraw that disabled it enables it now if it is still there (GPose's end drops every actor).
         Appearances.ActorGone(objectIndex);
+        RedrawHold.Forget(objectIndex);
         Holds.ActorGone(objectIndex);
         Charas.ActorGone(objectIndex);
         Mcdf.ActorGone(objectIndex);
