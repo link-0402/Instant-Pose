@@ -248,7 +248,7 @@ internal static class PoseMirror
             : Quaternion.Identity;
 
     /// <summary>Whether the target changed the bone's own transform: its local turn or place under its parent, or its scale, beyond float noise.</summary>
-    private static bool LocallyChanged(int parent, MotionTransform[] pose, MotionTransform[] target, int b)
+    internal static bool LocallyChanged(int parent, MotionTransform[] pose, MotionTransform[] target, int b)
     {
         if (target[b] == pose[b])
             return false;

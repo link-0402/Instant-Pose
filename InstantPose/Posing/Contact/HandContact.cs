@@ -320,7 +320,8 @@ internal sealed class HandContactDrag
     /// <summary>
     /// A mirror mode's copy of a drag hand contact settled: <paramref name="twinned"/>, the twins given the plain drag's change
     /// (<paramref name="plain"/>, <c>PoseMirror.Twinned</c>), with every bone the contact changed (<paramref name="settled"/> against the plain
-    /// drag) taking the contact's local turn on top, and the bones below them placed again. The twins never get the contact's hand turn or curl.
+    /// drag, each under its own parent: a bone that only follows a changed back didn't change) taking the contact's local turn on top, and the
+    /// bones below them placed again. The twins never get the contact's hand turn or curl.
     /// </summary>
     public static MotionTransform[] Overlay(SkeletonDescription skeleton, MotionTransform[] plain, MotionTransform[] settled, MotionTransform[] twinned)
     {
@@ -334,7 +335,7 @@ internal sealed class HandContactDrag
         for (var b = 0; b < model.Length; b++)
         {
             var parent = bones[b].Parent;
-            var changed = settled[b] != plain[b];
+            var changed = PoseMirror.LocallyChanged(parent, plain, settled, b);
             if (changed)
                 local[b] = settledLocal[b];
             if (!changed && !(parent >= 0 && placed[parent]))

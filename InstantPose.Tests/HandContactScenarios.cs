@@ -32,6 +32,7 @@ internal static class HandContactScenarios
         Scenarios.Run(DrawnOffsetIsTakenOff);
         Scenarios.Run(WholeArmLeansOnlyForAPartner);
         Scenarios.Run(MirrorTwinGetsThePlainDrag);
+        Scenarios.Run(LockedTwinKeepsItsMirrorWhenTheBackLeans);
         Scenarios.Run(DeepInsideReadsInside);
     }
 
@@ -649,6 +650,40 @@ internal static class HandContactScenarios
         var finger = rig.At("j_naka_b_r");
         Assertions.Check(Degrees(start[finger].Rotation, now[finger].Rotation) < 0.01f, "the twin's fingers don't curl");
         Assertions.Check(Degrees(start[finger].Rotation, naive[finger].Rotation) > 1, "as they would with the settled pose mirrored (the test tells them apart)");
+    }
+
+    static void LockedTwinKeepsItsMirrorWhenTheBackLeans()
+    {
+        // Whole arm onto a partner's wall past the limb's reach, the right forearm locked, so the right arm takes the left's change bone by
+        // bone. The settled solve leans the back differently from the plain drag, which moves the right arm with the chest; the arm's own
+        // turns stay the mirror's.
+        var rig = Build();
+        var (forearm, upper, hand) = (rig.At("j_ude_b_r"), rig.At("j_ude_a_r"), rig.At("j_te_r"));
+        var names = rig.Skeleton.Bones.Select(bone => bone.Name).ToArray();
+        MirrorMode Mode(int bone) => names[bone].EndsWith("_l", StringComparison.Ordinal) ? MirrorMode.Mirror : MirrorMode.None;
+        var aim = new Vector3(0.40f, 1.22f, 0.47f);
+        foreach (var full in new[] { false, true })
+        {
+            var when = full ? "on release" : "while dragging";
+            var (contact, drag) = Contact(rig, "j_te_l", Surface((Wall(0.50f), 1)), new DragHolds { WholeArm = true }, bone => bone == forearm);
+            var plain = drag.MoveTo(rig.Pose, aim, 0);
+            var settled = contact.Apply(rig.Pose, plain, aim, 0, full);
+            Assertions.Require(contact.Last is { Snapped: true, OutOfReach: false }, $"{when}: the palm settles on the wall ({Describe(contact.Last)})");
+            Assertions.Require(MathF.Abs(Lean(rig, settled) - Lean(rig, plain)) > 0.05f,
+                $"{when}: the settled back leans differently ({Lean(rig, settled):F2}° against {Lean(rig, plain):F2}°)");
+            var twinned = PoseMirror.Twinned(rig.Partial, rig.Pose, plain, Mode, bone => bone == forearm);
+            var both = HandContactDrag.Overlay(rig.Skeleton, plain, settled, twinned);
+            var (start, mirrored, now) = (MotionMath.LocalSpace(rig.Skeleton, rig.Pose), MotionMath.LocalSpace(rig.Skeleton, twinned), MotionMath.LocalSpace(rig.Skeleton, both));
+            Assertions.Require(Degrees(start[upper].Rotation, mirrored[upper].Rotation) > 30, $"{when}: the plain drag's mirror turns the right upper arm");
+            Assertions.Check(Degrees(mirrored[upper].Rotation, now[upper].Rotation) < 0.1f,
+                $"{when}: the right upper arm keeps its mirrored turn ({Degrees(start[upper].Rotation, now[upper].Rotation):F1}° of {Degrees(start[upper].Rotation, mirrored[upper].Rotation):F1}°)");
+            Assertions.Check(Degrees(start[forearm].Rotation, now[forearm].Rotation) < 0.1f, $"{when}: the locked forearm keeps its turn");
+            var moved = Vector3.Distance(both[hand].Position, twinned[hand].Position);
+            Assertions.Check(moved < 0.05f, $"{when}: the right hand only follows the back ({moved * 100:F1} cm)");
+            var palm = contact.Palm.Hand;
+            Assertions.Check(Vector3.Distance(both[palm].Position, settled[palm].Position) < 1e-4f && Degrees(both[palm].Rotation, settled[palm].Rotation) < 0.1f,
+                $"{when}: the dragged hand is the contact's");
+        }
     }
 
     static void DeepInsideReadsInside()
