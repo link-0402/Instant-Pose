@@ -25,6 +25,8 @@ internal static class HandContactScenarios
         Scenarios.Run(NothingNearLeavesTheDrag);
         Scenarios.Run(LockedFingersKeepTheirPose);
         Scenarios.Run(WholeArmSettles);
+        Scenarios.Run(ContactKeepsAWayOfItsOwn);
+        Scenarios.Run(ThePalmKeepsItsTurn);
         Scenarios.Run(OneUndoStep);
         Scenarios.Run(QuickSolveTime);
         Scenarios.Run(BoxAndModifier);
@@ -472,6 +474,89 @@ internal static class HandContactScenarios
         var (_, drag) = Contact(rig, "j_te_l", null, holds);
         Assertions.Check(drag.Moves == IkMove.ArmReach, "the drag is the whole arm's");
         Settle(rig, "j_te_l", Surface((Torso, 0)), new Vector3(0.06f, 1.25f, 0.145f), "the chest (whole arm)", holds: holds);
+    }
+
+    /// <summary>
+    /// A whole arm drawn over a partner's ball at its elbow while its palm settles on another: contact's solves leave the drag's own on their way round,
+    /// so an aim held still holds the arm still, and a drag begun anew knows nothing of the last one.
+    /// </summary>
+    static void ContactKeepsAWayOfItsOwn()
+    {
+        var rig = Build();
+        var holds = new DragHolds { WholeArm = true };
+        var middle = new Vector3(.3f, 1.3f, .38f);
+        var elbow = new IkDrag(rig.Skeleton, rig.At("j_te_l"), [rig.At("j_te_l")], ["j_te_l"], new DragHolds(), true, false).MoveTo(rig.Pose, middle, 0)[rig.At("j_ude_b_l")].Position;
+        var surface = Surface((Sphere(elbow, .05f), 1), (Sphere(middle + new Vector3(0, 0, .16f), .1f), 1));
+        var ((contact, drag), (_, alone)) = (Contact(rig, "j_te_l", surface, holds), Contact(rig, "j_te_l", null, holds));
+        drag.Obstacle = alone.Obstacle = new PosedSurface(contact.Surface!, rig.Skeleton, rig.Pose, drag.Touches, 200);
+        var (settled, apart, moved, most) = (0, 0, 0, 0f);
+        MotionTransform[] last = rig.Pose, first = rig.Pose;
+        for (var i = 0; i <= 400; i++)
+        {
+            // There, then held still for as long.
+            var aim = middle + new Vector3(1, -1, 0) * (.0004f * (Math.Min(i, 200) - 100));
+            var plain = drag.MoveTo(rig.Pose, aim, 0);
+            apart += plain.SequenceEqual(alone.MoveTo(rig.Pose, aim, 0)) ? 0 : 1;
+            var pose = contact.Apply(rig.Pose, plain, aim, 0, full: false);
+            settled += contact.Last is { Snapped: true, OutOfReach: false } ? 1 : 0;
+            drag.Keep();
+            alone.Keep();
+            var step = new[] { "j_te_l", "j_ude_b_l" }.Max(bone => Vector3.Distance(pose[rig.At(bone)].Position, last[rig.At(bone)].Position));
+            if (i > 210)
+                (moved, most) = (moved + (step > .001f ? 1 : 0), MathF.Max(most, step));
+            if (i == 0)
+                first = plain;
+            last = pose;
+        }
+        Console.WriteLine($"  whole arm with contact: {settled} of 401 settled, {apart} plain solves apart from a drag's without contact, held still it moves {most * 1000:F2} mm at most");
+        Assertions.Check(settled > 100 && apart == 0, $"contact leaves the drag's own solves as they are without it ({settled} settled, {apart} apart)");
+        Assertions.Check(moved == 0, $"an aim held still holds the arm still ({moved} of 190 sends moved it, by up to {most * 1000:F1} mm)");
+        var (_, again) = Contact(rig, "j_te_l", null, holds);
+        again.Obstacle = drag.Obstacle;
+        Assertions.Check(again.MoveTo(rig.Pose, middle - new Vector3(1, -1, 0) * .04f, 0).SequenceEqual(first), "the next drag begins without the last one's way");
+    }
+
+    /// <summary>A palm dragged to and fro where two of its turns score the same keeps the one it was shown with.</summary>
+    static void ThePalmKeepsItsTurn()
+    {
+        var rig = Build();
+        var surface = Surface((Torso, 0));
+        // Where a palm that remembers nothing goes over to another turn, across the chest and up it.
+        var places = new List<(Vector3 At, Vector3 Way)>();
+        var (alone, plain) = Contact(rig, "j_te_l", surface);
+        foreach (var way in new Vector3[] { new(1, 0, 0), new(0, 1, 0), new(1, 1, 0), new(1, -1, 0) })
+        {
+            float? was = null;
+            for (var i = -150; i <= 150; i++)
+            {
+                var aim = OnChest + way * i * .001f;
+                alone.Apply(rig.Pose, plain.MoveTo(rig.Pose, aim, 0), aim, 0, full: false);
+                var turn = alone.Last is { Snapped: true, OutOfReach: false } ? alone.Last.Turn : null;
+                if (was != null && turn != null && turn != was)
+                    places.Add((aim - way * .0005f, way));
+                was = turn;
+            }
+        }
+        Assertions.Require(places.Count > 0, "there are places where two turns score the same");
+        var (changes, most) = (0, 0f);
+        foreach (var (at, way) in places)
+        {
+            var (contact, drag) = Contact(rig, "j_te_l", surface);
+            float? was = null;
+            var last = rig.Pose;
+            for (var i = 0; i < 40; i++)
+            {
+                var aim = at + way * (i % 2 == 0 ? .001f : -.001f);
+                var pose = contact.Apply(rig.Pose, drag.MoveTo(rig.Pose, aim, 0), aim, 0, full: false);
+                drag.Keep();
+                if (i > 1)
+                    (changes, most) = (changes + (contact.Last!.Turn != was ? 1 : 0), MathF.Max(most, Vector3.Distance(pose[contact.Palm.Hand].Position, last[contact.Palm.Hand].Position)));
+                (was, last) = (contact.Last!.Turn, pose);
+            }
+        }
+        Console.WriteLine($"  a palm to and fro over {places.Count} places where its best turn changes: {changes} changes in {places.Count * 38} frames, the hand {most * 1000:F1} mm a frame at most");
+        Assertions.Check(changes == 0, $"the palm keeps its turn ({changes} changes)");
+        Assertions.Check(most < .01f, $"and the hand doesn't jump ({most * 1000:F1} mm)");
     }
 
     static void OneUndoStep()

@@ -49,7 +49,6 @@ internal sealed class IkDrag : IContactArm
     private readonly Func<int, bool>? locked;
     private readonly ArmChain? arm;
     private readonly bool holdHead;
-    private readonly ReachWay way = new();
 
     /// <summary>
     /// The IK of a gesture on bone <paramref name="primary"/> of <paramref name="skeleton"/> (its part's), with <paramref name="selected"/>
@@ -222,8 +221,14 @@ internal sealed class IkDrag : IContactArm
     /// <summary>Where the last whole-arm reach settled its aim (<see cref="IkMove.ArmReach"/> only).</summary>
     public ArmStage Stage { get; private set; }
 
-    /// <summary>The last solve is the pose shown: a whole arm stays on its way round a body from there (<see cref="ReachWay"/>). Once for each pose sent.</summary>
-    public void Keep() => way.Keep();
+    /// <summary>
+    /// What this gesture's solves keep from one pose shown to the next: the whole arm's way round a body, one for the move's own solve and one for
+    /// hand contact's (<see cref="HandContactDrag"/>), and the settled palm's turn. New with each gesture, so a drag that ends leaves nothing of it.
+    /// </summary>
+    public ReachWay Way { get; } = new();
+
+    /// <summary>The last solves are the pose shown: the next ones start from what they kept (<see cref="Way"/>). Once for each pose sent.</summary>
+    public void Keep() => Way.Keep();
 
     /// <summary>
     /// <paramref name="pose"/> (model space, the gesture's start) with the move's solve: the primary bone aimed at its place there plus
@@ -258,7 +263,7 @@ internal sealed class IkDrag : IContactArm
                 HeadSolver.Solve(skeleton, local, model, hips, chain!, aim, anchors.AsSpan(), pose);
                 break;
             case IkMove.ArmReach:
-                (Stage, _) = ArmReachSolver.Solve(skeleton, local, model, arm!, aim, bend, holdHead, start, Obstacle ?? arm!.Body, BackGazed, ArmCap, way);
+                (Stage, _) = ArmReachSolver.Solve(skeleton, local, model, arm!, aim, bend, holdHead, start, Obstacle ?? arm!.Body, BackGazed, ArmCap, Way);
                 obstacle = Obstacle != null ? "surface" : arm!.Body != null ? "capsules" : "none";
                 Reached = true;
                 break;

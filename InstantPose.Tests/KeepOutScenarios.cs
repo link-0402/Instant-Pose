@@ -27,6 +27,8 @@ internal static class KeepOutScenarios
         Scenarios.Run(WhichEndsAreKeptOut);
         Scenarios.Run(HipsSidewaysWithTheOwnBody);
         Scenarios.Run(TheBackGoesWithTheHipsHandsFree);
+        Scenarios.Run(AKneeStaysAtTheEdgeOfItsRange);
+        Scenarios.Run(OnlyASwingShownIsKept);
         Scenarios.Run(AGuardReadyInTheMiddleEasesIn);
         Scenarios.Run(AnElbowChangingSidesIsEased);
         Scenarios.Run(APlainDragIsNeverEased);
@@ -182,6 +184,7 @@ internal static class KeepOutScenarios
                     {
                         var plain = drag.Move(rig.Pose, new Vector3(side * .002f * i, 0, 0), 0);
                         var kept = guard.Apply(plain);
+                        guard.Keep();
                         foreach (var knee in Knees.Select(rig.At))
                             worst = MathF.Max(worst, Vector3.Distance(kept[knee].Position, lastKept[knee].Position) - Vector3.Distance(plain[knee].Position, lastPlain[knee].Position));
                         foreach (var end in new[] { "j_asi_d_l", "j_asi_d_r" }.Select(rig.At))
@@ -213,6 +216,70 @@ internal static class KeepOutScenarios
             var guard = Guard(rig, beside, drag);
             Assertions.Check(ReferenceEquals(guard.Apply(solved), solved), $"hands {held}: a knee isn't kept out of where the body was ({string.Join(", ", guard.Swings.Select(s => $"{s:F1}"))} degrees)");
         }
+    }
+
+    /// <summary>
+    /// Hips dragged sideways with the knees up, two balls of a partner's by the left knee: there is more than one way out, and the best often lies right at
+    /// the edge of the thigh's range, which slides along with the drag. The knee goes over once and never back and forth. The balls are six of the 33 pairs
+    /// in 1,500 random ones where it did before the last swing was kept.
+    /// </summary>
+    static void AKneeStaysAtTheEdgeOfItsRange()
+    {
+        var rig = KneesUp();
+        var knee = rig.At("j_asi_b_l");
+        var drag = Drag(rig, PinChains.Hips);
+        var middle = drag.Move(rig.Pose, new Vector3(.1f, 0, 0), 0)[knee].Position;
+        var (swung, back, most, largest) = (0, 0, 0f, 0f);
+        foreach (var (a, b) in new (Vector4 A, Vector4 B)[]
+                 {
+                     (new(-.105f, .085f, -.14f, .055f), new(.065f, .06f, -.06f, .1f)), (new(.085f, -.085f, -.015f, .07f), new(-.115f, .075f, -.07f, .05f)),
+                     (new(-.09f, -.02f, -.145f, .04f), new(.08f, -.025f, -.145f, .08f)), (new(-.09f, .05f, -.125f, .045f), new(.04f, .1f, -.045f, .095f)),
+                     (new(.025f, .04f, -.05f, .065f), new(-.06f, -.08f, -.06f, .085f)), (new(-.11f, .07f, -.075f, .085f), new(.095f, .01f, -.145f, .055f)),
+                 })
+        {
+            // Each a ball's place from the knee in the middle of the drag, and its radius.
+            var guard = Guard(rig, HandContactScenarios.Surface([.. new[] { a, b }.Select(ball => (HandContactScenarios.Sphere(middle + new Vector3(ball.X, ball.Y, ball.Z), ball.W), 1))]), drag);
+            Vector3? last = null, before = null;
+            for (var i = 1; i <= 200; i++)
+            {
+                var at = guard.Apply(drag.Move(rig.Pose, new Vector3(.001f * i, 0, 0), 0))[knee].Position;
+                guard.Keep();
+                var step = last is { } was ? Vector3.Distance(at, was) : 0;
+                if (step > .005f && before is { } then && Vector3.Distance(at, then) < step / 3)
+                    (back, most) = (back + 1, MathF.Max(most, step));
+                swung += guard.Swings.Any(swing => MathF.Abs(swing) > 1) ? 1 : 0;
+                largest = MathF.Max(largest, step);
+                (before, last) = (last, at);
+            }
+        }
+        Console.WriteLine($"  knees up, hips sideways past two balls, 6 drags of 200 mm: swung in {swung} frames, a knee there and back {back} times (up to {most * 1000:F0} mm), its largest step {largest * 1000:F0} mm");
+        Assertions.Require(swung > 100, $"the knee is swung out ({swung})");
+        Assertions.Check(back == 0, $"no knee goes there and back ({back} times, up to {most * 1000:F0} mm)");
+    }
+
+    /// <summary>A pose tried and not shown changes nothing for the next one; the one shown does.</summary>
+    static void OnlyASwingShownIsKept()
+    {
+        var rig = KneesUp();
+        var drag = Drag(rig, PinChains.Hips);
+        var solves = Enumerable.Range(1, 200).Select(i => drag.Move(rig.Pose, new Vector3(.001f * i, 0, 0), 0)).ToArray();
+        var middle = solves[99][rig.At("j_asi_b_l")].Position;
+        var balls = HandContactScenarios.Surface((HandContactScenarios.Sphere(middle + new Vector3(-.105f, .085f, -.14f), .055f), 1),
+            (HandContactScenarios.Sphere(middle + new Vector3(.065f, .06f, -.06f), .1f), 1));
+        var (tried, plain) = (Guard(rig, balls, drag), Guard(rig, balls, drag));
+        var (apart, alone) = (0, 0);
+        for (var i = 0; i < solves.Length; i++)
+        {
+            // The far end of the drag tried before every pose, by one of the two.
+            tried.Apply(solves[^1]);
+            var shown = plain.Apply(solves[i]);
+            apart += tried.Apply(solves[i]).SequenceEqual(shown) ? 0 : 1;
+            alone += Guard(rig, balls, drag).Apply(solves[i]).SequenceEqual(shown) ? 0 : 1;
+            tried.Keep();
+            plain.Keep();
+        }
+        Assertions.Check(apart == 0, $"a swing that wasn't shown is forgotten ({apart} of 200 poses apart)");
+        Assertions.Check(alone > 0, $"the one shown is gone on from ({alone} of 200 poses other than a guard's that saw none before)");
     }
 
     // ---- Eased ----

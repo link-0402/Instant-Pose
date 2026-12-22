@@ -1318,6 +1318,7 @@ internal sealed partial class PoseEditor(PoseSession session, Configuration conf
         {
             LastSwings = guard != null ? [.. guard.Swings] : [];
             ik?.Keep();
+            guard?.Keep();
             limbEase?.Keep();
         }
         return sent;

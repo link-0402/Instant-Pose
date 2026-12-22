@@ -11,6 +11,8 @@ namespace InstantPose.Posing.Contact;
 internal sealed class LimbGuard
 {
     private readonly LimbClear[] limbs;
+    // Each limb's swing in the pose last shown, degrees (LimbClear.Kept).
+    private readonly float[] shown;
 
     /// <param name="bodies">The bodies as read where the drag began, seen from the posed actor's model space.</param>
     /// <param name="start">The model pose the drag began from.</param>
@@ -28,6 +30,7 @@ internal sealed class LimbGuard
             .. ends.Select(end => LimbClear.For(skeleton, skeleton.Bones[end].Name, start,
                 new PosedSurface(bodies, skeleton, start, carries, ownActor, boneOf, triangles: true, LimbBones.Of(skeleton, end)), shape)).OfType<LimbClear>(),
         ];
+        shown = new float[limbs.Length];
     }
 
     /// <summary>
@@ -44,9 +47,25 @@ internal sealed class LimbGuard
 
     /// <summary>
     /// <paramref name="solved"/>, the drag's solve from its start (never written to), with every limb brought out of the bodies as far as a swing
-    /// can; itself when none sinks in deeper than where the drag began.
+    /// can; itself when none sinks in deeper than where the drag began. A swing goes on from the one last shown (<see cref="Keep"/>).
     /// </summary>
-    public MotionTransform[] Apply(MotionTransform[] solved) => limbs.Aggregate(solved, (pose, limb) => limb.Apply(pose));
+    public MotionTransform[] Apply(MotionTransform[] solved)
+    {
+        var pose = solved;
+        for (var i = 0; i < limbs.Length; i++)
+        {
+            limbs[i].Kept = shown[i];
+            pose = limbs[i].Apply(pose);
+        }
+        return pose;
+    }
+
+    /// <summary>The last <see cref="Apply"/> is the pose shown. Once for each pose sent.</summary>
+    public void Keep()
+    {
+        for (var i = 0; i < limbs.Length; i++)
+            shown[i] = limbs[i].Kept;
+    }
 
     /// <summary>How far each limb swung in the last <see cref="Apply"/>, degrees.</summary>
     public IEnumerable<float> Swings => limbs.Select(limb => limb.Last.Angle);

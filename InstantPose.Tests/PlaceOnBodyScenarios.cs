@@ -242,7 +242,7 @@ internal static class PlaceOnBodyScenarios
         [.. palm.Fingers.Chains.Select(chain => MathF.Max(0, -surface.Signed(PalmRig.Points(chain, pose)[^1], HandInside.Reach, out _, noHair: true)))];
 
     /// <summary>
-    /// A palm placed on the chest whose middle fingertip would land 2.3 cm inside a second part of the body (a chin, say): the full solve's lift-out
+    /// A palm placed on the chest whose middle fingertip would land 2.4 cm inside a second part of the body (a chin, say): the full solve's lift-out
     /// bends the finger out, so the hand inside body hint stays quiet, the place is one gesture's solve, and a finger it can't free is named.
     /// </summary>
     static void PlacedFingerLiftedOutOfASecondPart()
@@ -254,9 +254,10 @@ internal static class PlaceOnBodyScenarios
         var palm = first.Palm;
         var middle = palm.Fingers.Chains.First(chain => chain.Finger == HandFinger.Middle);
         var points = PalmRig.Points(middle, alone);
-        // Over the fingertip, off the chest: it reaches into the torso a little, as a chin pressed down would.
-        var centre = points[^1] + spot.Normal * 0.012f;
-        var body = Surface((Torso, 0, "j_sebo_c"), (Sphere(centre, 0.035f), 0, "j_kao"));
+        // Over the fingertip, off the chest: it reaches into the torso a little, as a chin pressed down would. Large enough that no triangle of the
+        // chest reaches from outside it to near the fingertip: a triangle is skin whole or not at all, by its middle, and these are 2 cm long.
+        var centre = points[^1] + spot.Normal * 0.02f;
+        var body = Surface((Torso, 0, "j_sebo_c"), (Sphere(centre, 0.045f), 0, "j_kao"));
         var shown = new ContactSurface(body, Matrix4x4.Identity);
         Assertions.Require(TipDepths(palm, shown, alone).Max() > HandContactDrag.TipInside + 0.005f,
             $"placed without the chin, a fingertip lies inside it ({TipDepths(palm, shown, alone).Max() * 100:F1} cm)");

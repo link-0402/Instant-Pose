@@ -21,7 +21,7 @@ internal static class ContactDrags
 #if DEBUG
         // A Debug build is taken as about twice as slow.
         if (contact != null)
-            (contact.FullBudget, contact.LiftBudget) = (16, 8);
+            (contact.FullBudget, contact.LiftBudget, contact.OtherBudget) = (16, 8, 12);
 #endif
         return contact;
     }
