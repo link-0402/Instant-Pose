@@ -175,10 +175,18 @@ internal sealed class PosingWindow : ToolWindow
             if (value != pick)
                 Places.Clear();
             pick = value;
+            bonesAt = null;
         }
     }
 
     private ScenePick pick = ScenePick.Actor;
+
+    // The scene history's count of changes when a bone was last clicked or dragged in the game view; null once something is picked.
+    private int? bonesAt;
+
+    /// <summary>Whether what is picked has the scene's undo: a studio set's and a stage's lights don't, as their changes are no steps.</summary>
+    public bool SceneUndoPicked => ScenePicks.SceneUndo(Pick) &&
+                                   !(Pick == ScenePick.Light && Lights.Picked?.Id is { } id && Editor?.Session.Lights.Find(id) is { Unsaved: true });
 
     /// <summary>The main window (the list and the details), set with the plugin: while it is open the plugin is on.</summary>
     public SceneWindow? MainWindow { get; set; }
@@ -409,6 +417,7 @@ internal sealed class PosingWindow : ToolWindow
     /// </summary>
     internal void BringBonesToFront()
     {
+        bonesAt = Editor?.Session.SceneHistory.Edits;
         if (IsOpen)
             BringToFront();
         else
@@ -443,6 +452,10 @@ internal sealed class PosingWindow : ToolWindow
 
     /// <summary>The mouse is over the camera's section this frame: the pose's undo keys undo the camera (<see cref="Hotkeys.Route"/>).</summary>
     internal void CameraHovered() => cameraHoveredFrame = ImGui.GetFrameCount();
+
+    /// <summary>Whether something may be dragged or typed into now (the game view's handles hold the mouse button), so the scene's change isn't done.</summary>
+    internal static bool SceneBusy => ImGui.IsAnyItemActive() || ImGui.IsMouseDown(ImGuiMouseButton.Left) || ImGui.IsMouseDown(ImGuiMouseButton.Right) ||
+                                      ImGui.IsMouseDown(ImGuiMouseButton.Middle);
 
     /// <summary>
     /// Once a frame after every window drew, on frames the main window drew: a field let go with none taken since (a Tab takes the next box,
@@ -1810,7 +1823,8 @@ internal sealed class PosingWindow : ToolWindow
     /// text, nor on a frame a popup was open at its start or is open now (<see cref="EscapeRule.PopupBlocks"/>): each bound key is asked about once a frame, and only when a binding on it matches the modifiers held, so a plain Z or Y stays
     /// the game's (as Instant Edit's Bones panel). With the game in front, a flying free camera's keys stay the camera's
     /// (<see cref="Hotkeys.YieldsToCamera"/>). The action runs through <see cref="PoseEditor.Run"/>, the pose's undo keys on the camera while
-    /// the mouse is over its section (<see cref="Hotkeys.Route"/>). <paramref name="focused"/>: this window has the keyboard (false from
+    /// the mouse is over its section, and on the scene while a light, a prop, the world or the effects are picked and this window isn't in front
+    /// (<see cref="Hotkeys.Route"/>), unless a bone was the last thing clicked or dragged. <paramref name="focused"/>: this window has the keyboard (false from
     /// <see cref="FrameEnd"/>, where only the main window's and the game's keyboard count).
     /// </summary>
     private void HandleKeys(PoseEditor editor, bool focused)
@@ -1831,6 +1845,8 @@ internal sealed class PosingWindow : ToolWindow
         var frame = ImGui.GetFrameCount();
         var mainFocused = frame - mainFocusedFrame <= 1;
         var cameraHovered = Pick == ScenePick.Camera && frame - cameraHoveredFrame <= 1;
+        // The pose's after a bone's click or drag in the game view, until the scene is changed or something is picked.
+        var scene = !focused && SceneUndoPicked && bonesAt != editor.Session.SceneHistory.Edits;
         var io = ImGui.GetIO();
         var (gposing, gameInFront, gameTyping) = (editor.Session.GPose.IsGPosing, FreeCameraKeys.GameInFront(), ShortcutKeys.GameTyping());
         bool Runs(HotkeyAction action) => Hotkeys.Runs(action, focused, mainFocused, Pick == ScenePick.Actor, io.WantTextInput, gposing, gameInFront,
@@ -1858,7 +1874,10 @@ internal sealed class PosingWindow : ToolWindow
             if (Hotkeys.Match(table, key, keys.Ctrl, keys.Shift, keys.Alt) is { } action && (action != HotkeyAction.ClearSelection || editor.Selection.Count > 0) &&
                 Runs(action) && keys.Pressed(editor.HotkeyOf(action)))
             {
-                editor.Run(Hotkeys.Route(action, cameraHovered));
+                var routed = Hotkeys.Route(action, cameraHovered, scene);
+                // Not in the middle of a drag, which would go on from what was undone.
+                if (routed is not (HotkeyAction.SceneUndo or HotkeyAction.SceneRedo) || !SceneBusy)
+                    editor.Run(routed);
                 if (key == Hotkeys.Escape)
                     escapeRanFrame = ImGui.GetFrameCount();
             }

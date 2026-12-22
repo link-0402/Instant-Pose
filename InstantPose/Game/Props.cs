@@ -65,7 +65,7 @@ internal interface IPropGame
 }
 
 /// <summary>
-/// A prop as the list shows it: its id (never used again in the session), its label, model, stains, transform and hidden state as Instant Pose
+/// A prop as the list shows it: its id (never another prop's in the session; an undo that brings the prop back gives it its own again), its label, model, stains, transform and hidden state as Instant Pose
 /// set them, its game address (an identity key only), and whether a restain waits for the next frame step.
 /// </summary>
 internal sealed record PropView(int Id, string Label, PropModel Model, byte Stain0, byte Stain1, ActorTransform Transform, bool Hidden, nint Address, bool Reloading);
@@ -77,7 +77,7 @@ internal sealed record PropView(int Id, string Label, PropModel Model, byte Stai
 /// hidden, duplicated (the same model, stains and transform, as Brio's Clone, so it sits on its source until moved), and destroyed. Only props in
 /// this list are ever touched, each only while the game still holds it (<see cref="IPropGame.Alive"/>); one gone by itself is forgotten with no
 /// call. All are destroyed when GPose ends, on the first frame step outside GPose, and on unload, but for a game shutting down, whose scene goes
-/// with it (Brio skips its destroy then too). Transform changes aren't pose edits: no undo step, as in Brio. No game access: the offline tests
+/// with it (Brio skips its destroy then too). Transform changes aren't pose edits: their undo steps are the scene's (<see cref="SceneHistory"/>). No game access: the offline tests
 /// compile this file. Framework thread only.
 /// </summary>
 internal sealed class PropSpawns(IPropGame game, Action<string>? warn = null)
@@ -140,7 +140,23 @@ internal sealed class PropSpawns(IPropGame game, Action<string>? warn = null)
         return Make(source.Model, source.Stain0, source.Stain1, source.Transform, source.Label);
     }
 
-    private (PropView? Prop, string? Problem) Make(PropModel model, byte stain0, byte stain1, ActorTransform transform, string? label)
+    /// <summary>
+    /// A prop deleted before made again under its own <paramref name="id"/> (undo and redo) at the transform, hidden or shown, at its old place in
+    /// the list. The prop, or null with why not; one made that couldn't be hidden comes with that problem.
+    /// </summary>
+    public (PropView? Prop, string? Problem) PutBack(int id, string label, PropModel model, byte stain0, byte stain1, ActorTransform transform, bool hidden)
+    {
+        if (!game.InGPose)
+            return (null, NotInGPose);
+        if (Get(id) != null)
+            return (null, $"Prop {id} is still there.");
+        var (made, problem) = Make(model, stain0, stain1, transform, label, id);
+        if (made != null && hidden)
+            problem = SetHidden(id, true);
+        return (made == null ? null : Find(id), problem);
+    }
+
+    private (PropView? Prop, string? Problem) Make(PropModel model, byte stain0, byte stain1, ActorTransform transform, string? label, int? back = null)
     {
         if (props.Count >= MaxProps)
             return (null, Full);
@@ -156,8 +172,9 @@ internal sealed class PropSpawns(IPropGame game, Action<string>? warn = null)
         }
         if (address == 0)
             return (null, problem ?? $"Couldn't create model {model}.");
-        var prop = new Prop(nextId++, string.IsNullOrWhiteSpace(label) ? $"Model {model}" : label.Trim(), model, stain0, stain1, transform, address);
-        props.Add(prop);
+        var prop = new Prop(back ?? nextId++, string.IsNullOrWhiteSpace(label) ? $"Model {model}" : label.Trim(), model, stain0, stain1, transform, address);
+        var next = props.FindIndex(other => other.Id > prop.Id);
+        props.Insert(next < 0 ? props.Count : next, prop);
         return (View(prop), null);
     }
 

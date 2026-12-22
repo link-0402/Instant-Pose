@@ -2,6 +2,10 @@ using System.Numerics;
 
 namespace InstantPose.Game;
 
+/// <summary>The slider's state as undo and redo keep it (<see cref="DarkenSurroundings.Save"/>): the percent, the bases, what it last wrote and what it switched on.</summary>
+internal sealed record DarkenState(float Percent, ValueList<Vector3> Found, ValueList<Vector3> Written, WorldParts Switched, float? BrightnessFound,
+    float BrightnessWritten, bool TouchedHousingFirst);
+
 /// <summary>
 /// Darken surroundings (lighting-setups-map L4): one slider for the scene, 0 to 100 %, that scales six colours to (1 - d) of a base: the
 /// Lighting section's sun, moon and ambient, the Fog section's colour (not its alpha) and the Clouds section's two colours. Only through
@@ -151,6 +155,30 @@ internal sealed class DarkenSurroundings(WorldSectionEdits sections, WorldWaterH
         if (found != null && (!sections.IsOn(Sections) || !Read(sections.Values).SequenceEqual(written)
                               || brightnessFound != null && ((housing.HousingTouched & WorldParts.Brightness) == 0 || housing.BrightnessTarget != brightnessWritten)))
             Clear();
+    }
+
+    /// <summary>The slider's state now for undo and redo; null at 0.</summary>
+    public DarkenState? Save()
+    {
+        Step();
+        return found == null ? null
+            : new DarkenState(percent, new ValueList<Vector3>(found), new ValueList<Vector3>(written), switched, brightnessFound, brightnessWritten, touchedHousingFirst);
+    }
+
+    /// <summary>
+    /// Undo and redo: the slider's state as <see cref="Save"/> gave it, after the sections and the house were put back, which it doesn't touch;
+    /// dropped at once when they don't hold what it says it wrote (<see cref="Step"/>).
+    /// </summary>
+    public void Put(DarkenState? state)
+    {
+        Clear();
+        if (state == null)
+            return;
+        found = [.. state.Found.Items];
+        written = [.. state.Written.Items];
+        (percent, switched) = (state.Percent, state.Switched);
+        (brightnessFound, brightnessWritten, touchedHousingFirst) = (state.BrightnessFound, state.BrightnessWritten, state.TouchedHousingFirst);
+        Step();
     }
 
     private string? Off()

@@ -95,6 +95,13 @@ internal static class ExtrasScenarios
         Assertions.Check(Hotkeys.Route(HotkeyAction.CycleMirrorMode, true) == HotkeyAction.CycleMirrorMode && Hotkeys.Route(HotkeyAction.CameraUndo, true) == HotkeyAction.CameraUndo,
             "other keys, and the camera's own, run as bound over the camera");
 
+        // Route(action, cameraHovered, scene): with a light, a prop, the world or the effects picked, the scene's own; the camera's section first.
+        Assertions.Check(Hotkeys.Route(HotkeyAction.Undo, false, true) == HotkeyAction.SceneUndo && Hotkeys.Route(HotkeyAction.Redo, false, true) == HotkeyAction.SceneRedo &&
+                         Hotkeys.Route(HotkeyAction.RedoAlternate, false, true) == HotkeyAction.SceneRedo && Hotkeys.Route(HotkeyAction.Undo, true, true) == HotkeyAction.CameraUndo &&
+                         Hotkeys.Route(HotkeyAction.CycleMirrorMode, false, true) == HotkeyAction.CycleMirrorMode, "with the scene picked, undo and both redo keys act on the scene");
+        Assertions.Check(Enum.GetValues<ScenePick>().Where(pick => !ScenePicks.SceneUndo(pick)).Order().SequenceEqual(new[] { ScenePick.None, ScenePick.Camera, ScenePick.Actor }.Order()),
+            "every pick but an actor and a camera undoes the scene");
+
         // Runs(action, posingFocused, mainFocused, actorPicked, wantText, gposing, gameInFront, wantKeyboard, gameTyping)
         Assertions.Check(Hotkeys.Runs(HotkeyAction.Undo, false, true, false, false, true, false, true, false), "the main window in front, the camera picked: undo runs");
         Assertions.Check(Hotkeys.Runs(HotkeyAction.Undo, false, false, false, false, true, true, false, false), "the game in front, the camera picked: undo runs");
@@ -214,6 +221,9 @@ internal static class ExtrasScenarios
         var gizmo = Array.IndexOf(Hotkeys.Order, HotkeyAction.ToggleAxes);
         Assertions.Check(gizmo >= 0 && Hotkeys.Order[gizmo + 1] == HotkeyAction.ToggleBallAxes && Hotkeys.Order.Count(a => a == HotkeyAction.ToggleBallAxes) == 1,
             "the ball's axes key is listed once, right after the gizmo's");
+        var redo = Array.IndexOf(Hotkeys.Order, HotkeyAction.RedoAlternate);
+        Assertions.Check(redo >= 0 && Hotkeys.Order[redo + 1] == HotkeyAction.SceneUndo && Hotkeys.Order[redo + 2] == HotkeyAction.SceneRedo,
+            "the scene's undo keys are listed right after the pose's");
         Assertions.Check(Hotkeys.Order.Length == Enum.GetValues<HotkeyAction>().Length - Hotkeys.Retired.Length, "every other action is listed");
     }
 

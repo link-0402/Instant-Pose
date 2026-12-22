@@ -209,7 +209,7 @@ internal static class StudioSetScenarios
     }
 
     /// <summary>The game: our temporary mod per collection, the pieces made (address to path), and every call in order.</summary>
-    private sealed class FakeGame : IStudioGame
+    internal sealed class FakeGame : IStudioGame
     {
         public readonly List<string> Log = [];
         public readonly Dictionary<nint, string> Made = [];
@@ -278,7 +278,7 @@ internal static class StudioSetScenarios
         public StudioObjectRead Read(nint address) => new(Alive(address), 7, 3, Vector3.Zero);
     }
 
-    private sealed class FakeLights : IStudioLights
+    internal sealed class FakeLights : IStudioLights
     {
         public readonly Dictionary<int, LightValues> Lights = [];
         public readonly Dictionary<int, string> Labels = [];
@@ -312,7 +312,7 @@ internal static class StudioSetScenarios
         Assertions.Check(f.Sets.Origin == null, "origin: none once cleared");
     }
 
-    private sealed class Fixture
+    internal sealed class Fixture
     {
         public readonly FakeGame Game = new();
         public readonly FakeLights Lights = new();

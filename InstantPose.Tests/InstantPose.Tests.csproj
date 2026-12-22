@@ -62,6 +62,8 @@
     <Compile Include="..\InstantPose\Game\EnvFields.cs" Link="Plugin\EnvFields.cs" />
     <Compile Include="..\InstantPose\Game\WorldSectionEdits.cs" Link="Plugin\WorldSectionEdits.cs" />
     <Compile Include="..\InstantPose\Game\DarkenSurroundings.cs" Link="Plugin\DarkenSurroundings.cs" />
+    <Compile Include="..\InstantPose\Game\SceneHistory.cs" Link="Plugin\SceneHistory.cs" />
+    <Compile Include="..\InstantPose\Game\SceneUndo.cs" Link="Plugin\SceneUndo.cs" />
     <Compile Include="..\InstantPose\Game\GodRays.cs" Link="Plugin\GodRays.cs" />
     <Compile Include="..\InstantPose\Game\BokehDof.cs" Link="Plugin\BokehDof.cs" />
     <Compile Include="..\InstantPose\Game\DepthLighting.cs" Link="Plugin\DepthLighting.cs" />

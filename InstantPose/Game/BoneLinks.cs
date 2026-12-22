@@ -16,7 +16,7 @@ internal enum BoneLinkKind
     Prop,
 }
 
-/// <summary>A light or prop a bone link moves, by its list's id (never used again in the session).</summary>
+/// <summary>A light or prop a bone link moves, by its list's id (never another one's in the session).</summary>
 internal readonly record struct BoneLinkTarget(BoneLinkKind Kind, int Id)
 {
     public static BoneLinkTarget Light(int id) => new(BoneLinkKind.Light, id);
@@ -238,6 +238,9 @@ internal sealed class BoneLinkList(IBoneLinkGame game, LightList lights, PropSpa
         Set(target, new BoneLink(actor, bone, offset, Quaternion.Normalize(turn)), null);
         return null;
     }
+
+    /// <summary>Whether the actor is still there to be linked to.</summary>
+    public bool Tracked(ActorId actor) => game.Tracked(actor);
 
     /// <summary>Takes the light or prop off its bone, where it is now. False when it had no link.</summary>
     public bool Detach(BoneLinkTarget target)

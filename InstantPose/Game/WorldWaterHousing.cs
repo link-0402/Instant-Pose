@@ -44,6 +44,9 @@ internal sealed class WorldWaterHousing(IWorldGame game, WorldBaseline baseline,
     /// <summary>The house's runtime brightness target now (not the eased current value), or null outside a housing interior.</summary>
     public float? BrightnessTarget => game.ReadHousing()?.BrightnessTarget;
 
+    /// <summary>Whether the house's SSAO is on now, or null outside a housing interior.</summary>
+    public bool? Ssao => game.ReadHousing()?.SSAOEnable;
+
     /// <summary>Why the house can't be changed now (not in GPose, not inside), or null.</summary>
     public string? HousingProblem() => !gposing() ? NotGPosing : game.ReadHousing() == null ? NotInside : null;
 
@@ -96,6 +99,6 @@ internal sealed class WorldWaterHousing(IWorldGame game, WorldBaseline baseline,
         return null;
     }
 
-    /// <summary>Gives the house back: the brightness and SSAO as found, while the interior is still the one they were found in.</summary>
-    public WorldRestore ReleaseHousing(string reason) => baseline.Release(WorldParts.Housing, reason);
+    /// <summary>Gives the house back: the brightness and SSAO as found (or only the <paramref name="parts"/> named), while the interior is still the one they were found in.</summary>
+    public WorldRestore ReleaseHousing(string reason, WorldParts parts = WorldParts.Housing) => baseline.Release(parts & WorldParts.Housing, reason);
 }

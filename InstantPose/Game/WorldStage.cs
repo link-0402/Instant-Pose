@@ -282,6 +282,8 @@ internal sealed class WorldStage
     private int failures;
     // The time held before the show (null: unlocked) and the time the show set (null: it set none).
     private long? timeBefore;
+    // The duty sky's weather the waiting show was asked with; 0 for its default.
+    private byte pendingWeather;
     private long? timeSet;
     // Whether the show turned the void on (so the stage's removal turns it off again).
     private bool voidOurs;
@@ -755,10 +757,10 @@ internal sealed class WorldStage
     /// The user's show (the Show checkbox, the duty picker, Build duty): <see cref="Show"/> now, or, while its duty's files or the scans are
     /// still read (<see cref="Scanning"/>), kept as <see cref="PendingShow"/> and tried each tick until it shows or fails. A new request, any removal
     /// (the checkbox, Bridge stage_off, GPose end, a zone change, the void's off, Reset all) and leaving GPose or the zone drop it. With
-    /// <paramref name="at"/> (GPose Together's controller's <see cref="Offset"/>) the stage is shown there, not around the selected actor. Null when
-    /// shown, else why not.
+    /// <paramref name="at"/> (GPose Together's controller's <see cref="Offset"/>) the stage is shown there, not around the selected actor; with
+    /// <paramref name="skyWeather"/> (an undo's) its duty sky shows that weather, not its default. Null when shown, else why not.
     /// </summary>
-    public string? Request(string id, Vector3? at = null)
+    public string? Request(string id, Vector3? at = null, byte skyWeather = 0)
     {
         CancelPending();
         showAt = at;
@@ -767,10 +769,22 @@ internal sealed class WorldStage
         {
             PendingShow = id;
             pendingZone = territory();
+            pendingWeather = skyWeather;
         }
         else
+        {
             showAt = null;
+            if (problem == null)
+                Weather(skyWeather);
+        }
         return problem;
+    }
+
+    /// <summary>The weather a show was asked with, for the duty sky it started; 0 keeps the sky's default.</summary>
+    private void Weather(byte weather)
+    {
+        if (weather != 0 && DutySky && Scene?.Env != null && SetSkyWeather(weather) is { } problem)
+            warn?.Invoke($"The duty sky's weather couldn't be put back: {problem}");
     }
 
     /// <summary>Forgets the waiting show (<see cref="PendingShow"/>) and what the last one said.</summary>
@@ -779,6 +793,7 @@ internal sealed class WorldStage
         PendingShow = null;
         PendingProblem = null;
         showAt = null;
+        pendingWeather = 0;
     }
 
     /// <summary>Moves the stage shown to <paramref name="offset"/> (GPose Together's controller's): its pieces queued again there, its lights moved by as much. Null, or why not.</summary>
@@ -808,9 +823,13 @@ internal sealed class WorldStage
         var problem = Show(id);
         if (problem == Scanning)
             return;
+        var weather = pendingWeather;
         PendingShow = null;
         PendingProblem = problem;
         showAt = null;
+        pendingWeather = 0;
+        if (problem == null)
+            Weather(weather);
     }
     /// <summary>Whether two scenes make the same lights (their labels, which number them, aside).</summary>
     private static bool SameLights(StageScene a, StageScene b) =>

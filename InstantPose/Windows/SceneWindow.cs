@@ -331,6 +331,8 @@ internal sealed class SceneWindow : ToolWindow
             return;
         }
         DrawDetailsHeader();
+        if (ScenePicks.SceneUndo(posing.Pick) && session.SceneHistory.Problem is { } undoProblem)
+            Ui.Banner("scene-undo-problem", Severity.Warning, undoProblem);
         // The kind's tabs, outside the scrolling child so they never scroll away; each kind keeps its own (Tabs), between rows and picks.
         var tab = 0;
         if (DetailTabNames() is { Length: > 0 } names)
@@ -408,16 +410,38 @@ internal sealed class SceneWindow : ToolWindow
             _ => (FontAwesomeIcon.Globe, "World"),
         };
         var name = PickedName() ?? kind;
+        var undoable = posing.SceneUndoPicked;
+        var spacing = ImGui.GetStyle().ItemSpacing.X;
+        var buttons = undoable ? 2 * ImGui.GetFrameHeight() + spacing : 0;
         ImGui.AlignTextToFramePadding();
         Ui.Icon(icon, Theme.Current.Palette.Accent);
         ImGui.SameLine();
         ImGui.TextUnformatted(name);
         if (name != kind)
         {
-            Ui.AlignRight(ImGui.CalcTextSize(kind).X);
+            Ui.AlignRight(ImGui.CalcTextSize(kind).X + (undoable ? buttons + spacing : 0));
             Ui.Muted(kind);
         }
+        if (undoable)
+        {
+            Ui.AlignRight(buttons);
+            DrawSceneUndo();
+        }
         ImGui.Separator();
+    }
+
+    /// <summary>Undo and redo of the scene (<see cref="SceneHistory"/>), with the keys that run them now.</summary>
+    private void DrawSceneUndo()
+    {
+        string Keys(params HotkeyAction[] actions) =>
+            string.Join(" or ", actions.Select(editor.HotkeyOf).Where(binding => binding.IsBound).Select(binding => Hotkeys.Describe(binding, PosingWindow.KeyName)))
+                is { Length: > 0 } keys ? $" ({keys})" : "";
+        if (Ui.IconButton("scene-undo", FontAwesomeIcon.Undo, $"Undo scene change{Keys(HotkeyAction.Undo, HotkeyAction.SceneUndo)}", session.SceneHistory.CanUndo))
+            editor.Run(HotkeyAction.SceneUndo);
+        ImGui.SameLine();
+        if (Ui.IconButton("scene-redo", FontAwesomeIcon.Redo,
+                $"Redo scene change{Keys(HotkeyAction.Redo, HotkeyAction.RedoAlternate, HotkeyAction.SceneRedo)}", session.SceneHistory.CanRedo))
+            editor.Run(HotkeyAction.SceneRedo);
     }
 
     /// <summary>The picked item's name for the details' header; null for none.</summary>

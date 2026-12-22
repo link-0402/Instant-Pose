@@ -62,7 +62,14 @@ internal sealed class SceneLoading : ISceneLoadGame, IDisposable
         }
     }
 
-    public void Tick(IFramework _) => Loader.Tick();
+    public void Tick(IFramework _)
+    {
+        var loading = Loader.Running;
+        Loader.Tick();
+        // A load isn't undone: the scene's steps start again from what it made.
+        if (loading || Loader.Running)
+            session.SceneHistory.Clear();
+    }
 
     /// <summary>A tracked actor went: its watches are forgotten without unwatching, so the next actor at its index starts afresh.</summary>
     public void ActorRemoved(int objectIndex) => watched.RemoveWhere(key => key.ObjectIndex == objectIndex);

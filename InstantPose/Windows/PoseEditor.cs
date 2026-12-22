@@ -2176,6 +2176,11 @@ internal sealed partial class PoseEditor(PoseSession session, Configuration conf
                 return session.Cameras.Undo() ?? $"Camera {session.Cameras.Current.Name}: undone.";
             case HotkeyAction.CameraRedo:
                 return session.Cameras.Redo() ?? $"Camera {session.Cameras.Current.Name}: redone.";
+            case HotkeyAction.SceneUndo:
+            case HotkeyAction.SceneRedo:
+                var undo = action == HotkeyAction.SceneUndo;
+                var (done, problem) = undo ? session.SceneHistory.Undo() : session.SceneHistory.Redo();
+                return done ? $"Scene: {(undo ? "undone" : "redone")}.{(problem != null ? $" {problem}" : "")}" : problem!;
             case HotkeyAction.CutscenePlayStop:
             case HotkeyAction.CutsceneStop:
                 return Cutscene?.Run(action) ?? "The cutscene keys aren't there yet.";

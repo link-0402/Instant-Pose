@@ -352,7 +352,7 @@ internal sealed class SettingsWindow : ToolWindow
             Ui.Banner("hotkey-conflicts", Severity.Warning, "These share a key, so only the first runs: " +
                 string.Join("; ", conflicts.Select(pair => $"{Hotkeys.Name(pair.First)} and {Hotkeys.Name(pair.Second)}")));
         Ui.HintWrapped("Keys work with the Posing window in front, or with the game in front while an actor is picked (in GPose). The free camera's, the cutscene's and the guides' work with the windows closed too.");
-        Ui.HintWrapped("Undo and redo also work with the main window in front, whatever is picked. Over the camera panel, they act on the camera.");
+        Ui.HintWrapped("Undo and redo also work with the main window in front, whatever is picked. Over the camera panel, they act on the camera. With a light, a prop, the world or the effects picked, they act on the scene, unless the Posing window is in front.");
         if (Hotkeys.UsesPlainEscape(editor.HotkeyTable))
             Ui.HintWrapped("Escape also closes popups. With bones selected, it clears the selection and the window stays open.");
         if (!ImGui.BeginTable("hotkeys", 6, ImGuiTableFlags.RowBg | ImGuiTableFlags.SizingFixedFit))

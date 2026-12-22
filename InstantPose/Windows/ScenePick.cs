@@ -30,6 +30,9 @@ internal static class ScenePicks
     /// <summary>Whether a light or the world lights are picked, so the overlay draws the lights rather than the bones.</summary>
     public static bool LightsShown(ScenePick pick) => pick is ScenePick.Light or ScenePick.WorldLights;
 
+    /// <summary>Whether the undo keys act on the scene (<c>SceneHistory</c>) while this is picked: all but an actor, which has its pose, and a camera, which has its own undo.</summary>
+    public static bool SceneUndo(ScenePick pick) => pick is not (ScenePick.None or ScenePick.Actor or ScenePick.Camera);
+
     /// <summary>
     /// The list's drawn height: the <paramref name="stored"/> one, at least <paramref name="minList"/>, but never so tall that the details get
     /// less than <paramref name="minDetails"/> of the <paramref name="available"/> height. In a window too short for both minimums the details

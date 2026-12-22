@@ -615,7 +615,11 @@ public sealed class Plugin : IAsyncDalamudPlugin
             // Another character logged in: out of the first one's lobby before anything of this one's is sent (a ghost lobby ends with it).
             if (together.LoggedInAs(objects.LocalPlayer != null ? playerState.ContentId : 0))
                 togetherDev?.EndGhost();
-            together.Tick();
+            // The other members' changes make no undo steps of yours.
+            if (together.State is not (Together.TogetherState.Idle or Together.TogetherState.Closed) && session is { } live)
+                live.SceneHistory.Absorb(together.Tick);
+            else
+                together.Tick();
             togetherDev?.Tick();
         }
         catch (Exception error)
@@ -938,6 +942,8 @@ public sealed class Plugin : IAsyncDalamudPlugin
         windowSystem.Draw();
         // Once every window drew: the ends of the frame's gestures, and the hotkeys while the Posing window is closed.
         posingWindow.FrameEnd();
+        // Last, when this frame's changes are in: the scene's undo steps.
+        session?.SceneHistory.Tick(PosingWindow.SceneBusy);
         references?.Draw();
     }
 

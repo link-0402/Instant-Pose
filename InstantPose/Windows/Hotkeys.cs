@@ -73,6 +73,15 @@ public enum HotkeyAction
 
     /// <summary>Shows or hides the composition guides: read on the framework tick as the cutscene's keys (<see cref="Hotkeys.IsGuides"/>), unbound by default.</summary>
     ToggleGuides,
+
+    /// <summary>
+    /// The scene's own undo (lights, props, folders, world, effects), apart from the pose's: unbound by default. The pose's undo key runs it too
+    /// while one of those is picked (<see cref="Hotkeys.Route"/>). Listed with the pose's keys.
+    /// </summary>
+    SceneUndo,
+
+    /// <summary>The scene's own redo: unbound by default; the pose's redo keys run it while a light, a prop, the world or the effects are picked.</summary>
+    SceneRedo,
 }
 
 /// <summary>
@@ -120,11 +129,16 @@ internal static class Hotkeys
     /// </summary>
     public static readonly HotkeyAction[] Retired = [HotkeyAction.GizmoTranslate, HotkeyAction.GizmoRotate, HotkeyAction.GizmoScale, HotkeyAction.GizmoUniversal];
 
-    /// <summary>Every live action in the order the settings list them: the enum's, with the ball's axes key after the gizmo's.</summary>
+    /// <summary>Every live action in the order the settings list them: the enum's, with the scene's undo keys after the pose's and the ball's axes key after the gizmo's.</summary>
     public static readonly HotkeyAction[] Order =
     [
-        .. Enum.GetValues<HotkeyAction>().Where(action => !Retired.Contains(action) && action != HotkeyAction.ToggleBallAxes)
-            .SelectMany(action => action == HotkeyAction.ToggleAxes ? [action, HotkeyAction.ToggleBallAxes] : new[] { action }),
+        .. Enum.GetValues<HotkeyAction>().Where(action => !Retired.Contains(action) && action is not (HotkeyAction.ToggleBallAxes or HotkeyAction.SceneUndo or HotkeyAction.SceneRedo))
+            .SelectMany(action => action switch
+            {
+                HotkeyAction.RedoAlternate => [action, HotkeyAction.SceneUndo, HotkeyAction.SceneRedo],
+                HotkeyAction.ToggleAxes => [action, HotkeyAction.ToggleBallAxes],
+                _ => new[] { action },
+            }),
     ];
 
     /// <summary>The actions a key press runs while the posing window listens (<see cref="Listening"/>), in <see cref="Order"/>.</summary>
@@ -315,18 +329,20 @@ internal static class Hotkeys
     public static bool BonesListening(bool windowFocused, bool actorPicked, bool wantText, bool gposing, bool gameInFront, bool wantKeyboard, bool gameTyping) =>
         (windowFocused || actorPicked) && Listening(windowFocused, wantText, gposing, gameInFront, wantKeyboard, gameTyping);
 
-    /// <summary>Whether the action is one of the undo keys: the pose's undo and redo, and the camera's own.</summary>
+    /// <summary>Whether the action is one of the undo keys: the pose's undo and redo, the camera's own and the scene's own.</summary>
     public static bool IsUndoKey(HotkeyAction action) =>
-        action is HotkeyAction.Undo or HotkeyAction.Redo or HotkeyAction.RedoAlternate or HotkeyAction.CameraUndo or HotkeyAction.CameraRedo;
+        action is HotkeyAction.Undo or HotkeyAction.Redo or HotkeyAction.RedoAlternate or HotkeyAction.CameraUndo or HotkeyAction.CameraRedo
+            or HotkeyAction.SceneUndo or HotkeyAction.SceneRedo;
 
     /// <summary>
     /// The action a pressed key runs: with the mouse over the camera's section (<paramref name="cameraHovered"/>), the pose's undo undoes the
-    /// camera and its redo keys redo it; anything else runs as bound.
+    /// camera and its redo keys redo it; else, while a light, a prop, the world or the effects are picked and the Posing window isn't in front
+    /// (<paramref name="scene"/>), they act on the scene; anything else runs as bound.
     /// </summary>
-    public static HotkeyAction Route(HotkeyAction action, bool cameraHovered) => !cameraHovered ? action : action switch
+    public static HotkeyAction Route(HotkeyAction action, bool cameraHovered, bool scene = false) => !cameraHovered && !scene ? action : action switch
     {
-        HotkeyAction.Undo => HotkeyAction.CameraUndo,
-        HotkeyAction.Redo or HotkeyAction.RedoAlternate => HotkeyAction.CameraRedo,
+        HotkeyAction.Undo => cameraHovered ? HotkeyAction.CameraUndo : HotkeyAction.SceneUndo,
+        HotkeyAction.Redo or HotkeyAction.RedoAlternate => cameraHovered ? HotkeyAction.CameraRedo : HotkeyAction.SceneRedo,
         _ => action,
     };
 
@@ -354,6 +370,8 @@ internal static class Hotkeys
         HotkeyAction.Undo => "Undo",
         HotkeyAction.Redo => "Redo",
         HotkeyAction.RedoAlternate => "Redo (second key)",
+        HotkeyAction.SceneUndo => "Scene: undo",
+        HotkeyAction.SceneRedo => "Scene: redo",
         HotkeyAction.ToggleAxes => "Switch gizmo axes",
         HotkeyAction.ToggleBallAxes => "Switch ball axes",
         HotkeyAction.ToggleOverlay => "Bone overlay",

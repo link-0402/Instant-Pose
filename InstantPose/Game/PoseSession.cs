@@ -181,6 +181,14 @@ internal sealed class PoseSession : IDisposable
             // Brio's area rule reads where the player stands (the overworld character, also in GPose), on the ground: world X and Z.
             Festivals = new WorldFestivalEdits(WorldState, WorldBaseline, FestivalSheet, () => GPose.IsGPosing,
                 () => objects.LocalPlayer is { } player ? new Vector2(player.Position.X, player.Position.Z) : null);
+            SceneHistory = new SceneHistory(
+            [
+                new SceneSetParts(Stage, StudioSets, WorldVoid, SceneHeldBy),
+                new SceneWorldParts(WorldLocks, WorldSections, WorldWaterHousing, Darken, Festivals, SceneHeldBy),
+                new SceneEffectParts(PostFx, SceneHeldBy),
+                new SceneObjectParts(Lights, Props, Tree, LightGroups, BoneLinks,
+                    target => HeldBy(target.Kind == BoneLinkKind.Light ? Together.SceneKind.Light : Together.SceneKind.Prop, target.Id)),
+            ], () => GPose.IsGPosing, message => log.Warning(message));
             Hooks =[GPose.EnterHook, GPose.ExitHook, Tracker.InitHook, Tracker.DtorHook, Tracker.TerminateHook, Skeletons.UpdateBonePhysics, Skeletons.FinalizeSkeletons,
                 Models.SetPositionHook, Spawner.GuardHook, TargetName.NameHook, CameraHooks.UpdateHook, CameraHooks.SceneViewHook, CameraHooks.CollisionHook,
                 CameraHooks.OrbitHook, WorldHooks.CopyHook, WorldHooks.UpdateHook, WorldHooks.WaterHook, WorldHooks.TimeHook, AppearanceHooks.CreateHook,
@@ -256,6 +264,9 @@ internal sealed class PoseSession : IDisposable
 
     /// <summary>Undo and redo per actor: bone edits, model transforms and expression weights. Framework thread only.</summary>
     public PoseHistory History { get; }
+
+    /// <summary>Undo and redo of the lights, props, folders, world and effects, apart from the pose's and the cameras'. Framework thread only.</summary>
+    public SceneHistory SceneHistory { get; } = null!;
 
     /// <summary>The gesture API every editing tool goes through. Framework thread only.</summary>
     public PoseGestures Gestures { get; }
@@ -919,6 +930,7 @@ internal sealed class PoseSession : IDisposable
     public void RestoreSceneParts(string reason)
     {
         Still.Stop(reason);
+        SceneHistory.Clear();
         BoneLinks.Clear();
         Cutscene.Abort(reason);
         Cameras.Clear();
@@ -1018,6 +1030,7 @@ internal sealed class PoseSession : IDisposable
         try
         {
             Still.Stop(reason);
+            SceneHistory.Clear();
             BoneLinks.Clear();
             if (Lights.Forget() is var count and > 0)
                 log.Information($"Forgot {count} {(count == 1 ? "light" : "lights")} without touching them: {reason}.");
@@ -1160,6 +1173,8 @@ internal sealed class PoseSession : IDisposable
         Cameras.OrbitGone(objectIndex);
         // The lights and props on its bones stay where they are, attached to nothing, with a note.
         BoneLinks.ActorGone(objectIndex);
+        // Nor may an undo attach them to the next actor there.
+        SceneHistory.Rewrite(value => SceneObjectParts.ForgetActor(value, objectIndex));
         // The game hands a slot out again at the same address: only this keeps the next actor at the index from taking these over.
         Names.Forget(objectIndex);
         Picks.Forget(objectIndex);
@@ -1221,6 +1236,7 @@ internal sealed class PoseSession : IDisposable
         Tree.Clear();
         // Null when the constructor failed before it.
         LightGroups?.Clear();
+        SceneHistory?.Clear();
         // The writer turns nothing for a gaze from here on. Null when the constructor failed before it.
         Gazes?.Clear();
         BoneLinks?.Clear();

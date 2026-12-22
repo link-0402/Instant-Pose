@@ -204,7 +204,7 @@ internal static class PostFxScenarios
             "postfx controller: ApplyRecord restores saved effects");
     }
 
-    private sealed class FakePostFxHost : IPostFxHost
+    internal sealed class FakePostFxHost : IPostFxHost
     {
         public bool InGPose { get; set; }
         public bool HooksOn { get; private set; }

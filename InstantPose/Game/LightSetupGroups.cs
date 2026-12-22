@@ -220,6 +220,15 @@ internal sealed class LightSetupGroups(LightList lights, SceneTree tree)
         return LightSetupRecords.Problem(setup) is { } refused ? (null, $"Couldn't save the lighting setup: {refused}") : (setup, null);
     }
 
+    /// <summary>Undo and redo: every centre replaced by <paramref name="saved"/>, those whose folder isn't there left out; no light is moved.</summary>
+    public void PutBack(IEnumerable<KeyValuePair<Guid, LightSetupGroup>> saved)
+    {
+        groups.Clear();
+        foreach (var (folder, group) in saved)
+            if (tree.Find(folder) != null)
+                groups[folder] = group;
+    }
+
     /// <summary>Drops the centres of folders that are gone. How many.</summary>
     public int Prune()
     {

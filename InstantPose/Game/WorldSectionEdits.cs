@@ -76,4 +76,24 @@ internal sealed class WorldSectionEdits(WorldBaseline baseline, Func<WorldPlan> 
             apply(current with { Sections = current.Sections & ~sections });
         return baseline.Release(sections, reason);
     }
+
+    /// <summary>
+    /// Undo and redo: exactly <paramref name="sections"/> on, holding their part of <paramref name="values"/>; the others released
+    /// (<see cref="Release"/>). Null, or why not.
+    /// </summary>
+    public string? Put(WorldParts sections, in EnvLayout values, string reason)
+    {
+        sections &= WorldParts.Sections;
+        if ((On & ~sections) is var off and not WorldParts.None)
+            Release(off, reason);
+        if (sections == WorldParts.None)
+            return null;
+        if (SwitchOn(sections) is { } why)
+            return why;
+        var current = plan();
+        var next = current.Values;
+        EnvSections.Copy(ref next, values, sections);
+        apply(current with { Values = next });
+        return null;
+    }
 }

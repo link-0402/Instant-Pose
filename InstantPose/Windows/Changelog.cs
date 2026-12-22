@@ -27,6 +27,7 @@ internal static class ChangelogCatalog
             Highlight("Group poses: save several actors' poses and places in one file and load them on others."),
             Highlight("Framing: one click moves the camera to a face, bust, half body, full body or group shot."),
             Highlight("High-quality still: a picture with clean edges and, if you want, real depth of field. It's on the Effects page."),
+            Highlight("Undo and redo for lights, props, the world and effects: use the buttons next to their name, or Ctrl+Z while one is picked."),
             Entry("Pose library: load a random pose, make missing thumbnails and pin folders to the top."),
             Entry("Pose hints warn about hands inside a body, and only check bones you've edited."),
             Entry("20 more lighting setups, with categories and search."),

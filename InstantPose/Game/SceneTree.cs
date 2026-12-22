@@ -24,7 +24,7 @@ internal enum SceneGroup
 
 /// <summary>
 /// One part of the live session the Scene window shows: an actor by its object index and address (an identity key only: the game hands the same
-/// slot out again at the same address), a prop, light or camera by its list's id (never used again in the session; the default camera is 0).
+/// slot out again at the same address), a prop, light or camera by its list's id (never another one's in the session; the default camera is 0).
 /// </summary>
 internal readonly record struct SceneItem(SceneItemKind Kind, int Id, nint Address = 0)
 {
@@ -419,6 +419,34 @@ internal sealed class SceneTree
             }
         }
         return (count, Changed(was));
+    }
+
+    /// <summary>
+    /// Undo and redo: every folder of the <paramref name="groups"/> replaced by <paramref name="saved"/> (<see cref="Folders"/> as they were, each
+    /// before what it holds), with their ids, names, hides and order; the other groups' folders stay. An item <paramref name="live"/> doesn't find
+    /// is left out. Hides and shows nothing: each item's own state is put back with it.
+    /// </summary>
+    public void PutBack(IReadOnlyList<SceneTreeFolder> saved, IReadOnlySet<SceneGroup> groups, Func<SceneItem, bool> live)
+    {
+        roots.RemoveAll(id => groups.Contains(folders[id].Kind));
+        foreach (var folder in folders.Values.Where(folder => groups.Contains(folder.Kind)).ToArray())
+        {
+            folders.Remove(folder.Id);
+            foreach (var child in folder.Children.Where(child => !child.IsFolder))
+                placed.Remove(child.Item);
+        }
+        foreach (var each in saved)
+        {
+            var folder = folders[each.Id] = new Folder(each.Id, each.Name, each.Kind) { Parent = each.Parent, Hidden = each.Hidden };
+            if (each.Parent == null)
+                roots.Add(each.Id);
+            foreach (var child in each.Children.Where(child => child.IsFolder || live(child.Item)))
+            {
+                folder.Children.Add(child);
+                if (!child.IsFolder)
+                    placed[child.Item] = each.Id;
+            }
+        }
     }
 
     // ---- Helpers ----

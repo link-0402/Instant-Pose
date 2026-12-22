@@ -43,7 +43,7 @@ internal static class PropScenarios
     private static readonly Vector3 Camera = new(10, 20, 30);
 
     /// <summary>A game holding the props it made by address; every call but Alive on one it destroyed, or that went by itself, is a violation.</summary>
-    private sealed class FakeGame : IPropGame
+    internal sealed class FakeGame : IPropGame
     {
         public sealed class State(PropModel model, byte stain0, byte stain1, ActorTransform transform)
         {

@@ -126,6 +126,16 @@ internal readonly record struct LightValues(uint LightFlags, uint LightShape, Ve
         return null;
     }
 
+    /// <summary>The fields whose values differ from <paramref name="other"/>'s.</summary>
+    public LightFields Differs(LightValues other)
+    {
+        var differs = LightFields.None;
+        for (var bit = 1; bit < (int)LightFields.All; bit <<= 1)
+            if (With(other, (LightFields)bit) != this)
+                differs |= (LightFields)bit;
+        return differs;
+    }
+
     private static bool Take(LightFields fields, LightFields field) => (fields & field) != 0;
 
     private static bool Finite(params ReadOnlySpan<float> values)
@@ -347,7 +357,7 @@ internal interface ILightGame
 }
 
 /// <summary>
-/// A light Instant Pose made, as the list shows it: its id (never used again in the session), its label, its game address (an identity key
+/// A light Instant Pose made, as the list shows it: its id (never another light's in the session; an undo that brings the light back gives it its own again), its label, its game address (an identity key
 /// only), whether it was turned off, whether it was imported from a world light, that import while its original is still kept hidden, and the
 /// texture path it was given (P9.7; null for none), and whether it is a studio set's matching light (<see cref="StudioSets"/>) or a duty
 /// stage's light (<see cref="WorldStage"/>): the set's or the stage's, so no scene, autosave, lighting setup or light preset takes it. A light made
@@ -409,6 +419,7 @@ internal sealed class LightList(ILightGame game, Action<string>? warn = null, Fu
     private readonly List<Light> lights = [];
     private readonly Baseline?[] baselines = new Baseline?[CameraSlots];
     private readonly Dictionary<nint, WorldLightOff> worldOff = [];
+    private readonly HashSet<nint> worldLetGo = [];
     private readonly Func<long> clock = clock ?? (() => Environment.TickCount64);
     private int nextId = 1;
 
@@ -469,6 +480,9 @@ internal sealed class LightList(ILightGame game, Action<string>? warn = null, Fu
 
     /// <summary>The world lights turned off here without a copy, by address.</summary>
     public IReadOnlyDictionary<nint, WorldLightOff> WorldOff => worldOff;
+
+    /// <summary>World lights turned off here that were let go since without anyone turning them on (<see cref="KeepOriginalsHidden"/>), so undo doesn't take it for a change of yours.</summary>
+    public IReadOnlySet<nint> WorldLetGo => worldLetGo;
 
     /// <summary>
     /// The lights found that aren't excluded (ours and the camera lights), once each, nearest <paramref name="from"/> first (a light whose
@@ -615,6 +629,7 @@ internal sealed class LightList(ILightGame game, Action<string>? warn = null, Fu
         if (!SetOriginal(WorldLabel(found.Address), found.Address, false))
             return false;
         worldOff[found.Address] = new WorldLightOff(found.Values.Position, 0);
+        worldLetGo.Remove(found.Address);
         MarkSeen(found.Address, false);
         return true;
     }
@@ -655,6 +670,7 @@ internal sealed class LightList(ILightGame game, Action<string>? warn = null, Fu
             if (game.Read(address) is not { } now || now.Values.Position != off.Position)
             {
                 worldOff.Remove(address);
+                worldLetGo.Add(address);
                 warn?.Invoke($"{WorldLabel(address)}, turned off here, is gone, or another light has its address; it is let go and won't be turned on again.");
                 continue;
             }
@@ -663,7 +679,10 @@ internal sealed class LightList(ILightGame game, Action<string>? warn = null, Fu
             if (SetOriginal(WorldLabel(address), address, false))
                 worldOff[address] = off with { Rehides = off.Rehides + 1 };
             else
+            {
                 worldOff.Remove(address);
+                worldLetGo.Add(address);
+            }
         }
     }
 
@@ -761,11 +780,20 @@ internal sealed class LightList(ILightGame game, Action<string>? warn = null, Fu
     /// light, or null with why not; a light made whose turn off or texture failed comes with that problem.
     /// </summary>
     public (LightView? Light, string? Problem) Load(LightValues values, bool visible, string? label = null, string? gobo = null, bool studio = false,
-        bool stage = false, string? fixture = null)
+        bool stage = false, string? fixture = null) => Load(null, values, visible, label, gobo, studio, stage, fixture);
+
+    /// <summary>
+    /// A light deleted before made again under its own <paramref name="id"/> (undo and redo), as <see cref="Load"/> makes one, at its old place in
+    /// the list. The light, or null with why not; a light made whose turn off or texture failed comes with that problem.
+    /// </summary>
+    public (LightView? Light, string? Problem) PutBack(int id, LightValues values, bool visible, string label, string? gobo, string? fixture) =>
+        Get(id) != null ? (null, $"Light {id} is still there.") : Load(id, values, visible, label, gobo, false, false, fixture);
+
+    private (LightView? Light, string? Problem) Load(int? id, LightValues values, bool visible, string? label, string? gobo, bool studio, bool stage, string? fixture)
     {
         if (!game.InGPose)
             return (null, NotInGPose);
-        var (made, problem) = Make(values, LightFields.All, label: label, studio: studio, stage: stage);
+        var (made, problem) = Make(values, LightFields.All, label: label, studio: studio, stage: stage, back: id);
         if (made == null)
             return (made, problem);
         NameFixture(made.Id, fixture);
@@ -1204,6 +1232,7 @@ internal sealed class LightList(ILightGame game, Action<string>? warn = null, Fu
         var count = lights.Count;
         lights.Clear();
         worldOff.Clear();
+        worldLetGo.Clear();
         Array.Clear(baselines);
         DropWalk();
         return count;
@@ -1279,10 +1308,10 @@ internal sealed class LightList(ILightGame game, Action<string>? warn = null, Fu
 
     /// <summary>
     /// Makes a light with the fields of the values (checked first) and lists it as <paramref name="label"/>, else the next "Light N" ("World
-    /// light N" for an import). The light, or null with why not.
+    /// light N" for an import). <paramref name="back"/> is the id of a light brought back, listed where it was. The light, or null with why not.
     /// </summary>
     private (LightView? Light, string? Problem) Make(LightValues values, LightFields fields, bool imported = false, string? label = null, bool studio = false,
-        bool stage = false)
+        bool stage = false, int? back = null)
     {
         if (values.Problem(fields) is { } refused)
             return (null, refused);
@@ -1298,9 +1327,10 @@ internal sealed class LightList(ILightGame game, Action<string>? warn = null, Fu
         }
         if (address == 0)
             return (null, problem ?? "Couldn't create the light.");
-        var id = nextId++;
+        var id = back ?? nextId++;
         var light = new Light(id, label is { Length: > 0 } ? label : $"{(imported ? "World light" : "Light")} {id}", address) { Imported = imported, Studio = studio, Stage = stage };
-        lights.Add(light);
+        var next = lights.FindIndex(other => other.Id > id);
+        lights.Insert(next < 0 ? lights.Count : next, light);
         return (View(light), null);
     }
 

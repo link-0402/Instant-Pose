@@ -177,7 +177,7 @@ internal static class StageScenarios
 
     // A generated duty, zone 997, with three layers: 0 (a group with states and a model), 1 (a model and the duty's lamp), 2 (off by default, a
     // model); each build a new scene, as asked ("defaults" or the indices), failing for a set while broken says so.
-    private sealed class LayeredDuty
+    internal sealed class LayeredDuty
     {
         public readonly List<string> Asked = [];
         public bool Broken;
@@ -526,7 +526,7 @@ internal static class StageScenarios
     private static bool Near(Vector3 a, Vector3 b) => Vector3.Distance(a, b) < 1e-4f;
 
     /// <summary>The layout the void reads: the zone's instances and the stage groups' children, which land in it too. Writes go to the shared log.</summary>
-    private sealed class FakeVoidGame(List<string> log) : IVoidGame
+    internal sealed class FakeVoidGame(List<string> log) : IVoidGame
     {
         public readonly Dictionary<nint, (ulong Key, bool Active)> Instances = [];
         public uint Territory { get; set; } = Zone;
@@ -562,7 +562,7 @@ internal static class StageScenarios
         public bool RaisePlate(VoidPlate plate) => false;
     }
 
-    private sealed class FakeGroup(string path, StageTransform transform)
+    internal sealed class FakeGroup(string path, StageTransform transform)
     {
         public readonly string Path = path;
         public readonly StageTransform Transform = transform;
@@ -575,7 +575,7 @@ internal static class StageScenarios
     }
 
     /// <summary>The stage's game: groups with children (in the layout too), models with a load state, VFX; every call in the shared log.</summary>
-    private sealed class FakeStageGame(List<string> log, FakeVoidGame layout) : IStageGame
+    internal sealed class FakeStageGame(List<string> log, FakeVoidGame layout) : IStageGame
     {
         public readonly Dictionary<nint, FakeGroup> Groups = [];
         public readonly Dictionary<nint, (string Path, StageTransform Transform, int LoadState)> Models = [];
@@ -715,7 +715,7 @@ internal static class StageScenarios
         private static string Key(string path) => System.IO.Path.GetFileNameWithoutExtension(path);
     }
 
-    private sealed class FakeLights(List<string> log) : IStageLights
+    internal sealed class FakeLights(List<string> log) : IStageLights
     {
         public readonly Dictionary<int, (LightValues Values, string Label)> Lights = [];
         private int next;
@@ -744,7 +744,7 @@ internal static class StageScenarios
     }
 
     /// <summary>The time lock: the time held (null while unlocked); a minute set locks at 1,000,000 plus its seconds.</summary>
-    private sealed class FakeTime(List<string> log) : IStageTime
+    internal sealed class FakeTime(List<string> log) : IStageTime
     {
         public long? Held { get; set; }
 
@@ -774,7 +774,7 @@ internal static class StageScenarios
     /// loads and releases in the sky's own log, each release with the plan's sky and the active flag as they are then. A section written after
     /// its file was released is flagged, never written.
     /// </summary>
-    private sealed class FakeEnv(List<string> log) : IStageEnv
+    internal sealed class FakeEnv(List<string> log) : IStageEnv
     {
         public readonly HashSet<nint> Held = [];
         public readonly Dictionary<nint, bool> LoadDone = [];
@@ -843,7 +843,7 @@ internal static class StageScenarios
         }
     }
 
-    private sealed class Fixture
+    internal sealed class Fixture
     {
         public readonly List<string> Log = [];
         public readonly List<string> Warnings = [];
