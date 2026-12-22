@@ -197,7 +197,7 @@ internal sealed class SceneWindow : ToolWindow
 
     /// <summary>
     /// The toolbar: Posing (the bone window, pressed while it is open), Library (the pose library), Animation, Appearance (the look editor),
-    /// Together (the GPose Together window) and the Scene menu (Save, Save as, Load, the scene library), wrapping at the window's width; then, on a line of its own while there is something to show, a save under way or the scene's file, and what the last
+    /// Slappy (Slappy &amp; Grabby's links, only while it is installed), Together (the GPose Together window) and the Scene menu (Save, Save as, Load, the scene library), wrapping at the window's width; then, on a line of its own while there is something to show, a save under way or the scene's file, and what the last
     /// save did.
     /// </summary>
     private void DrawToolbar()
@@ -221,6 +221,14 @@ internal sealed class SceneWindow : ToolWindow
         if (Ui.ToggleButton("Appearance##appearance-window", ref appearance) && posing.AppearanceWindow is { } appearanceWindow)
             appearanceWindow.IsOpen = appearance;
         Ui.Tooltip("Show or hide the Appearance window, where you change an actor's look.");
+        if (posing.SlappyWindow is { } slappyWindow && posing.Editor is { } posed && posed.Session.Slappy.Availability != SlappyAvailability.NotInstalled)
+        {
+            UiHelpers.SameLineIfFits(UiHelpers.ButtonWidth("Slappy"));
+            var slappy = slappyWindow.IsOpen;
+            if (Ui.ToggleButton("Slappy##slappy-window", ref slappy))
+                slappyWindow.IsOpen = slappy;
+            Ui.Tooltip("Show or hide the Slappy window, where you link actors with Slappy & Grabby.");
+        }
         if (posing.TogetherWindow is { } togetherWindow)
         {
             UiHelpers.SameLineIfFits(UiHelpers.ButtonWidth("Together"));

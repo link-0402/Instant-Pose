@@ -1,17 +1,24 @@
 namespace InstantPose.Game;
 
-/// <summary>Whether Slappy &amp; Grabby can be paired from here: not installed or not loaded, loaded without the IPC this reads, or ready.</summary>
+/// <summary>
+/// Whether Slappy &amp; Grabby can be used from here: not installed or not loaded, loaded without the IPC this reads, ready with the pair calls
+/// alone (IPC v1), or with the whole GPose setup (IPC v2).
+/// </summary>
 internal enum SlappyAvailability : byte
 {
     NotInstalled,
     NoIpc,
     Ready,
+    Setup,
 }
 
 /// <summary>One of Slappy's GPose DPS pairs: the giver's and receiver's game object indices and the spot (0 vagina to 4 right hand).</summary>
 internal readonly record struct SlappyPair(int Giver, int Receiver, int Spot);
 
-/// <summary>Slappy &amp; Grabby's GPose DPS pairs, as the Animation window's Slappy section uses them. Nothing throws.</summary>
+/// <summary>
+/// Slappy &amp; Grabby as the Slappy window uses it: its GPose DPS pairs (IPC v1), and its whole GPose setup (IPC v2, asked only at
+/// <see cref="SlappyAvailability.Setup"/>). Actors are named by game object index. Nothing throws: a read that fails is empty.
+/// </summary>
 internal interface ISlappy
 {
     SlappyAvailability Availability { get; }
@@ -33,6 +40,68 @@ internal interface ISlappy
     bool Remove(SlappyPair pair);
 
     void Clear();
+
+    /// <summary>Goes up each time Slappy says its links, per-actor settings or presets changed, from any side.</summary>
+    int Changes { get; }
+
+    /// <summary>The actions' names; a name's place is the action's number.</summary>
+    IReadOnlyList<string> Actions();
+
+    /// <summary>The names of an action's kinds; empty when it has none.</summary>
+    IReadOnlyList<string> Kinds(int action);
+
+    /// <summary>Every GPose link now, the DPS pairs among them.</summary>
+    IReadOnlyList<SlappyLink> Links();
+
+    /// <summary>Adds the link, replacing what Slappy's own window would replace.</summary>
+    SlappyAdded AddLink(SlappyLink link);
+
+    bool RemoveLink(SlappyLink link);
+
+    void ClearLinks();
+
+    /// <summary>The settings a link of the action has, as Slappy's schema JSON (<see cref="SlappyFields.Parse"/>).</summary>
+    string LinkSchema(int action);
+
+    /// <summary>The link's settings as JSON; "" when it has none.</summary>
+    string LinkOptions(SlappyLink link);
+
+    /// <summary>Changes the settings <paramref name="json"/> names, the others kept.</summary>
+    bool SetLinkOptions(SlappyLink link, string json);
+
+    /// <summary>Where the link's two ends were in the last drawn frame; null when it can't be lined up.</summary>
+    SlappyPoints? AlignPoints(int doer, int other, int action);
+
+    /// <summary>The per-actor settings, as Slappy's schema JSON.</summary>
+    string ActorSchema();
+
+    string ActorSettings(int actor);
+
+    bool SetActorSettings(int actor, string json);
+
+    /// <summary>What Slappy says of the actor, as JSON (<see cref="SlappyActorState.Parse"/>).</summary>
+    string ActorState(int actor);
+
+    bool SetCrouch(int actor, float level);
+
+    bool Climax(int actor);
+
+    bool PushOut(int actor);
+
+    bool CleanUp(int actor);
+
+    bool GroupClimax();
+
+    IReadOnlyList<string> Presets();
+
+    bool LoadPreset(string name);
+
+    bool SavePreset(string name);
+
+    bool DeletePreset(string name);
+
+    /// <summary>While on, Slappy leaves the timing of every GPose link to Instant Pose: it doesn't line up, restart or change the speed of any. Whether it could be told.</summary>
+    bool ExternalTiming(bool on);
 }
 
 /// <summary>An actor the Slappy section offers: its identity (object index and address; never shown) and the name the lists show.</summary>
@@ -63,8 +132,8 @@ internal sealed record SlappyView(SlappyStage Stage, string? Greyed, bool DpsOff
     SlappyActor? Receiver, int Spot, string? AddBlocked, IReadOnlyList<SlappyRow> Rows, string? Refused);
 
 /// <summary>
-/// Takes a pair out of Slappy once one of its actors no longer has an adult body, wherever the pair was made. Asked each tick, so the window needn't
-/// be open. No game access: the offline tests compile this file.
+/// Takes a pair, or any other link of IPC v2, out of Slappy once one of its actors no longer has an adult body, wherever it was made. Asked each
+/// tick, so the window needn't be open. No game access: the offline tests compile this file.
 /// </summary>
 /// <param name="barred">Whether the actor at an object index may not be in a pair (<see cref="AnimationPlayer.SlappyBars"/>).</param>
 internal sealed class SlappyGuard(ISlappy slappy, Func<int, bool> barred)
@@ -82,6 +151,14 @@ internal sealed class SlappyGuard(ISlappy slappy, Func<int, bool> barred)
             return;
         }
         // Slappy's own switches don't matter: a pair kept while it is off would show again with it on.
+        if (slappy.Availability == SlappyAvailability.Setup)
+        {
+            // The pairs are among the links.
+            foreach (var link in slappy.Links())
+                if (barred(link.Doer) || barred(link.Other))
+                    Removed |= slappy.RemoveLink(link);
+            return;
+        }
         if (slappy.Availability != SlappyAvailability.Ready)
             return;
         foreach (var pair in slappy.Pairs())
@@ -91,8 +168,8 @@ internal sealed class SlappyGuard(ISlappy slappy, Func<int, bool> barred)
 }
 
 /// <summary>
-/// The Animation window's Slappy form, which pairs actors for Slappy &amp; Grabby's GPose DPS through its IPC, one pair at a time. Copied from
-/// Instant Edit's <c>Ui/Timeline/SlappyPairs.cs</c>, without its You actor, with the picks prefilled from the window's ticked actors. The picks
+/// The Slappy window's form for a Slappy with IPC v1 alone (<see cref="SlappySetup"/> has v2's), which pairs actors for Slappy &amp; Grabby's GPose
+/// DPS, one pair at a time. Copied from Instant Edit's <c>Ui/Timeline/SlappyPairs.cs</c>, without its You actor, with the picks prefilled from the main window's picked actors. The picks
 /// are kept by actor identity (object index and address), so a pick that leaves the offered actors (a despawn) drops, and a later actor at
 /// its index isn't picked. The pairs are read each time the view is built, so
 /// pairs made in Slappy's own window show too. No game access: the offline tests compile this file.
@@ -125,17 +202,20 @@ internal sealed class SlappyPairs(ISlappy slappy, Func<bool> inGPose, Func<IRead
     private int spot;
     private string? refused;
 
+    /// <summary>What there is to show now; it asks Slappy only for its availability, and in GPose for its switch.</summary>
+    public static SlappyStage Stage(ISlappy slappy, bool gposing) => slappy.Availability switch
+    {
+        SlappyAvailability.NotInstalled => SlappyStage.Hidden,
+        SlappyAvailability.NoIpc => SlappyStage.Greyed,
+        _ => !gposing ? SlappyStage.OutsideGPose : slappy.Enabled ? SlappyStage.Form : SlappyStage.Off,
+    };
+
     /// <summary>The section now; out of the form's stage it reads nothing from Slappy but its availability.</summary>
     public SlappyView View()
     {
-        var availability = slappy.Availability;
-        if (availability != SlappyAvailability.Ready)
-            return Empty(availability == SlappyAvailability.NotInstalled ? SlappyStage.Hidden : SlappyStage.Greyed,
-                availability == SlappyAvailability.NoIpc ? NoIpc : null);
-        if (!inGPose())
-            return Empty(SlappyStage.OutsideGPose);
-        if (!slappy.Enabled)
-            return Empty(SlappyStage.Off);
+        var stage = Stage(slappy, inGPose());
+        if (stage != SlappyStage.Form)
+            return Empty(stage, stage == SlappyStage.Greyed ? NoIpc : null);
         var offered = actors();
         var pairs = slappy.Pairs();
         var pickedGiver = Find(offered, giver);
@@ -150,7 +230,7 @@ internal sealed class SlappyPairs(ISlappy slappy, Func<bool> inGPose, Func<IRead
     }
 
     /// <summary>
-    /// With neither picked, the giver and the receiver become the first two of <paramref name="ticked"/> (the window's ticked actors) that are
+    /// With neither picked, the giver and the receiver become the first two of <paramref name="ticked"/> (the main window's picked actors) that are
     /// on offer; one ticked actor picks the giver only.
     /// </summary>
     public void Prefill(IReadOnlyList<ActorId> ticked, IReadOnlyList<SlappyActor> offered)
@@ -236,7 +316,8 @@ internal sealed class SlappyPairs(ISlappy slappy, Func<bool> inGPose, Func<IRead
         return new SlappyRow(pair, giver, $"{receiver}'s {SpotName(pair.Spot).ToLowerInvariant()}");
     }
 
-    private static string Name(int index, IReadOnlyList<SlappyActor> offered, Func<int, string?> objectName)
+    /// <summary>The name of the actor at an index: the offered one's, else the lists', else <see cref="Unnamed"/>.</summary>
+    internal static string Name(int index, IReadOnlyList<SlappyActor> offered, Func<int, string?> objectName)
     {
         foreach (var actor in offered)
             if (actor.Index == index)
@@ -244,7 +325,7 @@ internal sealed class SlappyPairs(ISlappy slappy, Func<bool> inGPose, Func<IRead
         return objectName(index) is { Length: > 0 } name ? name : Unnamed;
     }
 
-    private static SlappyActor? Find(IReadOnlyList<SlappyActor> offered, ActorId? id)
+    internal static SlappyActor? Find(IReadOnlyList<SlappyActor> offered, ActorId? id)
     {
         foreach (var actor in offered)
             if (actor.Id == id)

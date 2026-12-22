@@ -893,8 +893,8 @@ checked replay; without the seek, the sounds, the held draw offsets, the face an
 `InstantPose/Game/AnimationRules.cs` and `InstantPose/Game/PenumbraCollections.cs`; `Services/Animations/PapLoadTable.cs` (the read and
 `Resolve`), in `InstantPose/Game/PapLoadTable.cs`; `Services/Animations/AnimationLibrary.cs` (without the expressions and the read of each
 start's timeline file), in `InstantPose/Game/AnimationLibrary.cs` and `InstantPose/Game/AnimationLibrary.Sheets.cs`; the list of
-`Ui/Timeline/AnimationPicker.cs`, in `InstantPose/Windows/AnimationWindow.cs`; `Services/SlappyIpc.cs` and `Ui/Timeline/SlappyPairs.cs`
-(without the You actor), in `InstantPose/Game/SlappyIpc.cs`, `InstantPose/Game/SlappyPairs.cs` and `InstantPose/Windows/AnimationWindow.cs`;
+`Ui/Timeline/AnimationPicker.cs`, in `InstantPose/Windows/AnimationControls.cs`; `Services/SlappyIpc.cs` and `Ui/Timeline/SlappyPairs.cs`
+(without the You actor), in `InstantPose/Game/SlappyIpc.cs`, `InstantPose/Game/SlappyPairs.cs` and `InstantPose/Windows/SlappyWindow.cs`;
 and the cases of `Tests/AnimationRegression/AnimationPreviewFixture.cs`, `SkeletonRepairFixture.cs`, `AnimationMatchingFixture.cs`,
 `PapLoadTableFixture.cs`, `TimelineToolsFixture.cs` (`Library`) and `Tests/ExportContextRegression/UiViewModelScenarios.cs`
 (`RunSlappyPairs`), in `InstantPose.Tests/AnimationScenarios.cs` and `InstantPose.Tests/SlappyScenarios.cs`. As Instant Edit's playback does,

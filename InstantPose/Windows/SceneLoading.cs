@@ -32,6 +32,7 @@ internal sealed class SceneLoading : ISceneLoadGame, IDisposable
     private readonly IFramework framework;
     private readonly SceneTreeActions tree;
     private readonly HashSet<PartialKey> watched = [];
+    private readonly SceneAnimating animating;
 
     public SceneLoading(PoseSession session, PoseEditor editor, IClientState clientState, IFramework framework, SceneTreeActions tree)
     {
@@ -40,6 +41,7 @@ internal sealed class SceneLoading : ISceneLoadGame, IDisposable
         this.clientState = clientState;
         this.framework = framework;
         this.tree = tree;
+        animating = new SceneAnimating(session);
         Loader = new SceneLoader(this, session.Spawns);
         clientState.TerritoryChanged += OnTerritoryChanged;
         clientState.Logout += OnLogout;
@@ -242,6 +244,8 @@ internal sealed class SceneLoading : ISceneLoadGame, IDisposable
     {
         if (!InGPose || editor.Theirs(actor.ObjectIndex) || Actor(actor) is not { } pose || session.StatusGame.Thawing(actor))
             return;
+        // Before the freeze, which holds it: a speed written after would let it run.
+        animating.RunOn(pose);
         var character = session.Tracker.Validate(pose);
         if (character != null && !GPoseService.MotionFrozen(character))
             GPoseService.ToggleMotionFreeze(character);
@@ -252,7 +256,21 @@ internal sealed class SceneLoading : ISceneLoadGame, IDisposable
         foreach (var key in watched)
             session.Captures.Unwatch(key);
         watched.Clear();
+        animating.RunAll();
     }
+
+    public void PrepareAnimations()
+    {
+        if (session.Slappy.Availability == SlappyAvailability.Setup)
+            session.AnimationList.Loading();
+    }
+
+    public bool Animate(ActorId id, SceneAnimation animation) =>
+        session.Slappy.Availability != SlappyAvailability.Setup || editor.Theirs(id.ObjectIndex) || !Adult(id) || Actor(id) is not { } actor || animating.Step(actor, animation);
+
+    public void RestoreSlappy(SceneSlappy slappy, IReadOnlyDictionary<Guid, ActorId> live) => session.SlappySetup.Restore(slappy, live, Adult);
+
+    public void StopSlappy() => session.SlappySetup.StopRestore();
 
     public (int? Prop, string? Problem) AddProp(PropRecord prop)
     {
@@ -318,6 +336,9 @@ internal sealed class SceneLoading : ISceneLoadGame, IDisposable
         !GPoseIndices.InRange(actor.ObjectIndex) || !session.Spawns.Views.Any(view => view.Actor.ObjectIndex == actor.ObjectIndex && view.Actor.Address == actor.Address)
             ? "it isn't a spawned actor"
             : !Tracked(actor) ? "the actor is gone" : null;
+
+    /// <summary>Whether the actor is there and drawn with an adult body, the only ones Slappy &amp; Grabby's setup goes on.</summary>
+    private unsafe bool Adult(ActorId id) => Actor(id) is { } actor && AnimationPlayer.SlappyPairs(session.Tracker.Validate(actor));
 
     private ActorPose? Actor(ActorId id) => Tracked(id) ? session.Tracker.Find(id.ObjectIndex) : null;
 

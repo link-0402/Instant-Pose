@@ -19,7 +19,10 @@ internal enum SceneParts
     /// <summary>Your GPose character's look (201's <c>.chara</c>, memory only): off unless ticked (decision 2).</summary>
     YourLook = 4,
 
-    /// <summary>The spawns' plugin links: collection, Glamourer state or design, Customize+ profile and MCDF file.</summary>
+    /// <summary>
+    /// The spawns' plugin links: collection, Glamourer state or design, Customize+ profile and MCDF file. Slappy &amp; Grabby's links and settings
+    /// too, yours included, with the animations their actors played.
+    /// </summary>
     Links = 8,
 
     /// <summary>Every actor's pose, model transform and motion freeze, You's too.</summary>
@@ -210,6 +213,30 @@ internal interface ISceneLoadGame
     /// </summary>
     (int Made, IReadOnlyList<string> Problems) RestoreFolders(IReadOnlyList<SceneFolder> folders, IReadOnlyDictionary<Guid, SceneItem> items,
         IReadOnlyDictionary<Guid, LightSetupGroup> setups);
+
+    /// <summary>A scene with animations starts loading: what plays them is made ready.</summary>
+    void PrepareAnimations()
+    {
+    }
+
+    /// <summary>
+    /// The next step, one a tick, of starting what the actor played and holding it at its saved time, so its pose goes on over the frame it was
+    /// made on; whether it is held or won't play. It runs on with <see cref="Freeze"/> or <see cref="StopWatching"/>.
+    /// </summary>
+    bool Animate(ActorId actor, SceneAnimation animation) => true;
+
+    /// <summary>
+    /// Starts putting Slappy &amp; Grabby's links and settings back on the actors loaded for the scene's (<paramref name="live"/>); it goes on
+    /// after the load (<see cref="SlappySetup.Restore"/>). Nothing without Slappy.
+    /// </summary>
+    void RestoreSlappy(SceneSlappy slappy, IReadOnlyDictionary<Guid, ActorId> live)
+    {
+    }
+
+    /// <summary>Another load starts: the last one's links and settings still going on (<see cref="RestoreSlappy"/>) are dropped.</summary>
+    void StopSlappy()
+    {
+    }
 }
 
 /// <summary>Where a spawn's MCDF stands before a load (p9-map row 171): beside the scene file with its saved size, not there, there with another size, or the user's choice.</summary>
@@ -421,7 +448,8 @@ internal static class SceneLoads
 /// <see cref="QuietFrames"/> frames (<see cref="LinkFrames"/>).</item>
 /// <item>Looking: each spawn's look with a redraw (only its tints and wetness when its MCDF went on), and your character's when ticked, then
 /// quiet again (<see cref="LookFrames"/>).</item>
-/// <item>Posing, once everything is drawn: each actor's pose and model transform (in the frame) as one undo step once its pose copies are
+/// <item>Posing, once everything is drawn: what the actors in Slappy &amp; Grabby's setup played, held at its saved time
+/// (<see cref="AnimateFrames"/>), then each actor's pose and model transform (in the frame) as one undo step once its pose copies are
 /// there (<see cref="PoseFrames"/>), with the positions and expression weights its face, hair and gear allow (<see cref="SceneLoads.Positions"/>), then
 /// its motion freeze when it was saved frozen (<see cref="SceneActor.Frozen"/>, with the poses part:
 /// one saved frozen without a pose or model is frozen at once), and its hidden state. Your character, saved without a model transform or shown,
@@ -432,7 +460,7 @@ internal static class SceneLoads
 /// light and actor they follow those loaded for the scene's.</item>
 /// <item>Done: the scene's folders made again in the Scene window with new ids, holding the parts this load made or posed (P8.4): placed last,
 /// as the parts must be there to go in them (the map's order put them third); then each Lights folder's lighting setup centre (L5), placed in
-/// the frame as its lights are, set on the actor loaded for it (listed when that actor wasn't loaded).</item>
+/// the frame as its lights are, set on the actor loaded for it (listed when that actor wasn't loaded); then Slappy &amp; Grabby's links start going on.</item>
 /// </list>
 /// Safety: nothing below the GPose actors (200 on) is named; your character (its GPose copy) gets its pose, model transform and, if ticked, its look, never a plugin
 /// call or a placement; plugin calls go only to the spawns this load made, Penumbra only through their own assignments. A cancel leaves what is
@@ -458,6 +486,9 @@ internal sealed class SceneLoader(ISceneLoadGame game, ActorSpawns spawns)
 
     /// <summary>Of those, the frames your pose waits for the skeletons of a hairstyle or gear just put on in place.</summary>
     public const int DressFrames = 30;
+
+    /// <summary>Of those, the frames the actors' animations get to be held at their saved time.</summary>
+    public const int AnimateFrames = 30;
 
     /// <summary>Frames in a row with no redraw under way and every spawn settled that end a wait: a redraw asked for starts within a frame or two.</summary>
     public const int QuietFrames = ActorSpawns.RedrawFrames;
@@ -545,6 +576,7 @@ internal sealed class SceneLoader(ISceneLoadGame game, ActorSpawns spawns)
             return refused;
 
         Reset();
+        game.StopSlappy();
         scene = loading;
         this.options = options;
         frame = by;
@@ -573,6 +605,8 @@ internal sealed class SceneLoader(ISceneLoadGame game, ActorSpawns spawns)
             entries.Add(entry);
         }
         StartReads(folder, picks);
+        if (entries.Any(entry => Animation(entry) != null))
+            game.PrepareAnimations();
         Next(SceneLoadStage.Replacing);
         return null;
     }
@@ -858,7 +892,10 @@ internal sealed class SceneLoader(ISceneLoadGame game, ActorSpawns spawns)
         if (frames == 1 && options.Takes(SceneParts.Actors))
             foreach (var entry in entries.Where(Hides))
                 Record(entry, game.SetHidden(entry.Live!.Value, entry.Scene.Hidden), "its hidden state");
-        foreach (var entry in Posed())
+        // Every one stepped before any pose, so they start in the same frame. One already posed isn't: its freeze let its animation go, and
+        // starting it again would take the freeze off.
+        var held = frames > AnimateFrames ? [] : entries.Where(entry => entry.Ready && !entry.Posed && Animation(entry) is { } animation && !game.Animate(entry.Live!.Value, animation)).ToList();
+        foreach (var entry in Posed().Where(entry => !held.Contains(entry)))
         {
             var actor = entry.Live!.Value;
             if (!game.Tracked(actor))
@@ -895,7 +932,7 @@ internal sealed class SceneLoader(ISceneLoadGame game, ActorSpawns spawns)
                 game.Freeze(actor);
         }
         var waiting = Posed().ToList();
-        if (waiting.Count > 0 && frames <= PoseFrames)
+        if (held.Count > 0 || waiting.Count > 0 && frames <= PoseFrames)
             return;
         foreach (var entry in waiting)
             left.Add($"{entry.Label}: its pose wasn't applied because the actor wasn't ready within {PoseFrames} frames, or an edit was still in progress.");
@@ -980,6 +1017,10 @@ internal sealed class SceneLoader(ISceneLoadGame game, ActorSpawns spawns)
     }
 
     // ---- Steps ----
+
+    /// <summary>What the actor played as the scene was saved, when this load puts Slappy &amp; Grabby's setup back; null for nothing.</summary>
+    private SceneAnimation? Animation(Entry entry) =>
+        options.Takes(SceneParts.Links) ? scene!.Slappy?.Actors.FirstOrDefault(actor => actor.Actor == entry.Scene.Id)?.Animation : null;
 
     /// <summary>The fog this load puts on: it goes with the environment; an older scene kept it with the effects. Null leaves the fog as it is.</summary>
     private HeightFogSettings? Fog => options.Takes(SceneParts.Environment) && (scene!.Fog ?? scene.Effects?.HeightFog) is { Enabled: true } fog ? fog : null;
@@ -1113,7 +1154,11 @@ internal sealed class SceneLoader(ISceneLoadGame game, ActorSpawns spawns)
         if (next > SceneLoadStage.Linking)
             DropReads();
         if (next == SceneLoadStage.Done)
+        {
             Folders();
+            if (options.Takes(SceneParts.Links) && scene!.Slappy is { } slappy)
+                game.RestoreSlappy(slappy, live);
+        }
     }
 
     /// <summary>The scene's folders made again with the parts this load made or posed; a folder whose parts all stayed out isn't made.</summary>
@@ -1171,7 +1216,7 @@ internal sealed class SceneLoader(ISceneLoadGame game, ActorSpawns spawns)
             SceneLoadStage.Linking => options.Takes(SceneParts.Links) && Spawned().Any(entry => entry.Scene.Links != null),
             SceneLoadStage.Looking => options.Takes(SceneParts.Looks) && Spawned().Any(entry => entry.Scene.Look != null) ||
                                       options.Takes(SceneParts.YourLook) && entries.Any(entry => entry.Scene.You && entry.Scene.Look != null),
-            SceneLoadStage.Posing => Posed().Any() || options.Takes(SceneParts.Actors) && entries.Any(Hides),
+            SceneLoadStage.Posing => Posed().Any() || entries.Any(entry => entry.Ready && Animation(entry) != null) || options.Takes(SceneParts.Actors) && entries.Any(Hides),
             SceneLoadStage.Placing => options.Takes(SceneParts.Props) && loading.Props.Count > 0 || options.Takes(SceneParts.Lights) && loading.Lights.Count > 0 ||
                                       options.Takes(SceneParts.Cameras) && loading.Cameras.Count > 0 ||
                                       options.Takes(SceneParts.Environment) && loading.Environment != null || Fog != null || Effects != null,
@@ -1193,6 +1238,8 @@ internal sealed class SceneLoader(ISceneLoadGame game, ActorSpawns spawns)
                 left.Add($"{why}: {rest}");
         if (scene!.Folders.Count > 0)
             left.Add($"{why}: the scene's folders weren't created in the list.");
+        if (options.Takes(SceneParts.Links) && scene.Slappy != null)
+            left.Add($"{why}: the scene's Slappy & Grabby links weren't put back.");
     }
 
     /// <summary>What a stage not finished leaves undone, or null when it had nothing to do.</summary>

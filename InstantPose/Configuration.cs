@@ -65,6 +65,9 @@ public sealed class Configuration : IPluginConfiguration
     /// <summary>Whether the Appearance window is open; off by default, saved when it opens or closes.</summary>
     public bool ShowAppearanceWindow { get; set; }
 
+    /// <summary>Whether the Slappy window is open; off by default, saved when it opens or closes.</summary>
+    public bool ShowSlappyWindow { get; set; }
+
     /// <summary>Whether the GPose Together window is open; off by default, saved when it opens or closes.</summary>
     public bool ShowTogetherWindow { get; set; }
 

@@ -203,6 +203,9 @@ internal sealed class PosingWindow : ToolWindow
     /// <summary>The Appearance window, set with the plugin.</summary>
     public AppearanceWindow? AppearanceWindow { get; set; }
 
+    /// <summary>The Slappy window, set with the plugin.</summary>
+    public SlappyWindow? SlappyWindow { get; set; }
+
     /// <summary>The GPose Together window, set with the plugin.</summary>
     public TogetherWindow? TogetherWindow { get; set; }
 

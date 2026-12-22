@@ -233,8 +233,11 @@ internal sealed unsafe class SceneSaver(PoseSession session, ImportPreview impor
         return new SceneCaptureInput(session.WorldState.Territory, map != null ? map->CurrentMapId : 0, actors, session.Props.Views, lights, cameras,
             EnvironmentRecords.From(session.WorldLocks, session.WorldSections, session.WorldWaterHousing), session.Tree.Folders, session.BoneLinks.Links,
             session.LightGroups.All, session.PostFx.CaptureRecord(), session.PostFx.HeightFog is { Enabled: true } fog ? fog : null, lightList.WorldOff.Count,
-            session.StageGame.GPoseTargetIndex);
+            session.StageGame.GPoseTargetIndex, session.SlappySetup.Capture([.. actors.Where(actor => SceneCapture.Takes(actor.Kind)).Select(actor => actor.Id)], Animation));
     }
+
+    private SceneAnimation? Animation(ActorId actor) =>
+        session.Tracker.Find(actor.ObjectIndex) is { } pose && pose.Address == actor.Address ? SceneAnimating.Read(session.Animations, pose) : null;
 
     /// <summary>Whether GPose's motion freeze holds the actor: its marker set, or cleared for a moment by a status add (<see cref="StatusGame.Thawing"/>).</summary>
     private bool Frozen(ActorId actor) =>

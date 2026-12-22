@@ -49,6 +49,7 @@ public sealed class Plugin : IAsyncDalamudPlugin
     private readonly PresetsWindow presetsWindow;
     private readonly AnimationWindow animationWindow;
     private readonly AppearanceWindow appearanceWindow;
+    private readonly SlappyWindow slappyWindow;
     private readonly TogetherWindow togetherWindow;
     private readonly ExportDetailsWindow detailsWindow;
     private readonly PoseBrowserWindow browserWindow;
@@ -148,6 +149,9 @@ public sealed class Plugin : IAsyncDalamudPlugin
         appearanceWindow = new AppearanceWindow(posingWindow, configuration, settings.Save, textures, keys);
         windowSystem.AddWindow(appearanceWindow);
         posingWindow.AppearanceWindow = appearanceWindow;
+        slappyWindow = new SlappyWindow(posingWindow, configuration, settings.Save, keys);
+        windowSystem.AddWindow(slappyWindow);
+        posingWindow.SlappyWindow = slappyWindow;
         // GPose Together's lobby (G5b): reads the session once the posing core started it; its Create, Join and Leave end a dev ghost lobby.
         togetherWindow = new TogetherWindow(posingWindow, configuration, settings.Save, keys, () => together, () => session?.TogetherLocks, () => standIns,
             TogetherIdentity, () => togetherDev?.EndGhost(), () => directory);
@@ -182,7 +186,7 @@ public sealed class Plugin : IAsyncDalamudPlugin
         pluginInterface.UiBuilder.DisableGposeUiHide = true;
         commands.AddHandler(Command, new CommandInfo(OnCommand)
         {
-            HelpMessage = "Open Instant Pose. /ipose anim opens Animation, /ipose together GPose Together, /ipose size Window size, /ipose setup the first-time setup, " +
+            HelpMessage = "Open Instant Pose. /ipose anim opens Animation, /ipose slappy Slappy, /ipose together GPose Together, /ipose size Window size, /ipose setup the first-time setup, " +
                           "/ipose changelog the changelog. " +
                           "/ipose fps shows the FPS limit, /ipose fps <5 to 360> sets and turns it on, /ipose fps on or off (or 0) switches it.",
         });
@@ -466,6 +470,7 @@ public sealed class Plugin : IAsyncDalamudPlugin
             posingWindow.Ipc = ipc;
             if (bridgeTools != null)
                 bridgeTools.Ipc = ipc;
+            StartSlappyAlign(session, editor, ipc);
             StartTogether();
         }
         catch (Exception error)
@@ -1013,7 +1018,19 @@ public sealed class Plugin : IAsyncDalamudPlugin
     private string? GameVersion() => data.GameData.Repositories.TryGetValue("ffxiv", out var repository) ? repository.Version : null;
 
     /// <summary>
-    /// <c>/ipose</c> toggles the main window, <c>/ipose anim</c> the Animation window, <c>/ipose together</c> the GPose Together window (its
+    /// The Slappy window's Align and Nudge: by Slappy's own points (IPC v2), never while another edit, an import or a scene load is under way,
+    /// and never moving a GPose Together member's actor.
+    /// </summary>
+    private static void StartSlappyAlign(PoseSession session, PoseEditor editor, PoseIpc ipc)
+    {
+        var slappy = session.Slappy;
+        session.SlappyAligner = new SlappyAlign(new SlappyAlignBody(session, () => ipc.Busy ?? editor.ModelBlocked, editor.Theirs),
+            (doer, other, action) => slappy.Availability == SlappyAvailability.Setup && slappy.AlignPoints(doer, other, action) is { } points ? (true, points.From, points.To) : default,
+            action => (slappy.Availability == SlappyAvailability.Setup ? session.SlappySetup.Actions : SlappyPairs.Spots).ElementAtOrDefault(action));
+    }
+
+    /// <summary>
+    /// <c>/ipose</c> toggles the main window, <c>/ipose anim</c> the Animation window, <c>/ipose slappy</c> the Slappy window, <c>/ipose together</c> the GPose Together window (its
     /// sub-commands in dev builds, <see cref="TogetherCommand"/>), <c>/ipose size</c> the Window size window, <c>/ipose setup</c>
     /// opens the setup, <c>/ipose changelog</c> toggles the changelog, <c>/ipose fps [n|on|off]</c> shows or sets the general FPS limit (<see cref="FpsCommand"/>).
     /// </summary>
@@ -1066,8 +1083,19 @@ public sealed class Plugin : IAsyncDalamudPlugin
                         sceneWindow.IsOpen = true;
                 }
                 break;
+            case "slappy":
+                // Drawn with the main window, as the Animation window.
+                if (slappyWindow.IsOpen && !sceneWindow.IsOpen)
+                    sceneWindow.IsOpen = true;
+                else
+                {
+                    slappyWindow.Toggle();
+                    if (slappyWindow.IsOpen)
+                        sceneWindow.IsOpen = true;
+                }
+                break;
             default:
-                chat.Print($"[Instant Pose] Unknown command: {words[0]}. Use /ipose, /ipose anim, /ipose together, /ipose size, /ipose setup, /ipose changelog or /ipose fps.");
+                chat.Print($"[Instant Pose] Unknown command: {words[0]}. Use /ipose, /ipose anim, /ipose slappy, /ipose together, /ipose size, /ipose setup, /ipose changelog or /ipose fps.");
                 break;
         }
     }

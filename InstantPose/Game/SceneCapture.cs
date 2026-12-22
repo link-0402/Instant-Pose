@@ -28,12 +28,13 @@ internal sealed record CaptureCamera(string Name, CameraKind Kind, CameraSetup? 
 /// The live session a capture reads: the territory and map, the tracked actors in the actor list's order, our props, lights and cameras, the
 /// environment held, the Scene window's folders (<see cref="SceneTree.Folders"/>), the lights and props attached to bones (<see cref="BoneLinkList.Links"/>)
 /// and the Lights folders' lighting setup centres by folder id (<see cref="LightSetupGroups.All"/>), the effects and the height fog held, how
-/// many world lights are turned off without a copy (<see cref="LightList.WorldOff"/>), and the GPose target's object index (-1 for none).
+/// many world lights are turned off without a copy (<see cref="LightList.WorldOff"/>), the GPose target's object index (-1 for none), and
+/// Slappy &amp; Grabby's setup (null for none).
 /// </summary>
 internal sealed record SceneCaptureInput(uint Territory, uint Map, IReadOnlyList<CaptureActor> Actors, IReadOnlyList<PropView> Props, IReadOnlyList<CaptureLight> Lights,
     IReadOnlyList<CaptureCamera> Cameras, EnvironmentRecord? Environment, IReadOnlyList<SceneTreeFolder>? Folders = null,
     IReadOnlyDictionary<BoneLinkTarget, BoneLink>? Links = null, IReadOnlyDictionary<Guid, LightSetupGroup>? Setups = null, PostFxRecord? Effects = null,
-    HeightFogSettings? Fog = null, int WorldOff = 0, int Target = -1);
+    HeightFogSettings? Fog = null, int WorldOff = 0, int Target = -1, SlappyLive? Slappy = null);
 
 /// <summary>The reads a capture makes per actor, only for the actors it keeps. None writes to the game or to a plugin.</summary>
 internal interface ISceneReads
@@ -71,7 +72,8 @@ internal sealed record SceneCaptured(SceneRecord? Scene, IReadOnlyList<string> L
         : $"{Count(scene.Actors.Count, "actor")}, {Count(scene.Props.Count, "prop")}, {Count(scene.Lights.Count, "light")}, {Count(scene.Cameras.Count, "camera")}" +
           (scene.Environment != null ? ", the environment" : "") +
           (scene.Effects is { HoldsAnything: true } ? ", effects" : "") +
-          (scene.Fog != null ? ", fog" : "");
+          (scene.Fog != null ? ", fog" : "") +
+          (scene.Slappy is { Links.Count: > 0 and var links } ? $", {Count(links, "Slappy link")}" : "");
 
     private static string Count(int count, string what) => $"{count} {what}{(count == 1 ? "" : "s")}";
 }
@@ -328,7 +330,8 @@ internal static class SceneCapture
             folders = [.. folders.Select(folder => setups.TryGetValue(folder.Id, out var group) && folder.Kind == SceneGroup.Lights
                 ? folder with { Setup = Setup(folder.Name, group, into, ids, left) }
                 : folder)];
-        var captured = new SceneRecord(saved, input.Territory, input.Map, origin, actors, props, lights, cameras, environment, folders, Effects: effects, Fog: fog, EffectLinks: effectLinks);
+        var captured = new SceneRecord(saved, input.Territory, input.Map, origin, actors, props, lights, cameras, environment, folders, Effects: effects, Fog: fog, EffectLinks: effectLinks,
+            Slappy: SceneSlappies.Capture(input.Slappy, ids, left));
         return SceneRecords.Problem(captured) is { } problem
             ? new SceneCaptured(null, left, $"The scene can't be saved: {problem}")
             : new SceneCaptured(captured, left, null, missing);

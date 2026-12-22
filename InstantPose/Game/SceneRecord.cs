@@ -66,11 +66,11 @@ internal sealed record SceneEffectLinks(Guid? Light, Guid? Actor);
 /// actors, props, lights and cameras (every position and turn in the origin's frame, <see cref="ScenePlacement"/>), the environment or null,
 /// the folders, and an optional preview picture (a PNG or JPEG in base64), effects and height fog (saved with the environment part; older
 /// scenes held it in <see cref="PostFxRecord.HeightFog"/>), both with the world's places as they were at the origin, not the frame's
-/// (<see cref="SceneLoads.Effects"/>), and what the effects follow (null in older files).
+/// (<see cref="SceneLoads.Effects"/>), what the effects follow (null in older files), and Slappy &amp; Grabby's setup (null for none).
 /// </summary>
 internal sealed record SceneRecord(DateTime Saved, uint Territory, uint Map, SceneOrigin Origin, IReadOnlyList<SceneActor> Actors, IReadOnlyList<ScenePropEntry> Props,
     IReadOnlyList<SceneLightEntry> Lights, IReadOnlyList<SceneCameraEntry> Cameras, EnvironmentRecord? Environment, IReadOnlyList<SceneFolder> Folders, string? Image = null,
-    PostFxRecord? Effects = null, HeightFogSettings? Fog = null, SceneEffectLinks? EffectLinks = null);
+    PostFxRecord? Effects = null, HeightFogSettings? Fog = null, SceneEffectLinks? EffectLinks = null, SceneSlappy? Slappy = null);
 
 /// <summary>
 /// A scene file read: the scene, with what was left out of it and why (each a sentence), or no scene and why the file was refused whole.
@@ -475,6 +475,8 @@ internal static class SceneRecords
         };
         if (scene.EffectLinks is { } followed)
             root["EffectLinks"] = new JsonObject { ["Light"] = followed.Light is { } lamp ? Id(lamp) : null, ["Actor"] = followed.Actor is { } focus ? Id(focus) : null };
+        if (scene.Slappy is { } slappy)
+            root["Slappy"] = SceneSlappies.Write(slappy);
         using var stream = new MemoryStream();
         using (var writer = new Utf8JsonWriter(stream, WriteOptions))
             root.WriteTo(writer);
@@ -740,7 +742,8 @@ internal static class SceneRecords
             effectLinks = effectLinks with { Actor = null };
             left.Add("The depth of field focused on a skipped actor, so it no longer has a target.");
         }
-        var scene = new SceneRecord(saved, territory, map, origin, actors, props, lights, cameras, environment, folders, image, effects, fog, effectLinks);
+        var slappy = SceneSlappies.Read(root["Slappy"], actors.Select(actor => actor.Id).ToHashSet(), left);
+        var scene = new SceneRecord(saved, territory, map, origin, actors, props, lights, cameras, environment, folders, image, effects, fog, effectLinks, slappy);
         return Problem(scene) is { } problem ? Refused(problem.TrimEnd('.')) : new SceneRead(scene, left, null);
     }
 

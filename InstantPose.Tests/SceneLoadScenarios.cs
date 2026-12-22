@@ -44,6 +44,7 @@ internal static partial class SceneLoadScenarios
         Scenarios.Run(PureRules);
         Scenarios.Run(FolderRemap);
         Scenarios.Run(LightSetupsRestored);
+        Scenarios.Run(SlappyLinks);
         RunRoundTrips();
     }
 
@@ -1455,9 +1456,40 @@ internal static partial class SceneLoadScenarios
         {
             calls.Add($"freeze {actor.ObjectIndex}");
             FrozenActors.Add(actor.ObjectIndex);
+            // As the game's: the freeze lets the animation go, so another step would start it again.
+            animated.Remove(actor);
         }
 
         public void StopWatching() => calls.Add("stop watching");
+
+        /// <summary>How often an actor's animation is stepped until it is held (an actor's own number by its index), the setup handed over, and how often the last one was dropped.</summary>
+        public int AnimateSteps = 1, SlappyStops;
+        public readonly Dictionary<int, int> StepsOf = [];
+        public (SceneSlappy Scene, Dictionary<Guid, ActorId> Live)? Slappy;
+        private readonly Dictionary<ActorId, int> animated = [];
+
+        public void PrepareAnimations() => calls.Add("prepare animations");
+
+        public bool Animate(ActorId actor, SceneAnimation animation)
+        {
+            var steps = StepsOf.GetValueOrDefault(actor.ObjectIndex, AnimateSteps);
+            var done = animated.GetValueOrDefault(actor);
+            if (done >= steps)
+                return true;
+            // Playing a clip takes a freeze off.
+            if (done == 0)
+                FrozenActors.Remove(actor.ObjectIndex);
+            calls.Add($"animate {actor.ObjectIndex}");
+            return (animated[actor] = done + 1) >= steps;
+        }
+
+        public void StopSlappy() => SlappyStops++;
+
+        public void RestoreSlappy(SceneSlappy slappy, IReadOnlyDictionary<Guid, ActorId> live)
+        {
+            calls.Add("slappy");
+            Slappy = (slappy, new Dictionary<Guid, ActorId>(live));
+        }
 
         public (int? Prop, string? Problem) AddProp(PropRecord prop)
         {

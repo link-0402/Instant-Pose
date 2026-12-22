@@ -60,6 +60,7 @@ internal sealed class PoseSession : IDisposable
             Spawner.BeforeDelete = Animations.ActorGone;
             Slappy = new SlappyIpc(pluginInterface, log);
             SlappyGuard = new SlappyGuard(Slappy, Animations.SlappyBars);
+            SlappySetup = new SlappySetup(Slappy, () => GPose.IsGPosing, () => Frame, index => Tracker.Find(index) is { } actor ? ShownName(actor) : null);
             Looks = new GlamourerStates(pluginInterface, log);
             Profiles = new CustomizePlusProfiles(pluginInterface, log);
             Assignments = new SpawnAssignments(pluginInterface.GetPluginConfigDirectory(), message => log.Warning(message));
@@ -282,11 +283,17 @@ internal sealed class PoseSession : IDisposable
     /// <summary>The game's animation list, read once: the Animation window's, and GPose Together's for the clips other members play.</summary>
     public AnimationLibraryCache AnimationList { get; }
 
-    /// <summary>Slappy &amp; Grabby's pairs, for the Animation window's form.</summary>
+    /// <summary>Slappy &amp; Grabby's IPC, for the Slappy window.</summary>
     public SlappyIpc Slappy { get; } = null!;
 
-    /// <summary>Takes Slappy &amp; Grabby's pairs out once an actor in one no longer has an adult body. Framework thread only.</summary>
+    /// <summary>Takes Slappy &amp; Grabby's pairs and links out once an actor in one no longer has an adult body. Framework thread only.</summary>
     public SlappyGuard SlappyGuard { get; } = null!;
+
+    /// <summary>The Slappy window's links, settings and timing over the IPC, and a loaded scene's put back. Framework thread only.</summary>
+    public SlappySetup SlappySetup { get; } = null!;
+
+    /// <summary>What the Slappy window's Align and Nudge call: <see cref="SlappyAlign"/> once the posing core has started. Framework thread only.</summary>
+    public ISlappyAligner SlappyAligner { get; set; } = NoSlappyAligner.Instance;
 
     /// <summary>The Settings window's Allow switches for Penumbra, Glamourer and Customize+ (P8.7a), which the spawns and the plugin panels ask before a new call.</summary>
     public PluginSwitches Switches { get; }
@@ -762,6 +769,7 @@ internal sealed class PoseSession : IDisposable
             Mcdf.Step();
             // After everything that changes a look: a pair with an actor that no longer has an adult body goes before this frame is drawn.
             SlappyGuard.Step(GPose.IsGPosing);
+            SlappySetup.Step();
             // After the redraws: the held tints, wetness and shader colours written again on this tick's draw objects, before the game's
             // update and draw of this frame (Ktisis's per-frame write; p7-map open checks 4 and 5).
             Holds.Step();
@@ -791,6 +799,8 @@ internal sealed class PoseSession : IDisposable
             // In GPose while on, after the tracker: the characters it doesn't hold hidden every tick, and scenery the game switched on again or
             // streamed in hidden again every half second.
             WorldVoid.Tick(framework.UpdateDelta.TotalSeconds);
+            // After the tracker and the looks, before the model transforms are written: the line-up's next pass goes on in this frame.
+            (SlappyAligner as SlappyAlign)?.Step();
             Models.Tick();
             var dt = (float)Math.Max(0.0, framework.UpdateDelta.TotalSeconds);
             Still.Tick();
@@ -1247,6 +1257,9 @@ internal sealed class PoseSession : IDisposable
     public void Dispose()
     {
         framework.Update -= OnUpdate;
+        // A line-up under way puts its actor and the freezes back while everything it goes through is there.
+        if (!framework.IsFrameworkUnloading)
+            SlappyAligner.Cancel();
         // A still's camera shift before anything else, and its hook.
         Still?.Close();
         StillGame?.Dispose();
@@ -1254,6 +1267,10 @@ internal sealed class PoseSession : IDisposable
         // its speeds, base and mode back and plays its own base again; not while the game shuts down (nothing is touched then).
         if (Animations != null && !framework.IsFrameworkUnloading)
             Animations.RestoreAll();
+        // Slappy times its links itself again, and its changes are no longer listened to.
+        if (!framework.IsFrameworkUnloading)
+            SlappySetup?.Unload();
+        Slappy?.Dispose();
         // An MCDF read under way stops first; its result is dropped, and the folder is emptied once our spawns are gone (below).
         mcdfStopping.Cancel();
         // So does a read of the NPC or prop sheets: it runs the plugin's code.

@@ -163,6 +163,10 @@
     <Compile Include="..\InstantPose\Game\PapLoadTable.cs" Link="Plugin\PapLoadTable.cs" />
     <Compile Include="..\InstantPose\Game\AnimationLibrary.cs" Link="Plugin\AnimationLibrary.cs" />
     <Compile Include="..\InstantPose\Game\SlappyPairs.cs" Link="Plugin\SlappyPairs.cs" />
+    <Compile Include="..\InstantPose\Game\SlappyLinks.cs" Link="Plugin\SlappyLinks.cs" />
+    <Compile Include="..\InstantPose\Game\SlappySetup.cs" Link="Plugin\SlappySetup.cs" />
+    <Compile Include="..\InstantPose\Game\SlappyAlign.cs" Link="Plugin\SlappyAlign.cs" />
+    <Compile Include="..\InstantPose\Game\SceneSlappy.cs" Link="Plugin\SceneSlappy.cs" />
     <Compile Include="..\InstantPose\Posing\SkeletonFlags.cs" Link="Plugin\SkeletonFlags.cs" />
     <Compile Include="..\InstantPose\Posing\PartialIdentity.cs" Link="Plugin\PartialIdentity.cs" />
     <Compile Include="..\InstantPose\Posing\Bone.cs" Link="Plugin\Bone.cs" />

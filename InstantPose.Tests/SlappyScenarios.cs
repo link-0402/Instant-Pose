@@ -4,8 +4,8 @@ using InstantPose.Tests.Support;
 namespace InstantPose.Tests;
 
 /// <summary>
-/// The Animation window's Slappy &amp; Grabby form: hidden, greyed, outside GPose, Slappy off, DPS off, the prefill, the Add rules and the pair
-/// rows. Ported from Instant Edit's <c>Tests/ExportContextRegression/UiViewModelScenarios.cs</c> (<c>FakeSlappy</c>, <c>RunSlappyPairs</c>),
+/// The Slappy window's pair form, for a Slappy with IPC v1 alone (<see cref="SlappySetupScenarios"/> has v2's): hidden, greyed, outside GPose,
+/// Slappy off, DPS off, the prefill, the Add rules and the pair rows. Ported from Instant Edit's <c>Tests/ExportContextRegression/UiViewModelScenarios.cs</c> (<c>FakeSlappy</c>, <c>RunSlappyPairs</c>),
 /// without its You actor.
 /// </summary>
 internal static class SlappyScenarios
@@ -82,38 +82,6 @@ internal static class SlappyScenarios
 
     /// <summary>The actor at an object index, at one address unless told another (a later actor at the same index).</summary>
     private static ActorId Id(int index, nint address = 0x1000) => new(index, address);
-
-    /// <summary>Slappy &amp; Grabby as the form sees it: its availability, DPS, its pairs and what it took.</summary>
-    private sealed class FakeSlappy : ISlappy
-    {
-        public SlappyAvailability Availability { get; set; } = SlappyAvailability.Ready;
-        public bool Enabled { get; set; } = true;
-        public bool DpsOn { get; set; } = true;
-        public List<SlappyPair> Current { get; } = [];
-        public bool Refuse { get; set; }
-        public int TurnedOn { get; private set; }
-
-        public void TurnOn()
-        {
-            TurnedOn++;
-            DpsOn = true;
-        }
-
-        public IReadOnlyList<SlappyPair> Pairs() => [.. Current];
-
-        public bool Add(SlappyPair pair)
-        {
-            if (Refuse)
-                return false;
-            Current.RemoveAll(each => each.Giver == pair.Giver);
-            Current.Add(pair);
-            return true;
-        }
-
-        public bool Remove(SlappyPair pair) => Current.Remove(pair);
-
-        public void Clear() => Current.Clear();
-    }
 
     static void Pairs()
     {
