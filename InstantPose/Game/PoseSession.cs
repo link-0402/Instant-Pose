@@ -53,7 +53,7 @@ internal sealed class PoseSession : IDisposable
             Physics = new PhysicsFreeze(PhysicsCode.Find(scanner), message => log.Information(message), message => log.Warning(message));
             Models = new ModelTransformService(Tracker, objects, Transforms, () => GPose.IsGPosing, hooks, log);
             Spawner = new ActorSpawner(Tracker, objects, () => GPose.IsGPosing, () => YourCopy.Index, hooks, log);
-            Collections = new PenumbraCollections(pluginInterface, log);
+            Collections = new PenumbraCollections(pluginInterface, log, index => Tracker.Find(index) != null);
             Surfaces = new BodySurfaces(framework, data, Tracker, Writer, Collections, log);
             Animations = new AnimationPlayer(Tracker, () => GPose.IsGPosing, new AnimationFit(data, Collections, log), log);
             // A spawn about to be deleted plays nothing more: its playback is forgotten before the game frees it.

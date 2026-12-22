@@ -26,6 +26,8 @@ internal sealed unsafe class ActorTracker : IDisposable
     private readonly ConcurrentQueue<nint> created = new();
     private readonly ConcurrentQueue<(nint Address, string Hook)> destroyed = new();
     private readonly List<ActorPose> actors = [];
+    // Characters in range left out only for want of a name, looked at again each tick: a plugin may name its spawn later than it makes it.
+    private readonly List<(int Index, nint Address)> nameless = [];
     private readonly SortedSet<int> seenIndices = [];
     private readonly List<string> changes = [];
     private readonly HookStatus refreshErrors = new("Actor refresh", "framework tick");
@@ -88,6 +90,16 @@ internal sealed unsafe class ActorTracker : IDisposable
         {
             if (gposing && IndexOf(address) is var index and >= 0)
                 TryAttach(index, address, "init hook");
+        }
+        for (var i = nameless.Count - 1; i >= 0; i--)
+        {
+            var (index, address) = nameless[i];
+            var there = objects.GetObjectAddress(index) == address;
+            if (there && !Named((GameObject*)address))
+                continue;
+            nameless.RemoveAt(i);
+            if (there && gposing)
+                TryAttach(index, address, "name it was given");
         }
         for (var i = actors.Count - 1; i >= 0; i--)
         {
@@ -153,6 +165,7 @@ internal sealed unsafe class ActorTracker : IDisposable
     /// <summary>Drops every actor, as when GPose ends.</summary>
     public void Clear(string reason)
     {
+        nameless.Clear();
         for (var i = actors.Count - 1; i >= 0; i--)
             Remove(i, reason);
     }
@@ -171,8 +184,14 @@ internal sealed unsafe class ActorTracker : IDisposable
         var reference = objects[index];
         if (reference == null || reference.Address != address)
             return;
-        if (!GPoseIndices.ShouldTrack(index, gameObject->IsCharacter(), reference.ObjectKind == ObjectKind.Ornament, reference.ObjectKind == ObjectKind.Pc))
+        bool Tracks(bool named) => GPoseIndices.ShouldTrack(index, ((GameObject*)address)->IsCharacter(), reference.ObjectKind == ObjectKind.Ornament,
+            reference.ObjectKind == ObjectKind.Pc, named, reference.ObjectKind is ObjectKind.Mount or ObjectKind.Companion);
+        if (!Tracks(Named(gameObject)))
+        {
+            if (Tracks(true) && !nameless.Contains((index, address)))
+                nameless.Add((index, address));
             return;
+        }
         var kind = reference.ObjectKind.ToString();
         var actor = new ActorPose(index, address, reference.Name.TextValue, kind, source);
         var at = actors.FindIndex(other => other.ObjectIndex > index);
@@ -185,6 +204,8 @@ internal sealed unsafe class ActorTracker : IDisposable
             log.Information($"GPose indices that have held actors: {SeenIndicesText} (tracked range {GPoseIndices.RangeText}).");
         }
     }
+
+    private static bool Named(GameObject* gameObject) => gameObject->Name[0] != 0;
 
     private void Remove(int position, string reason)
     {

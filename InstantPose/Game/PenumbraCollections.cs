@@ -19,7 +19,8 @@ namespace InstantPose.Game;
 /// mod serves only new paths under <see cref="StudioPaths.Prefix"/> (never a game file), lives in Penumbra's memory only, and is removed when
 /// the set is removed and on unload (<see cref="RemoveTemporaryMod"/>). Framework thread only.
 /// </summary>
-internal sealed class PenumbraCollections(IDalamudPluginInterface pi, IPluginLog log) : ISpawnCollections, ISpawnTemporaryCollections
+/// <param name="tracked">Whether the object at an index is a tracked actor: only those are asked for their resources (<see cref="ResourcePaths"/>).</param>
+internal sealed class PenumbraCollections(IDalamudPluginInterface pi, IPluginLog log, Func<int, bool> tracked) : ISpawnCollections, ISpawnTemporaryCollections
 {
     private const int BreakingVersion = 5;
 
@@ -235,10 +236,13 @@ internal sealed class PenumbraCollections(IDalamudPluginInterface pi, IPluginLog
     /// <summary>
     /// The resources the actor at <paramref name="objectIndex"/> has loaded, each file (a disk path for a mod's redirect, else a game path) with
     /// the game paths it was loaded under (<c>GetGameObjectResourcePaths</c>), for the body surface to tell which race a mod's model was made
-    /// for, as Instant Edit's look picker does. Null without Penumbra or when it can't be read.
+    /// for, as Instant Edit's look picker does. Null without Penumbra, when it can't be read, and for an object that isn't a tracked actor:
+    /// Penumbra fails on other plugins' nameless ones.
     /// </summary>
     public IReadOnlyDictionary<string, HashSet<string>>? ResourcePaths(ushort objectIndex)
     {
+        if (!tracked(objectIndex))
+            return null;
         try { return (resourcePaths ??= new GetGameObjectResourcePaths(pi)).Invoke(objectIndex) is [{ } paths, ..] ? paths : null; }
         catch (IpcNotReadyError) { return null; }
         catch (Exception e)
