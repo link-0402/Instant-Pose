@@ -184,15 +184,15 @@ internal sealed class SceneLoading : ISceneLoadGame, IDisposable
         // A drag or a group that doesn't yield finishes first; an import's preview yields to this, as to any tool.
         if (session.Gestures.Active != null || session.Gestures.Group is { Yields: false })
             return (true, null);
-        var keys = Keys(actor, SkeletonSlot.Body);
+        var keys = ImportPreview.Keys(actor, SkeletonSlot.Body);
         if (keys.Count == 0)
             return (false, "it has no skeleton to pose");
         ImportPlan? plan = null;
         if (scene.Pose is { } pose)
         {
             plan = ImportChoice.Plan(ImportSource.Of(pose, "Scene"), options with { EveryPositionOf = scene.Every }, actor.Body.Model, [], editor.Filter.Categories,
-                slot => LiveSlot(actor, slot), session.Models.SetPositionHook.State == HookState.Installed);
-            keys.AddRange(plan.Slots.SelectMany(slot => Keys(actor, slot)));
+                slot => ImportPreview.LiveSlot(actor, slot), session.Models.SetPositionHook.State == HookState.Installed);
+            keys.AddRange(plan.Slots.SelectMany(slot => ImportPreview.Keys(actor, slot)));
         }
         if (keys.Any(key => session.Captures.Latest(key) == null) || !session.Gestures.BeginGroup(keys))
             return (true, null);
@@ -345,20 +345,6 @@ internal sealed class SceneLoading : ISceneLoadGame, IDisposable
     private unsafe bool Adult(ActorId id) => Actor(id) is { } actor && AnimationPlayer.SlappyPairs(session.Tracker.Validate(actor));
 
     private ActorPose? Actor(ActorId id) => Tracked(id) ? session.Tracker.Find(id.ObjectIndex) : null;
-
-    /// <summary>The partials of the slot a pose goes on: every one with bones, a rest pose and parents before their children (the import's).</summary>
-    private static List<PartialKey> Keys(ActorPose actor, SkeletonSlot slot)
-    {
-        var keys = new List<PartialKey>();
-        foreach (var partial in actor.Slots[(int)slot].Model.Partials)
-            if (partial is { Bones.Length: > 0, Description: not null } && OffsetConverter.Fits(partial))
-                keys.Add(new PartialKey(actor.ObjectIndex, slot, partial.Index));
-        return keys;
-    }
-
-    /// <summary>The slot's skeleton when the actor has something out there with bones, else null (the import's).</summary>
-    private static Skeleton? LiveSlot(ActorPose actor, SkeletonSlot slot) =>
-        actor.Slots[(int)slot] is { DrawObject: not 0 } live && live.Model.Partials.Any(partial => partial is { Bones.Length: > 0 }) ? live.Model : null;
 
     /// <summary>
     /// One MCDF file read and extracted on a task; on the framework thread put on our spawn through <see cref="ActorLinks.ApplyMcdf"/>, which

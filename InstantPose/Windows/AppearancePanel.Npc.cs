@@ -90,20 +90,9 @@ internal sealed partial class AppearancePanel
         var size = new Vector2(ImGui.GetTextLineHeight());
         if (ImGui.BeginChild("##appearance-npc-list", new Vector2(0, MathF.Max(ImGui.GetContentRegionAvail().Y - ImGui.GetFrameHeightWithSpacing() * 2, 160 * scale)), true))
         {
-            var clipper = ImGui.ImGuiListClipper();
-            try
-            {
-                clipper.Begin(npcFound.Length, -1);
-                while (clipper.Step())
-                    for (var i = clipper.DisplayStart; i < clipper.DisplayEnd; i++)
-                        if (NpcRow(npcFound[i], i, size))
-                            npcPicked = npcFound[i];
-                clipper.End();
-            }
-            finally
-            {
-                clipper.Destroy();
-            }
+            foreach (var i in UiHelpers.RowsInView(npcFound.Length))
+                if (NpcRow(npcFound[i], i, size))
+                    npcPicked = npcFound[i];
         }
         ImGui.EndChild();
 
@@ -139,8 +128,8 @@ internal sealed partial class AppearancePanel
         return clicked;
     }
 
-    /// <summary>The parts an NPC's look has, for the tooltips.</summary>
-    private static string NpcHas(NpcLook look) => string.Join(", ", new[]
+    /// <summary>The parts an NPC's look has, for the tooltips here and in the scene's NPC picker.</summary>
+    internal static string NpcHas(NpcLook look) => string.Join(", ", new[]
     {
         "model",
         look.Customize != null ? "customize" : null,

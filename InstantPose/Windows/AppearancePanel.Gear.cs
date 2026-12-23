@@ -333,23 +333,12 @@ internal sealed partial class AppearancePanel
         {
             if (ImGui.BeginChild("##appearance-item-list", new Vector2(360 * scale, 320 * scale)))
             {
-                var clipper = ImGui.ImGuiListClipper();
-                try
-                {
-                    clipper.Begin(found.Length, -1);
-                    while (clipper.Step())
-                        for (var i = clipper.DisplayStart; i < clipper.DisplayEnd; i++)
-                            if (ItemRow(found[i], i, weapon, now, size) && drawn != null)
-                            {
-                                WriteGear(session, index, GearEdit.WithModel(drawn, listSlot, found[i].Model));
-                                ImGui.CloseCurrentPopup();
-                            }
-                    clipper.End();
-                }
-                finally
-                {
-                    clipper.Destroy();
-                }
+                foreach (var i in UiHelpers.RowsInView(found.Length))
+                    if (ItemRow(found[i], i, weapon, now, size) && drawn != null)
+                    {
+                        WriteGear(session, index, GearEdit.WithModel(drawn, listSlot, found[i].Model));
+                        ImGui.CloseCurrentPopup();
+                    }
             }
             ImGui.EndChild();
         }

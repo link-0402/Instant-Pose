@@ -232,21 +232,7 @@ internal sealed partial class PosingOverlay
         // A light kept pointed at an actor takes its turn from where it is, so the gizmo has no rings.
         var operation = panel.KeepsPointed(light.Pick) ? ImGuizmoOperation.Translate : ImGuizmoOperation.Translate | ImGuizmoOperation.Rotate;
 
-        ImGuizmo.SetID(LightGizmoId);
-        ImGuizmo.BeginFrame();
-        ImGuizmo.SetDrawlist();
-        ImGuizmo.SetRect(viewport.Pos.X, viewport.Pos.Y, viewport.Size.X, viewport.Size.Y);
-        ImGuizmo.SetOrthographic(PoseGizmo.IsOrtho(projection));
-        ImGuizmo.AllowAxisFlip(editor.AllowAxisFlip);
-        ImGuizmo.Enable(free);
-        var moved = snap is { } steps
-            ? ImGuizmo.Manipulate(ref view, ref projection, operation, ImGuizmoMode.World, ref matrix, ref steps.X)
-            : ImGuizmo.Manipulate(ref view, ref projection, operation, ImGuizmoMode.World, ref matrix);
-        var dragging = ImGuizmo.IsUsing();
-        var over = ImGuizmo.IsOver();
-        ImGuizmo.Enable(true);
-        ImGuizmo.AllowAxisFlip(true);
-        ImGuizmo.SetID(NoGizmoId);
+        var moved = Manipulate(LightGizmoId, viewport, ref view, ref projection, operation, ImGuizmoMode.World, free, snap, ref matrix, out var dragging, out var over);
         lightGizmoOver = over;
 
         // The game must not turn its camera with the drag.

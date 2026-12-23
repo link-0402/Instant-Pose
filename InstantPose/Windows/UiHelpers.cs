@@ -2,6 +2,7 @@ using System.Numerics;
 using Dalamud.Bindings.ImGui;
 using Dalamud.Game.ClientState.Keys;
 using Dalamud.Interface;
+using InstantPose.Posing;
 using LinkUi;
 
 namespace InstantPose.Windows;
@@ -82,6 +83,70 @@ internal static class UiHelpers
             ImGui.CloseCurrentPopup();
         ImGui.EndPopup();
         return confirmed;
+    }
+
+    /// <summary>
+    /// The popup <paramref name="id"/> as a rename: the name being typed, the present one (<paramref name="name"/>) as its hint, and Rename; Enter
+    /// renames too. Open it as a <see cref="ConfirmPopup"/>. True on the frame the rename was asked for, the popup closed.
+    /// </summary>
+    public static bool RenamePopup(string id, string name, ref string text, int maxLength, Action closeOnEscape)
+    {
+        if (!ImGui.BeginPopup(id))
+            return false;
+        closeOnEscape();
+        if (ImGui.IsWindowAppearing())
+            ImGui.SetKeyboardFocusHere();
+        ImGui.SetNextItemWidth(200 * Theme.Current.Metrics.Scale);
+        var done = ImGui.InputTextWithHint($"##{id}-text", name, ref text, maxLength, ImGuiInputTextFlags.EnterReturnsTrue);
+        if (ImGui.Button($"Rename##{id}-apply") || done)
+        {
+            done = true;
+            ImGui.CloseCurrentPopup();
+        }
+        ImGui.EndPopup();
+        return done;
+    }
+
+    /// <summary>
+    /// The rows of a long list in view, by index, under a list clipper: only those are drawn. <paramref name="height"/> is a row's, or -1 for the
+    /// first row's as drawn.
+    /// </summary>
+    public static IEnumerable<int> RowsInView(int count, float height = -1)
+    {
+        var clipper = ImGui.ImGuiListClipper();
+        try
+        {
+            clipper.Begin(count, height);
+            while (clipper.Step())
+                for (var i = clipper.DisplayStart; i < clipper.DisplayEnd; i++)
+                    yield return i;
+            clipper.End();
+        }
+        finally
+        {
+            clipper.Destroy();
+        }
+    }
+
+    /// <summary>The picture picked as a thumbnail in Base64, or null with why it was refused: not a PNG or JPEG, too large or unreadable.</summary>
+    public static string? ReadThumbnail(string path, out string? problem)
+    {
+        try
+        {
+            if (new FileInfo(path).Length > PoseFiles.MaximumImageBytes)
+            {
+                problem = $"The image is larger than {PoseFiles.MaximumImageBytes / (1024 * 1024)} MB.";
+                return null;
+            }
+            var bytes = File.ReadAllBytes(path);
+            problem = PoseFiles.ImageProblem(bytes);
+            return problem == null ? Convert.ToBase64String(bytes) : null;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            problem = $"Couldn't read the image: {e.Message}";
+            return null;
+        }
     }
 
     /// <summary>

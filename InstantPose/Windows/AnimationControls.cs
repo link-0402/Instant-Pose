@@ -122,26 +122,15 @@ internal sealed class AnimationControls(string noTargets, bool oneSpeed = false)
             Ui.Muted(text.Length > 0 ? "No matching animations." : "No animations.");
             return;
         }
-        var clipper = ImGui.ImGuiListClipper();
-        try
+        foreach (var i in UiHelpers.RowsInView(shown.Length))
         {
-            clipper.Begin(shown.Length, -1);
-            while (clipper.Step())
-                for (var i = clipper.DisplayStart; i < clipper.DisplayEnd; i++)
-                {
-                    var item = shown[i];
-                    ImGui.PushID(i);
-                    if (ImGui.Selectable(item.Name))
-                        playProblem = Play(session, targets, item);
-                    if (ImGui.IsItemHovered())
-                        ImGui.SetTooltip($"{AnimationLibrary.GroupName(item.Group)} · {item.Detail} · {(item.Loop ? "loops" : "plays once")}");
-                    ImGui.PopID();
-                }
-            clipper.End();
-        }
-        finally
-        {
-            clipper.Destroy();
+            var item = shown[i];
+            ImGui.PushID(i);
+            if (ImGui.Selectable(item.Name))
+                playProblem = Play(session, targets, item);
+            if (ImGui.IsItemHovered())
+                ImGui.SetTooltip($"{AnimationLibrary.GroupName(item.Group)} · {item.Detail} · {(item.Loop ? "loops" : "plays once")}");
+            ImGui.PopID();
         }
     }
 

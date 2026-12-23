@@ -394,22 +394,9 @@ internal sealed unsafe class SceneSaver(PoseSession session, ImportPreview impor
     /// <summary>Reads the picked picture; refused when it isn't a PNG or JPEG or is too large.</summary>
     private void Pick(string path)
     {
-        try
-        {
-            if (new FileInfo(path).Length > PoseFiles.MaximumImageBytes)
-            {
-                Problem = $"The image is larger than {PoseFiles.MaximumImageBytes / (1024 * 1024)} MB.";
-                return;
-            }
-            var bytes = File.ReadAllBytes(path);
-            Problem = PoseFiles.ImageProblem(bytes);
-            if (Problem == null)
-                (image, imageName) = (Convert.ToBase64String(bytes), Path.GetFileName(path));
-        }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-        {
-            Problem = $"Couldn't read the image: {e.Message}";
-        }
+        if (UiHelpers.ReadThumbnail(path, out var refused) is { } read)
+            (image, imageName) = (read, Path.GetFileName(path));
+        Problem = refused;
     }
 
     public void Dispose() => Stop();
@@ -473,17 +460,6 @@ internal sealed unsafe class SceneSaver(PoseSession session, ImportPreview impor
             return session.Looks.Read(objectIndex);
         }
 
-        public long? FileSize(string path)
-        {
-            try
-            {
-                var file = new FileInfo(path);
-                return file.Exists ? file.Length : null;
-            }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
-            {
-                return null;
-            }
-        }
+        public long? FileSize(string path) => SceneLoading.SizeOf(path);
     }
 }

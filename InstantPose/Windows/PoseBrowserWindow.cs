@@ -949,25 +949,14 @@ internal sealed partial class PoseBrowserWindow : ToolWindow, IDisposable
         var rows = (entries.Count + columns - 1) / columns;
         // A tile drawn may change the list (a favourite taken out): the rows drawn work on this frame's.
         var shown = entries;
-        var clipper = ImGui.ImGuiListClipper();
-        try
-        {
-            clipper.Begin(rows, tile.Y + spacing.Y);
-            while (clipper.Step())
-                for (var row = clipper.DisplayStart; row < clipper.DisplayEnd; row++)
-                    for (var column = 0; column < columns && row * columns + column < shown.Count; column++)
-                    {
-                        if (column > 0)
-                            ImGui.SameLine();
-                        var index = row * columns + column;
-                        DrawTile(shown[index], index, tile, blocked);
-                    }
-            clipper.End();
-        }
-        finally
-        {
-            clipper.Destroy();
-        }
+        foreach (var row in UiHelpers.RowsInView(rows, tile.Y + spacing.Y))
+            for (var column = 0; column < columns && row * columns + column < shown.Count; column++)
+            {
+                if (column > 0)
+                    ImGui.SameLine();
+                var index = row * columns + column;
+                DrawTile(shown[index], index, tile, blocked);
+            }
     }
 
     /// <summary>A folder or pose: its picture or an icon, a pose's heart, and its name in up to two lines.</summary>

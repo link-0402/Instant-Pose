@@ -283,20 +283,8 @@ internal sealed class WorldPanel(ITextureProvider textures, IDataManager data, A
                 presetRenameText = preset.Name;
                 ImGui.OpenPopup("rename-world-preset");
             }
-            if (presetRenaming == preset.Name && ImGui.BeginPopup("rename-world-preset"))
-            {
-                closeOnEscape();
-                if (ImGui.IsWindowAppearing())
-                    ImGui.SetKeyboardFocusHere();
-                ImGui.SetNextItemWidth(200 * Theme.Current.Metrics.Scale);
-                var done = ImGui.InputTextWithHint("##rename-world-preset-text", preset.Name, ref presetRenameText, EnvironmentPresetStore.MaxName, ImGuiInputTextFlags.EnterReturnsTrue);
-                if (ImGui.Button("Rename##rename-world-preset-apply") || done)
-                {
-                    problem = store.Rename(preset.Name, presetRenameText);
-                    ImGui.CloseCurrentPopup();
-                }
-                ImGui.EndPopup();
-            }
+            if (presetRenaming == preset.Name && UiHelpers.RenamePopup("rename-world-preset", preset.Name, ref presetRenameText, EnvironmentPresetStore.MaxName, closeOnEscape))
+                problem = store.Rename(preset.Name, presetRenameText);
             ImGui.SameLine();
             if (Ui.IconButton("delete", FontAwesomeIcon.Trash, "Delete", danger: true))
                 ImGui.OpenPopup("delete-world-preset");
@@ -539,8 +527,6 @@ internal sealed class WorldPanel(ITextureProvider textures, IDataManager data, A
         }
         Ui.Tooltip(held ?? "Add a spot light at each lit softbox and lamp in the set. They belong to the set and aren't saved with the scene.");
     }
-
-    private static string AsInGroupLabel => AsInTheSet;
 
     /// <summary>A variant group's combo: "As in the set" (each piece's own variant) or one of its options for every piece it holds; <paramref name="held"/> its tooltip while greyed.</summary>
     private void DrawStudioGroup(StudioSets studio, StudioGroup group, string? held)
