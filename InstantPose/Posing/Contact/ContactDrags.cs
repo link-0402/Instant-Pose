@@ -4,7 +4,7 @@ namespace InstantPose.Posing.Contact;
 internal static class ContactDrags
 {
     /// <summary>The status line after a release that couldn't settle.</summary>
-    public const string OutOfReach = "Out of reach. The hand stays where you dragged it.";
+    public const string OutOfReach = "Out of reach. The hand stays as near as it can to where you let go.";
 
     /// <summary>
     /// Contact for the drag <paramref name="drag"/> of <paramref name="primary"/> on <paramref name="skeleton"/>: null unless it is a hand whose limb
