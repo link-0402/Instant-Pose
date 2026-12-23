@@ -636,7 +636,8 @@ internal unsafe struct D3D11StateBackup
     private const int MaxRtvs = 8;
     private const int MaxViewports = 16;
     private const int MaxClassInstances = 16;
-    private const int SavedSrvs = 6;
+    // The passes bind up to ten and clear them after.
+    private const int SavedSrvs = 16;
     private const int SavedSamplers = 2;
     private const int SavedCbs = 2;
     private const int SavedVsSlots = 2;

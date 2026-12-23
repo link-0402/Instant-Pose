@@ -57,7 +57,7 @@ internal static unsafe class BokehDofGpuScenarios
                 };
 
                 var dofParams = DofMath.Build(
-                    dofSettings, W, H, 0.1f, 1000f, Vector2.One, hasDepth: true, reversedZ: true, isOrtho: false, camera: (view, proj), resolvedFocusMeters: 3.0f);
+                    dofSettings, new EffectView(W, H, 0.1f, 1000f, Vector2.One, hasDepth: true, reversedZ: true, isOrtho: false, camera: (view, proj)), resolvedFocusMeters: 3.0f);
 
                 var frame = new PostFxFrameData
                 {
@@ -89,7 +89,7 @@ internal static unsafe class BokehDofGpuScenarios
                 colorTex = CreateColorTexture(device, W, H, inputColor);
                 var peakParams = DofMath.Build(
                     dofSettings with { DebugView = DofDebugView.FocusPeaking },
-                    W, H, 0.1f, 1000f, Vector2.One, hasDepth: true, reversedZ: true, isOrtho: false, camera: (view, proj), resolvedFocusMeters: 3.0f);
+                    new EffectView(W, H, 0.1f, 1000f, Vector2.One, hasDepth: true, reversedZ: true, isOrtho: false, camera: (view, proj)), resolvedFocusMeters: 3.0f);
                 Assertions.Check(pipeline.Render(context, colorTex, depthTex, frame with { Dof = peakParams }), "DoF WARP FocusPeaking renders");
                 var peakOut = ReadBack(context, colorTex, staging, W, H);
                 var focalCyan = MaxCyanExcess(peakOut, W, 80, 112, 32, 96);
@@ -103,7 +103,7 @@ internal static unsafe class BokehDofGpuScenarios
                 colorTex = CreateColorTexture(device, W, H, inputColor);
                 depthTex = CreateDepthTexture(device, W, H, MakeThreeBandDepth(W, H, 0.67f, 0.67f));
                 var dlssParams = DofMath.Build(
-                    dofSettings, W, H, 0.1f, 1000f, new Vector2(0.67f, 0.67f), hasDepth: true, reversedZ: true, isOrtho: false, camera: (view, proj), resolvedFocusMeters: 3.0f);
+                    dofSettings, new EffectView(W, H, 0.1f, 1000f, new Vector2(0.67f, 0.67f), hasDepth: true, reversedZ: true, isOrtho: false, camera: (view, proj)), resolvedFocusMeters: 3.0f);
                 Assertions.Check(pipeline.Render(context, colorTex, depthTex, frame with { DepthScale = new Vector2(0.67f, 0.67f), Dof = dlssParams }),
                     "DoF WARP DLSS 0.67x sub-rect render succeeds");
                 var dlssOut = ReadBack(context, colorTex, staging, W, H);
@@ -140,7 +140,7 @@ internal static unsafe class BokehDofGpuScenarios
                 depthTex = CreateDepthTexture(device, W2, H2, MakeThreeBandDepth(W2, H2, 1f, 1f));
                 staging = CreateStagingTexture(device, W2, H2);
                 var resizeDof = DofMath.Build(
-                    dofSettings, W2, H2, 0.1f, 1000f, Vector2.One, hasDepth: true, reversedZ: true, isOrtho: false, camera: (view, proj), resolvedFocusMeters: 3.0f);
+                    dofSettings, new EffectView(W2, H2, 0.1f, 1000f, Vector2.One, hasDepth: true, reversedZ: true, isOrtho: false, camera: (view, proj)), resolvedFocusMeters: 3.0f);
                 Assertions.Check(pipeline.Render(context, colorTex, depthTex, frame with { Width = W2, Height = H2, DepthScale = Vector2.One, Dof = resizeDof }) &&
                                  pipeline.Width == W2 && pipeline.Height == H2,
                     "DoF WARP resize recreates 160x90 targets cleanly");

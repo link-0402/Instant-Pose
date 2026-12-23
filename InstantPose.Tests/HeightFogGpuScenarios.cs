@@ -59,7 +59,7 @@ internal static unsafe class HeightFogGpuScenarios
                         FogColor = new Vector3(0.85f, 0.90f, 0.98f),
                         NoiseAmount = 0f,
                     },
-                    0.1f, 1000f, Vector2.One, hasDepth: true, reversedZ: true, isOrtho: false, camera: (view, proj), timeSeconds: 0f);
+                    new EffectView(W, H, 0.1f, 1000f, Vector2.One, hasDepth: true, reversedZ: true, isOrtho: false, camera: (view, proj)), timeSeconds: 0f);
 
                 var frame = new PostFxFrameData
                 {
@@ -95,7 +95,7 @@ internal static unsafe class HeightFogGpuScenarios
                         NoiseAmount = 0f,
                         DebugView = HeightFogDebugView.FogOnly,
                     },
-                    0.1f, 1000f, Vector2.One, true, true, false, (view, proj), 0f, lights);
+                    new EffectView(W, H, 0.1f, 1000f, Vector2.One, true, true, false, (view, proj)), 0f, lights);
 
                 Assertions.Check(pipeline.Render(context, colorTex, depthTex, frame with { HeightFog = litFog }), "HeightFog WARP light scatter renders");
                 var outLit = ReadBack(context, colorTex, staging, W, H);
@@ -110,7 +110,7 @@ internal static unsafe class HeightFogGpuScenarios
                 depthTex = CreateDepthTexture(device, W, H, MakeSkyAndGroundDepth(W, H, 0.67f, 0.67f));
                 var dlssFog = HeightFogMath.Build(
                     HeightFogSettings.Default with { Enabled = true, Density = 0.03f, HeightDensity = 0.04f, FloorY = -1.0f, FarFogCap = 80f, MaxOpacity = 0.95f, NoiseAmount = 0f },
-                    0.1f, 1000f, new Vector2(0.67f, 0.67f), true, true, false, (view, proj), 0f);
+                    new EffectView(W, H, 0.1f, 1000f, new Vector2(0.67f, 0.67f), true, true, false, (view, proj)), 0f);
                 Assertions.Check(pipeline.Render(context, colorTex, depthTex, frame with { DepthScale = new Vector2(0.67f, 0.67f), HeightFog = dlssFog }),
                     "HeightFog WARP DLSS 0.67x renders");
                 var outDlss = ReadBack(context, colorTex, staging, W, H);

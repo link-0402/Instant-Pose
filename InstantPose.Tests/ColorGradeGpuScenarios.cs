@@ -118,9 +118,9 @@ internal static unsafe class ColorGradeGpuScenarios
                 D3D11Interop.SafeRelease(ref colorTex);
                 colorTex = CreateColorTexture(device, W, H, testImg);
                 var proj = new Matrix4x4 { M11 = 4.72f, M22 = 7.08f, M33 = 0f, M34 = -1f, M43 = 0.1f };
-                var bdParams = BackdropMath.Build(BackdropSettings.Default with { Enabled = true, CutoffMeters = 6f }, W, H, 0.1f, 1000f, Vector2.One, true, true, Matrix4x4.Identity);
+                var bdParams = BackdropMath.Build(BackdropSettings.Default with { Enabled = true, CutoffMeters = 6f }, new EffectView(W, H, 0.1f, 1000f, Vector2.One, true, true, false, (Matrix4x4.Identity, Matrix4x4.Identity)));
                 var grParams = GodRayMath.Build(GodRaySettings.Default with { Enabled = true, Intensity = 1.0f, UseJitter = false }, W, H, 0.1f, Vector2.One, true, true, null, null);
-                var dofParams = DofMath.Build(DofSettings.Default with { Enabled = true, FocusMode = DofFocusMode.Manual, ManualDistance = 2f }, W, H, 0.1f, 1000f, Vector2.One, true, true, false, (Matrix4x4.Identity, proj), 2f);
+                var dofParams = DofMath.Build(DofSettings.Default with { Enabled = true, FocusMode = DofFocusMode.Manual, ManualDistance = 2f }, new EffectView(W, H, 0.1f, 1000f, Vector2.One, true, true, false, (Matrix4x4.Identity, proj)), 2f);
                 var chainFrame = baseFrame with
                 {
                     BackdropActive = true, Backdrop = bdParams,

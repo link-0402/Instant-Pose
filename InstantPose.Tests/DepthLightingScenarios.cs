@@ -66,8 +66,8 @@ internal static class DepthLightingScenarios
         var light = new FogLightInput(new Vector3(5f, 2f, -3f), new Vector3(1f, 0.5f, 0.2f), 4f, 10f);
         var built = DepthLightingMath.Build(
             DepthLightingSettings.Default with { Enabled = true, RimEnabled = true, RimLinkBrightestLight = true },
-            1920, 1080, 0.1f, 1000f, Vector2.One, true, true, false,
-            (Matrix4x4.Identity, Matrix4x4.Identity), light);
+            new EffectView(1920, 1080, 0.1f, 1000f, Vector2.One, true, true, false,
+            (Matrix4x4.Identity, Matrix4x4.Identity)), light);
 
         Assertions.Check(built.RimDirView.X > 0.5f && built.RimColorLin.X > built.RimColorLin.Z,
             $"RimDirView points toward linked light ({built.RimDirView}) and inherits warm light tint");
@@ -77,7 +77,7 @@ internal static class DepthLightingScenarios
     {
         var proj = Matrix4x4.CreatePerspectiveFieldOfView(MathF.PI / 3f, 16f / 9f, 0.1f, 1000f);
         AoFrameParams Ao(DepthLightingSettings s) =>
-            DepthLightingMath.BuildAo(s, 1920, 1080, 0.1f, 1000f, Vector2.One, true, true, false, (Matrix4x4.Identity, proj));
+            DepthLightingMath.BuildAo(s, new EffectView(1920, 1080, 0.1f, 1000f, Vector2.One, true, true, false, (Matrix4x4.Identity, proj)));
 
         var perf = Ao(DepthLightingSettings.Default with { Enabled = true, AoQuality = AoQuality.Performance });
         var quality = Ao(DepthLightingSettings.Default with { Enabled = true, AoQuality = AoQuality.Quality });

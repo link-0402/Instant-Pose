@@ -90,7 +90,7 @@ internal static unsafe class MidFrameAoGpuScenarios
                 Width = W, Height = H, NearPlane = 0.1f, FarPlane = 1000f, DepthScale = sc,
                 HasDepth = true, ReversedZ = true, View = Matrix4x4.Identity, Projection = Proj,
                 AmbientOcclusionActive = true,
-                AmbientOcclusion = DepthLightingMath.BuildAo(s, W, H, 0.1f, 1000f, sc, true, true, false, (Matrix4x4.Identity, Proj)),
+                AmbientOcclusion = DepthLightingMath.BuildAo(s, new EffectView(W, H, 0.1f, 1000f, sc, true, true, false, (Matrix4x4.Identity, Proj))),
             };
         }
 

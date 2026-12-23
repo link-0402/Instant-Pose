@@ -121,10 +121,10 @@ internal static unsafe class BloomFlareGpuScenarios
                 // 3. Full 6-pass Tier 1 chain: DepthBackdrop -> HeightFog -> GodRays -> BloomFlare -> BokehDof -> ColorGrade
                 D3D11Interop.SafeRelease(ref colorTex);
                 colorTex = CreateColorTexture(device, W, H, MakeDarkWithBrightCenter(W, H, spotRadius: 6));
-                var bd = BackdropMath.Build(BackdropSettings.Default with { Enabled = true, CutoffMeters = 6f }, W, H, 0.1f, 1000f, Vector2.One, true, true, view);
-                var fog = HeightFogMath.Build(HeightFogSettings.Default with { Enabled = true, NoiseAmount = 0f }, 0.1f, 1000f, Vector2.One, true, true, false, (view, proj), 0f, lightAt10m);
+                var bd = BackdropMath.Build(BackdropSettings.Default with { Enabled = true, CutoffMeters = 6f }, new EffectView(W, H, 0.1f, 1000f, Vector2.One, true, true, false, (view, Matrix4x4.Identity)));
+                var fog = HeightFogMath.Build(HeightFogSettings.Default with { Enabled = true, NoiseAmount = 0f }, new EffectView(W, H, 0.1f, 1000f, Vector2.One, true, true, false, (view, proj)), 0f, lightAt10m);
                 var gr = GodRayMath.Build(GodRaySettings.Default with { Enabled = true, UseJitter = false }, W, H, 0.1f, Vector2.One, true, true, (view, proj), null);
-                var dof = DofMath.Build(DofSettings.Default with { Enabled = true, FocusMode = DofFocusMode.Manual, ManualDistance = 2f }, W, H, 0.1f, 1000f, Vector2.One, true, true, false, (view, proj), 2f);
+                var dof = DofMath.Build(DofSettings.Default with { Enabled = true, FocusMode = DofFocusMode.Manual, ManualDistance = 2f }, new EffectView(W, H, 0.1f, 1000f, Vector2.One, true, true, false, (view, proj)), 2f);
                 var grade = ColorGradeMath.Build(ColorGradeSettings.Default with { Enabled = true, ExposureEv = 0.15f, VignetteAmount = 0.25f }, W, H, 0f);
 
                 var allSixFrame = baseFrame with

@@ -67,8 +67,8 @@ internal static unsafe class DropShadowGpuScenarios
             var proj = Matrix4x4.CreatePerspectiveFieldOfView(MathF.PI / 3f, (float)W / H, Near, Far);
             var view = Matrix4x4.CreateLookAt(Vector3.Zero, -Vector3.UnitZ, Vector3.UnitY);
             var camera = (view, proj);
-            var basis = HeightFogMath.Build(HeightFogSettings.Default with { Enabled = true }, Near, Far, Vector2.One,
-                hasDepth: true, reversedZ: true, isOrtho: false, camera: camera, timeSeconds: 0f);
+            var basis = HeightFogMath.Build(HeightFogSettings.Default with { Enabled = true }, new EffectView(W, H, Near, Far, Vector2.One,
+                hasDepth: true, reversedZ: true, isOrtho: false, camera: camera), timeSeconds: 0f);
             var a = HeightFogMath.ReconstructWorldPos(new Vector2(Block.X, Block.Y), BlockDepth, basis);
             var b = HeightFogMath.ReconstructWorldPos(new Vector2(Block.Z, Block.W), BlockDepth, basis);
             var grow = new Vector3(0.05f, 0.05f, 0.3f);
@@ -194,8 +194,8 @@ internal static unsafe class DropShadowGpuScenarios
             var camera = (view, proj);
 
             // The subject's box from Height Fog's own reconstruction of the block's corners, so a failure points at the shader.
-            var basis = HeightFogMath.Build(HeightFogSettings.Default with { Enabled = true }, Near, Far, Vector2.One,
-                hasDepth: true, reversedZ: true, isOrtho: false, camera: camera, timeSeconds: 0f);
+            var basis = HeightFogMath.Build(HeightFogSettings.Default with { Enabled = true }, new EffectView(W, H, Near, Far, Vector2.One,
+                hasDepth: true, reversedZ: true, isOrtho: false, camera: camera), timeSeconds: 0f);
             var a = HeightFogMath.ReconstructWorldPos(new Vector2(Subject.X, Subject.Y), SubjectDepth, basis);
             var b = HeightFogMath.ReconstructWorldPos(new Vector2(Subject.Z, Subject.W), SubjectDepth, basis);
             var floorY = HeightFogMath.ReconstructWorldPos(new Vector2(0.42f, FloorV), SubjectDepth, basis).Y;
@@ -315,7 +315,7 @@ internal static unsafe class DropShadowGpuScenarios
             // 6. Chained after the Depth Backdrop (a solid blue behind 7 m): both run with no pipeline problem and the shadow lands on the backdrop.
             var backdrop = BackdropMath.Build(
                 BackdropSettings.Default with { Enabled = true, Mode = BackdropMode.Solid, TopColor = new Vector3(0.2f, 0.4f, 0.8f), CutoffMeters = 7f, FeatherMeters = 0.05f },
-                W, H, Near, Far, Vector2.One, hasDepth: true, reversedZ: true, view: view);
+                new EffectView(W, H, Near, Far, Vector2.One, hasDepth: true, reversedZ: true, isOrtho: false, (view, Matrix4x4.Identity)));
             var chainFrame = Frame(built, 1f) with { BackdropActive = true, Backdrop = backdrop };
             var chain = RenderWith(chained, chainFrame, depthTex, out ok);
             var blue = Px(chain, FarWallPx);

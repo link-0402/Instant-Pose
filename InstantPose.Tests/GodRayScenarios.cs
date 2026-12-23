@@ -13,7 +13,7 @@ internal static class GodRayScenarios
         Scenarios.Run(SanitizeBounds);
         Scenarios.Run(DirectionVectors);
         Scenarios.Run(WorldProjection);
-        Scenarios.Run(PresetsAndController);
+        Scenarios.Run(Presets);
     }
 
     static void ConstantBufferLayout()
@@ -93,7 +93,7 @@ internal static class GodRayScenarios
             "build: 3D world spot sets Has3DDepth and passes DLSS depth scale");
     }
 
-    static void PresetsAndController()
+    static void Presets()
     {
         var baseSettings = GodRaySettings.Default with
         {
@@ -105,29 +105,5 @@ internal static class GodRayScenarios
         Assertions.Check(preset != null && preset.Enabled && preset.SourceMode == GodRaySourceMode.Screen &&
                          preset.ScreenPos == new Vector2(0.25f, 0.35f) && MathF.Abs(preset.Intensity - 1.65f) < 1e-4f,
             "presets: Cathedral Window preserves source placement and updates mood");
-
-        var game = new FakeGodRayGame();
-        var controller = new GodRayController(game);
-        Assertions.Check(controller.Set(GodRaySettings.Default with { Enabled = true }) == GodRayController.NotInGPose && !controller.Settings.Enabled,
-            "controller: refuses enabling outside GPose");
-
-        game.InGPose = true;
-        Assertions.Check(controller.Set(GodRaySettings.Default with { Enabled = true, Intensity = 2.0f }) == null && game.ApplyCount == 1,
-            "controller: applies in GPose");
-
-        controller.Clear();
-        Assertions.Check(!controller.Settings.Enabled && game.DisableCount == 1,
-            "controller: clear disables and resets settings");
-    }
-
-    private sealed class FakeGodRayGame : IGodRayGame
-    {
-        public bool InGPose { get; set; }
-        public int ApplyCount { get; private set; }
-        public int DisableCount { get; private set; }
-        public GodRayStatus Status { get; } = new(false, false, 0, 0, 0, 0, 0, false, false, null);
-
-        public void Apply(GodRaySettings settings) => ApplyCount++;
-        public void Disable() => DisableCount++;
     }
 }

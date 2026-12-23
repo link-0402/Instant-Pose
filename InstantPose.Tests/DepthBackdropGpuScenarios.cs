@@ -62,7 +62,7 @@ internal static unsafe class DepthBackdropGpuScenarios
                 // 1. ChromaGreen at Cutoff=6m: left half (2m) untouched, right half (20m) pure green (0,255,0)
                 var chroma = BackdropMath.Build(
                     BackdropSettings.Default with { Enabled = true, Mode = BackdropMode.ChromaGreen, CutoffMeters = 6.0f, FeatherMeters = 0.25f },
-                    W, H, 0.1f, 1000f, Vector2.One, true, true, Matrix4x4.Identity);
+                    new EffectView(W, H, 0.1f, 1000f, Vector2.One, true, true, false, (Matrix4x4.Identity, Matrix4x4.Identity)));
                 Assertions.Check(pipeline.Render(context, colorTex, depthTex, baseFrame with { Backdrop = chroma }) && pipeline.Problem == null,
                     "Backdrop WARP ChromaGreen renders cleanly");
                 var outChroma = ReadBack(context, colorTex, staging, W, H);
@@ -78,7 +78,7 @@ internal static unsafe class DepthBackdropGpuScenarios
                 colorTex = CreateColorTexture(device, W, H, uniformGray);
                 var split = BackdropMath.Build(
                     BackdropSettings.Default with { Enabled = true, Mode = BackdropMode.SplitGradeOnly, CutoffMeters = 6.0f, FeatherMeters = 0.25f, BgExposure = -2.0f, BgSaturation = 0.0f },
-                    W, H, 0.1f, 1000f, Vector2.One, true, true, Matrix4x4.Identity);
+                    new EffectView(W, H, 0.1f, 1000f, Vector2.One, true, true, false, (Matrix4x4.Identity, Matrix4x4.Identity)));
                 Assertions.Check(pipeline.Render(context, colorTex, depthTex, baseFrame with { Backdrop = split }), "Backdrop WARP SplitGradeOnly renders");
                 var outSplit = ReadBack(context, colorTex, staging, W, H);
                 var fgS = Pixel(outSplit, W, 20, 48);
@@ -91,7 +91,7 @@ internal static unsafe class DepthBackdropGpuScenarios
                 colorTex = CreateColorTexture(device, W, H, uniformGray);
                 var matte = BackdropMath.Build(
                     BackdropSettings.Default with { Enabled = true, CutoffMeters = 6.0f, FeatherMeters = 0.25f, DebugView = BackdropDebugView.MatteOnly },
-                    W, H, 0.1f, 1000f, Vector2.One, true, true, Matrix4x4.Identity);
+                    new EffectView(W, H, 0.1f, 1000f, Vector2.One, true, true, false, (Matrix4x4.Identity, Matrix4x4.Identity)));
                 Assertions.Check(pipeline.Render(context, colorTex, depthTex, baseFrame with { Backdrop = matte }), "Backdrop WARP MatteOnly renders");
                 var outMatte = ReadBack(context, colorTex, staging, W, H);
                 Assertions.Check(Pixel(outMatte, W, 20, 48).R <= 2 && Pixel(outMatte, W, 100, 48).R >= 253,
@@ -102,7 +102,7 @@ internal static unsafe class DepthBackdropGpuScenarios
                 colorTex = CreateColorTexture(device, W, H, uniformGray);
                 var customImg = BackdropMath.Build(
                     BackdropSettings.Default with { Enabled = true, Mode = BackdropMode.CustomImage, CutoffMeters = 6.0f, FeatherMeters = 0.25f, ImageFile = tmpPng },
-                    W, H, 0.1f, 1000f, Vector2.One, true, true, Matrix4x4.Identity);
+                    new EffectView(W, H, 0.1f, 1000f, Vector2.One, true, true, false, (Matrix4x4.Identity, Matrix4x4.Identity)));
                 Assertions.Check(pipeline.Render(context, colorTex, depthTex, baseFrame with { Backdrop = customImg, BackdropImagePath = tmpPng }) && pipeline.Problem == null,
                     "Backdrop WARP CustomImage WIC upload & composite succeeds");
                 var outImg = ReadBack(context, colorTex, staging, W, H);
@@ -118,7 +118,7 @@ internal static unsafe class DepthBackdropGpuScenarios
                 depthTex = CreateDepthTexture(device, W, H, MakeTwoBandDepth(W, H, 0.67f, 0.67f));
                 var dlssChroma = BackdropMath.Build(
                     BackdropSettings.Default with { Enabled = true, Mode = BackdropMode.ChromaGreen, CutoffMeters = 6.0f, FeatherMeters = 0.25f },
-                    W, H, 0.1f, 1000f, new Vector2(0.67f, 0.67f), true, true, Matrix4x4.Identity);
+                    new EffectView(W, H, 0.1f, 1000f, new Vector2(0.67f, 0.67f), true, true, false, (Matrix4x4.Identity, Matrix4x4.Identity)));
                 Assertions.Check(pipeline.Render(context, colorTex, depthTex, baseFrame with { DepthScale = new Vector2(0.67f, 0.67f), Backdrop = dlssChroma }),
                     "Backdrop WARP DLSS 0.67x renders");
                 var outDlss = ReadBack(context, colorTex, staging, W, H);

@@ -248,53 +248,16 @@ internal static class ParticleMath
 
     public static ParticleFrameParams Build(
         ParticleSettings settings,
-        uint width,
-        uint height,
-        float nearPlane,
-        float farPlane,
-        Vector2 depthScale,
-        bool hasDepth,
-        bool reversedZ,
-        (Matrix4x4 View, Matrix4x4 Projection)? camera,
+        in EffectView view,
         Vector3? actorAnchorWorld,
         float elapsedSeconds,
         bool hasSprite = false)
     {
         var s = settings.Sanitize();
-        var w = Math.Max(1u, width);
-        var h = Math.Max(1u, height);
-        var safeNear = float.IsFinite(nearPlane) && nearPlane > 1e-4f ? nearPlane : 0.1f;
-        var safeFar = float.IsFinite(farPlane) && farPlane > safeNear ? farPlane : 1000f;
-        var dScale = new Vector2(
-            float.IsFinite(depthScale.X) && depthScale.X > 0.01f ? Math.Clamp(depthScale.X, 0.05f, 1f) : 1f,
-            float.IsFinite(depthScale.Y) && depthScale.Y > 0.01f ? Math.Clamp(depthScale.Y, 0.05f, 1f) : 1f);
-
-        var camPos = Vector3.Zero;
-        var camRight = Vector3.UnitX;
-        var camUp = Vector3.UnitY;
-        var camForward = -Vector3.UnitZ;
-        var projM11 = 1.732f;
-        var projM22 = 1.732f * ((float)w / h);
-
-        if (camera is { View: var v, Projection: var proj })
-        {
-            if (Matrix4x4.Invert(v, out var invV))
-            {
-                camPos = invV.Translation;
-                camRight = SafeNorm(new Vector3(invV.M11, invV.M12, invV.M13), Vector3.UnitX);
-                camUp = SafeNorm(new Vector3(invV.M21, invV.M22, invV.M23), Vector3.UnitY);
-                camForward = SafeNorm(new Vector3(-invV.M31, -invV.M32, -invV.M33), -Vector3.UnitZ);
-            }
-            if (float.IsFinite(proj.M11) && MathF.Abs(proj.M11) > 1e-4f)
-                projM11 = proj.M11;
-            if (float.IsFinite(proj.M22) && MathF.Abs(proj.M22) > 1e-4f)
-                projM22 = proj.M22;
-        }
-
         var anchor = s.Anchor == ParticleAnchor.SelectedActor && actorAnchorWorld is { } aw &&
                      float.IsFinite(aw.X) && float.IsFinite(aw.Y) && float.IsFinite(aw.Z)
             ? aw
-            : camPos + camForward * 3.5f;
+            : view.CamPos + view.CamForward * 3.5f;
 
         var wind = s.Style switch
         {
@@ -307,42 +270,37 @@ internal static class ParticleMath
             _ => new Vector3(0.1f, 0.05f, 0.1f),
         };
 
-        static Vector3 SrgbToLin(Vector3 c) => new(
-            MathF.Pow(Math.Clamp(c.X, 0f, 1f), 2.2f),
-            MathF.Pow(Math.Clamp(c.Y, 0f, 1f), 2.2f),
-            MathF.Pow(Math.Clamp(c.Z, 0f, 1f), 2.2f));
-
         var flags = ParticleFlags.None;
-        if (reversedZ) flags |= ParticleFlags.ReversedZ;
-        if (hasDepth) flags |= ParticleFlags.HasDepth;
+        if (view.ReversedZ) flags |= ParticleFlags.ReversedZ;
+        if (view.HasDepth) flags |= ParticleFlags.HasDepth;
         if (s.Additive) flags |= ParticleFlags.Additive;
         if (hasSprite) flags |= ParticleFlags.HasSprite;
 
         return new ParticleFrameParams
         {
-            CamPos = camPos,
-            NearPlane = safeNear,
-            CamRight = camRight,
-            ProjM11 = projM11,
-            CamUp = camUp,
-            ProjM22 = projM22,
-            CamForward = camForward,
-            FarPlane = safeFar,
+            CamPos = view.CamPos,
+            NearPlane = view.Near,
+            CamRight = view.CamRight,
+            ProjM11 = view.ProjM11,
+            CamUp = view.CamUp,
+            ProjM22 = view.ProjM22,
+            CamForward = view.CamForward,
+            FarPlane = view.Far,
             AnchorPos = anchor,
             TimeSeconds = EffectiveTime(s, elapsedSeconds),
-            ScreenSize = new Vector2(w, h),
-            InvScreenSize = new Vector2(1f / w, 1f / h),
-            DepthScale = dScale,
+            ScreenSize = view.Size,
+            InvScreenSize = view.InvSize,
+            DepthScale = view.DepthScale,
             VolumeRadius = s.VolumeRadius,
             VolumeHeight = s.VolumeHeight,
             Size = s.Size,
             Opacity = s.Enabled ? s.Opacity : 0f,
             Swirl = s.Swirl,
             DepthSoftness = s.DepthSoftness,
-            ColorLin = SrgbToLin(s.Color),
+            ColorLin = EffectView.SrgbToLin(s.Color),
             Brightness = s.Brightness,
-            SecondaryColorLin = SrgbToLin(s.SecondaryColor),
-            AspectRatio = (float)w / h,
+            SecondaryColorLin = EffectView.SrgbToLin(s.SecondaryColor),
+            AspectRatio = view.Aspect,
             WindVel = wind,
             Speed = s.Speed,
             Style = (uint)s.Style,
@@ -350,11 +308,5 @@ internal static class ParticleMath
             Count = (uint)s.Count,
             DebugView = (uint)s.DebugView,
         };
-    }
-
-    private static Vector3 SafeNorm(Vector3 v, Vector3 fallback)
-    {
-        var len = v.Length();
-        return float.IsFinite(len) && len > 1e-5f ? v / len : fallback;
     }
 }

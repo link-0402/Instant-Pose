@@ -64,6 +64,7 @@
     <Compile Include="..\InstantPose\Game\DarkenSurroundings.cs" Link="Plugin\DarkenSurroundings.cs" />
     <Compile Include="..\InstantPose\Game\SceneHistory.cs" Link="Plugin\SceneHistory.cs" />
     <Compile Include="..\InstantPose\Game\SceneUndo.cs" Link="Plugin\SceneUndo.cs" />
+    <Compile Include="..\InstantPose\Game\EffectView.cs" Link="Plugin\EffectView.cs" />
     <Compile Include="..\InstantPose\Game\GodRays.cs" Link="Plugin\GodRays.cs" />
     <Compile Include="..\InstantPose\Game\BokehDof.cs" Link="Plugin\BokehDof.cs" />
     <Compile Include="..\InstantPose\Game\DepthLighting.cs" Link="Plugin\DepthLighting.cs" />
@@ -87,6 +88,7 @@
     <Compile Include="..\InstantPose\Graphics\D3D11Interop.cs" Link="Plugin\Graphics\D3D11Interop.cs" />
     <Compile Include="..\InstantPose\Graphics\GBufferCapture.cs" Link="Plugin\Graphics\GBufferCapture.cs" />
     <Compile Include="..\InstantPose\Graphics\IPostFxPass.cs" Link="Plugin\Graphics\IPostFxPass.cs" />
+    <Compile Include="..\InstantPose\Graphics\PassObjects.cs" Link="Plugin\Graphics\PassObjects.cs" />
     <Compile Include="..\InstantPose\Graphics\PostFxPipeline.cs" Link="Plugin\Graphics\PostFxPipeline.cs" />
     <Compile Include="..\InstantPose\Graphics\ShaderLightsShaderSource.cs" Link="Plugin\Graphics\ShaderLightsShaderSource.cs" />
     <Compile Include="..\InstantPose\Graphics\ShaderLightsPass.cs" Link="Plugin\Graphics\ShaderLightsPass.cs" />
@@ -117,7 +119,6 @@
     <Compile Include="..\InstantPose\Graphics\CubeLutLoader.cs" Link="Plugin\Graphics\CubeLutLoader.cs" />
     <Compile Include="..\InstantPose\Graphics\ColorGradeShaderSource.cs" Link="Plugin\Graphics\ColorGradeShaderSource.cs" />
     <Compile Include="..\InstantPose\Graphics\ColorGradePass.cs" Link="Plugin\Graphics\ColorGradePass.cs" />
-    <Compile Include="..\InstantPose\Graphics\GodRayRenderer.cs" Link="Plugin\Graphics\GodRayRenderer.cs" />
     <Compile Include="..\InstantPose\Game\WorldWaterHousing.cs" Link="Plugin\WorldWaterHousing.cs" />
     <Compile Include="..\InstantPose\Game\WorldVoid.cs" Link="Plugin\WorldVoid.cs" />
     <Compile Include="..\InstantPose\Game\VoidCharacters.cs" Link="Plugin\VoidCharacters.cs" />

@@ -454,62 +454,26 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
         var eyeResolved = false;
         if (dof.Enabled && camera is { View: var camView })
         {
-            switch (dof.FocusMode)
-            {
-                case DofFocusMode.TargetEyeAF:
-                    if (resolveEyeWorld?.Invoke(dof.TargetActorIndex) is { } eyeWorld &&
-                        DofMath.ViewDistance(eyeWorld, camView) is { } eyeDist)
-                    {
-                        targetFocus = Math.Clamp(eyeDist + dof.FocusOffset, 0.10f, 500f);
-                        eyeResolved = true;
-                    }
-                    else
-                    {
-                        targetFocus = Math.Clamp(dof.ManualDistance + dof.FocusOffset, 0.10f, 500f);
-                    }
-                    break;
-                case DofFocusMode.WorldSpot:
-                    if (dof.HasWorldPos && DofMath.ViewDistance(dof.WorldPos, camView) is { } spotDist)
-                        targetFocus = Math.Clamp(spotDist + dof.FocusOffset, 0.10f, 500f);
-                    break;
-                default:
-                    targetFocus = Math.Clamp(dof.ManualDistance + dof.FocusOffset, 0.10f, 500f);
-                    break;
-            }
+            var eyeWorld = dof.FocusMode == DofFocusMode.TargetEyeAF ? resolveEyeWorld?.Invoke(dof.TargetActorIndex) : null;
+            eyeResolved = eyeWorld is { } eyeAt && DofMath.ViewDistance(eyeAt, camView) != null;
+            // The still focuses with the same function, so both sit at the same distance.
+            targetFocus = StillOptics.FocusDistance(dof, camView, _ => eyeWorld);
         }
 
         if (Still?.RealDof != true)
             smoothedFocusDist = DofMath.SmoothDistance(smoothedFocusDist, targetFocus, dt, dof.FocusSmoothing);
         lastEyeTargetResolved = eyeResolved;
 
-        var builtDof = DofMath.Build(
-            dof,
-            width,
-            height,
-            nearPlane,
-            farPlane,
-            depthScale,
-            hasDepth: depthTex != 0,
-            reversedZ: reversedZ,
-            isOrtho: isOrtho,
-            camera: camera,
-            resolvedFocusMeters: smoothedFocusDist);
+        var effectView = new EffectView(
+            width, height, nearPlane, farPlane, depthScale, hasDepth: depthTex != 0, reversedZ: reversedZ, isOrtho: isOrtho, camera: camera);
+        var builtDof = DofMath.Build(dof, effectView, smoothedFocusDist);
 
         lastFocusDistanceMeters = builtDof.FocusDistMeters;
         lastFocalLengthMm = builtDof.FocalLengthMm;
 
         var bd = controller.Backdrop;
         var bdPath = ResolveAssetPath(bd.ImageFile, BackdropsFolder);
-        var builtBackdrop = BackdropMath.Build(
-            bd,
-            width,
-            height,
-            nearPlane,
-            farPlane,
-            depthScale,
-            hasDepth: depthTex != 0,
-            reversedZ: reversedZ,
-            view: camera?.View ?? Matrix4x4.Identity);
+        var builtBackdrop = BackdropMath.Build(bd, effectView);
 
         var cg = controller.ColorGrade;
         var lutPath = ResolveAssetPath(cg.LutFile, LutsFolder);
@@ -562,28 +526,16 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
             ? resolveEyeWorld?.Invoke(null)
             : null;
 
-        var builtDl = DepthLightingMath.Build(
-            dl, width, height, nearPlane, farPlane, depthScale, hasDepth: depthTex != 0, reversedZ: reversedZ, isOrtho: isOrtho,
-            camera: camera, brightestLight: brightestLight);
-        var builtAo = DepthLightingMath.BuildAo(
-            dl, width, height, nearPlane, farPlane, depthScale, hasDepth: depthTex != 0, reversedZ: reversedZ, isOrtho: isOrtho,
-            camera: camera);
-        var builtFog = HeightFogMath.Build(
-            fog, nearPlane, farPlane, depthScale, hasDepth: depthTex != 0, reversedZ: reversedZ, isOrtho: isOrtho,
-            camera: camera, timeSeconds: totalSeconds, lights: sceneLights);
+        var builtDl = DepthLightingMath.Build(dl, effectView, brightestLight);
+        var builtAo = DepthLightingMath.BuildAo(dl, effectView);
+        var builtFog = HeightFogMath.Build(fog, effectView, totalSeconds, sceneLights);
         var spritePath = ResolveAssetPath(pt.SpriteFile, SpritesFolder);
-        var builtParticles = ParticleMath.Build(
-            pt, width, height, nearPlane, farPlane, depthScale, hasDepth: depthTex != 0, reversedZ: reversedZ,
-            camera: camera, actorAnchorWorld: actorAnchor, elapsedSeconds: totalSeconds);
+        var builtParticles = ParticleMath.Build(pt, effectView, actorAnchor, totalSeconds);
         var builtBloom = BloomFlareMath.Build(
             bf, width, height, nearPlane, farPlane, depthScale, hasDepth: depthTex != 0, reversedZ: reversedZ,
             camera: camera, lights: sceneLights);
-        var builtShaderLights = ShaderLightsMath.Build(
-            sl, width, height, nearPlane, farPlane, depthScale, Vector2.One, hasDepth: depthTex != 0, hasGBuffer: false,
-            reversedZ: reversedZ, isOrtho: isOrtho, camera: camera, nativeLights: nativeShaderLights);
-        var builtSsgi = SsgiMath.Build(
-            ssgi, width, height, nearPlane, farPlane, depthScale, Vector2.One, hasDepth: depthTex != 0, hasGBuffer: false,
-            reversedZ: reversedZ, isOrtho: isOrtho, camera: camera);
+        var builtShaderLights = ShaderLightsMath.Build(sl, effectView, Vector2.One, hasGBuffer: false, nativeShaderLights);
+        var builtSsgi = SsgiMath.Build(ssgi, effectView, Vector2.One, hasGBuffer: false);
         var dsh = controller.DropShadow;
         var subjects = dsh.Enabled && ResolveDropShadowSubjects is { } resolveSubjects ? resolveSubjects() : default;
         var builtDropShadow = DropShadowMath.Build(
@@ -685,12 +637,10 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
         hooks.Disable(PresentHook, presentHook);
         hooks.Disable(ResizeBuffersHook, resizeHook);
 
+        // The fields stay set: a detour the render thread is just entering still passes its call on. This narrows that gap, it can't close it.
         omHook?.Dispose();
         presentHook?.Dispose();
         resizeHook?.Dispose();
-        omHook = null;
-        presentHook = null;
-        resizeHook = null;
 
         OMSetRenderTargetsHook.MarkDisposed();
         PresentHook.MarkDisposed();
@@ -810,11 +760,10 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
     private void OMSetRenderTargetsDetour(nint context, uint numViews, nint* ppRenderTargetViews, nint pDepthStencilView)
     {
         OMSetRenderTargetsHook.Record();
-        var orig = omHook!.Original;
 
         if (disposed || inOurRender || context != targetContext)
         {
-            orig(context, numViews, ppRenderTargetViews, pDepthStencilView);
+            omHook!.OriginalDisposeSafe(context, numViews, ppRenderTargetViews, pDepthStencilView);
             return;
         }
 
@@ -840,7 +789,7 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
 
         if (!isActive)
         {
-            orig(context, numViews, ppRenderTargetViews, pDepthStencilView);
+            omHook!.OriginalDisposeSafe(context, numViews, ppRenderTargetViews, pDepthStencilView);
             return;
         }
 
@@ -1040,7 +989,7 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
             lastProblem = ex.Message;
         }
 
-        orig(context, numViews, ppRenderTargetViews, pDepthStencilView);
+        omHook!.OriginalDisposeSafe(context, numViews, ppRenderTargetViews, pDepthStencilView);
 
         try
         {
@@ -1105,7 +1054,6 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
     private int PresentDetour(nint swapChain, uint syncInterval, uint flags)
     {
         PresentHook.Record();
-        var orig = presentHook!.Original;
 
         if (!disposed && !inOurRender && swapChain == targetSwapChain)
         {
@@ -1204,7 +1152,7 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
             }
         }
 
-        var hr = orig(swapChain, syncInterval, flags);
+        var hr = presentHook!.OriginalDisposeSafe(swapChain, syncInterval, flags);
         if (!disposed && !inOurRender && swapChain == targetSwapChain && traceRequested == 2)
             tracePostPresentBb = cachedBackbufferTex;
         return hr;
@@ -1213,7 +1161,6 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
     private int ResizeBuffersDetour(nint swapChain, uint bufferCount, uint width, uint height, uint newFormat, uint swapChainFlags)
     {
         ResizeBuffersHook.Record();
-        var orig = resizeHook!.Original;
 
         if (swapChain == targetSwapChain)
         {
@@ -1246,7 +1193,7 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
             }
         }
 
-        return orig(swapChain, bufferCount, width, height, newFormat, swapChainFlags);
+        return resizeHook!.OriginalDisposeSafe(swapChain, bufferCount, width, height, newFormat, swapChainFlags);
     }
 
     private static bool TryGetTexture2DDesc(nint resource, out D3D11Interop.D3D11Texture2DDesc desc)

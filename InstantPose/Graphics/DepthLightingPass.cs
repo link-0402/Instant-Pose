@@ -1,4 +1,3 @@
-using System.Runtime.InteropServices;
 using InstantPose.Game;
 
 namespace InstantPose.Graphics;
@@ -9,9 +8,8 @@ namespace InstantPose.Graphics;
 /// </summary>
 internal sealed unsafe class DepthLightingPass : IPostFxPass
 {
-    private nint device;
+    private readonly PassObjects gpu = new(DepthLightingShaderSource.Hlsl, "InstantPoseDepthLighting.hlsl");
     private bool disposed;
-    private bool compiled;
     private nint psCombine;
     private nint cbuffer;
 
@@ -102,43 +100,17 @@ internal sealed unsafe class DepthLightingPass : IPostFxPass
         if (disposed)
             return;
         disposed = true;
-        D3D11Interop.SafeRelease(ref psCombine);
-        D3D11Interop.SafeRelease(ref cbuffer);
-        D3D11Interop.SafeRelease(ref device);
-        compiled = false;
+        gpu.Dispose();
     }
 
     private bool EnsureCompiled(in PostFxExecContext ctx)
     {
-        if (compiled)
-            return true;
-        if (device == 0)
+        if (gpu.Start(ctx.Device))
         {
-            D3D11Interop.AddRef(ctx.Device);
-            device = ctx.Device;
+            psCombine = gpu.PixelShader("PS_DepthLightCombine");
+            cbuffer = gpu.ConstantBuffer<DepthLightingFrameParams>("DepthLighting cb");
+            Problem = gpu.Finish();
         }
-
-        Problem = null;
-        if (!ctx.CompilePixelShader(DepthLightingShaderSource.Hlsl, "InstantPoseDepthLighting.hlsl", "PS_DepthLightCombine", out psCombine, out var err))
-        {
-            Problem = err;
-            return false;
-        }
-
-        var cbDesc = new D3D11Interop.D3D11BufferDesc
-        {
-            ByteWidth = (uint)Marshal.SizeOf<DepthLightingFrameParams>(),
-            Usage = D3D11Interop.D3D11UsageDefault,
-            BindFlags = D3D11Interop.D3D11BindConstantBuffer,
-        };
-        var hr = D3D11Interop.DeviceCreateBuffer(device, cbDesc, null, out cbuffer);
-        if (hr < 0)
-        {
-            Problem = $"CreateBuffer (DepthLighting cb) failed: 0x{hr:X8}";
-            return false;
-        }
-
-        compiled = true;
-        return true;
+        return gpu.Ready;
     }
 }

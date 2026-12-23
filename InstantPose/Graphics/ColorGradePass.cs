@@ -1,5 +1,4 @@
 using System.Numerics;
-using System.Runtime.InteropServices;
 using InstantPose.Game;
 
 namespace InstantPose.Graphics;
@@ -10,9 +9,8 @@ namespace InstantPose.Graphics;
 internal sealed unsafe class ColorGradePass : IPostFxPass
 {
     private readonly CubeLutGpuCache lutCache = new();
-    private nint device;
+    private readonly PassObjects gpu = new(ColorGradeShaderSource.Hlsl, "InstantPoseColorGrade.hlsl");
     private bool disposed;
-    private bool compiled;
     private nint psGrade;
     private nint cbuffer;
 
@@ -103,43 +101,17 @@ internal sealed unsafe class ColorGradePass : IPostFxPass
             return;
         disposed = true;
         lutCache.Dispose();
-        D3D11Interop.SafeRelease(ref psGrade);
-        D3D11Interop.SafeRelease(ref cbuffer);
-        D3D11Interop.SafeRelease(ref device);
-        compiled = false;
+        gpu.Dispose();
     }
 
     private bool EnsureCompiled(in PostFxExecContext ctx)
     {
-        if (compiled)
-            return true;
-        if (device == 0)
+        if (gpu.Start(ctx.Device))
         {
-            D3D11Interop.AddRef(ctx.Device);
-            device = ctx.Device;
+            psGrade = gpu.PixelShader("PS_ColorGrade");
+            cbuffer = gpu.ConstantBuffer<ColorGradeFrameParams>("ColorGrade cb");
+            Problem = gpu.Finish();
         }
-
-        Problem = null;
-        if (!ctx.CompilePixelShader(ColorGradeShaderSource.Hlsl, "InstantPoseColorGrade.hlsl", "PS_ColorGrade", out psGrade, out var err))
-        {
-            Problem = err;
-            return false;
-        }
-
-        var cbDesc = new D3D11Interop.D3D11BufferDesc
-        {
-            ByteWidth = (uint)Marshal.SizeOf<ColorGradeFrameParams>(),
-            Usage = D3D11Interop.D3D11UsageDefault,
-            BindFlags = D3D11Interop.D3D11BindConstantBuffer,
-        };
-        var hr = D3D11Interop.DeviceCreateBuffer(device, cbDesc, null, out cbuffer);
-        if (hr < 0)
-        {
-            Problem = $"CreateBuffer (ColorGrade cb) failed: 0x{hr:X8}";
-            return false;
-        }
-
-        compiled = true;
-        return true;
+        return gpu.Ready;
     }
 }

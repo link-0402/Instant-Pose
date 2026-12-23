@@ -170,7 +170,6 @@ internal sealed unsafe class GBufferCaptureResources : IDisposable
 
     public nint NormalTex => normalTex;
     public nint NormalSrv => normalSrv;
-    public nint MaterialTex => materialTex;
     public nint MaterialSrv => materialSrv;
     public nint AlbedoTex => albedoTex;
     public nint AlbedoSrv => albedoSrv;

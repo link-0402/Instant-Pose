@@ -1,5 +1,4 @@
 using System.Numerics;
-using System.Runtime.InteropServices;
 using InstantPose.Game;
 
 namespace InstantPose.Graphics;
@@ -14,11 +13,10 @@ internal sealed unsafe class AmbientOcclusionPass : IPostFxPass
 {
     private const int MaxBlendFrames = 16;
     private const int SrvCount = 10;
+    private const string SourceName = "InstantPoseAmbientOcclusion.hlsl";
 
-    private nint device;
+    private readonly PassObjects gpu = new(AmbientOcclusionShaderSource.Hlsl, SourceName);
     private bool disposed;
-    private bool compiled;
-    private bool compileFailed;
     private nint psMain;
     private nint psAtrous1;
     private nint psAtrous2;
@@ -28,19 +26,15 @@ internal sealed unsafe class AmbientOcclusionPass : IPostFxPass
     private nint cbuffer;
 
     // Mid-frame prototype only, made on its first use.
-    private bool toGameReady;
-    private bool toGameFailed;
+    private readonly PassObjects toGame = new(AmbientOcclusionShaderSource.Hlsl, SourceName);
     private nint psToGame;
     private nint blendToGameReplace;
     private nint blendToGameMultiply;
 
     private uint aoWidth;
     private uint aoHeight;
-    private nint texA, rtvA, srvA;
-    private nint texB, rtvB, srvB;
-    private readonly nint[] histTex = new nint[2];
-    private readonly nint[] histRtv = new nint[2];
-    private readonly nint[] histSrv = new nint[2];
+    private RenderTarget targetA, targetB;
+    private readonly RenderTarget[] history = new RenderTarget[2];
     private int histWritten;
 
     private int accumulated;
@@ -78,7 +72,7 @@ internal sealed unsafe class AmbientOcclusionPass : IPostFxPass
         D3D11Interop.ContextRSSetViewports(ctx.Context, 1, &fullVp);
         var srvs = stackalloc nint[SrvCount];
         Guides(ctx, srvs);
-        srvs[4] = histSrv[histWritten];
+        srvs[4] = history[histWritten].Srv;
         srvs[6] = ctx.InputSrv;
         srvs[7] = ctx.GBufAlbedoSrv;
         srvs[8] = ctx.HairGBufAlbedoSrv;
@@ -106,7 +100,7 @@ internal sealed unsafe class AmbientOcclusionPass : IPostFxPass
         D3D11Interop.ContextRSSetViewports(ctx.Context, 1, &vp);
         var srvs = stackalloc nint[SrvCount];
         Guides(ctx, srvs);
-        srvs[4] = histSrv[histWritten];
+        srvs[4] = history[histWritten].Srv;
         Draw(ctx.Context, gameAoRtv, psToGame, srvs);
         return true;
     }
@@ -205,26 +199,26 @@ internal sealed unsafe class AmbientOcclusionPass : IPostFxPass
 
         // 1. Raw AO and its guide -> A
         Guides(ctx, srvs);
-        Draw(context, rtvA, psMain, srvs);
+        Draw(context, targetA.Rtv, psMain, srvs);
 
         // 2. A-trous at 1, 2 and 4 texels: A -> B -> the history target written next -> B. A keeps the raw AO, whose
         // spread the temporal pass reads.
         var read = histWritten;
         var write = 1 - histWritten;
         Guides(ctx, srvs);
-        srvs[4] = srvA;
-        Draw(context, rtvB, psAtrous1, srvs);
-        srvs[4] = srvB;
-        Draw(context, histRtv[write], psAtrous2, srvs);
-        srvs[4] = histSrv[write];
-        Draw(context, rtvB, psAtrous4, srvs);
+        srvs[4] = targetA.Srv;
+        Draw(context, targetB.Rtv, psAtrous1, srvs);
+        srvs[4] = targetB.Srv;
+        Draw(context, history[write].Rtv, psAtrous2, srvs);
+        srvs[4] = history[write].Srv;
+        Draw(context, targetB.Rtv, psAtrous4, srvs);
 
         // 3. Accumulate B with the previous history into the other history target
         Guides(ctx, srvs);
-        srvs[4] = srvB;
-        srvs[5] = histSrv[read];
-        srvs[9] = srvA;
-        Draw(context, histRtv[write], psTemporal, srvs);
+        srvs[4] = targetB.Srv;
+        srvs[5] = history[read].Srv;
+        srvs[9] = targetA.Srv;
+        Draw(context, history[write].Rtv, psTemporal, srvs);
         histWritten = write;
         return true;
     }
@@ -268,18 +262,10 @@ internal sealed unsafe class AmbientOcclusionPass : IPostFxPass
 
     public void ReleaseTargets()
     {
-        D3D11Interop.SafeRelease(ref srvA);
-        D3D11Interop.SafeRelease(ref rtvA);
-        D3D11Interop.SafeRelease(ref texA);
-        D3D11Interop.SafeRelease(ref srvB);
-        D3D11Interop.SafeRelease(ref rtvB);
-        D3D11Interop.SafeRelease(ref texB);
+        targetA.Release();
+        targetB.Release();
         for (var k = 0; k < 2; k++)
-        {
-            D3D11Interop.SafeRelease(ref histSrv[k]);
-            D3D11Interop.SafeRelease(ref histRtv[k]);
-            D3D11Interop.SafeRelease(ref histTex[k]);
-        }
+            history[k].Release();
         aoWidth = 0;
         aoHeight = 0;
         ResetHistory();
@@ -291,42 +277,19 @@ internal sealed unsafe class AmbientOcclusionPass : IPostFxPass
             return;
         disposed = true;
         ReleaseTargets();
-        ReleaseShaders();
-        D3D11Interop.SafeRelease(ref device);
-        compiled = false;
+        gpu.Dispose();
+        toGame.Dispose();
     }
 
-    private void ReleaseShaders()
-    {
-        D3D11Interop.SafeRelease(ref psMain);
-        D3D11Interop.SafeRelease(ref psAtrous1);
-        D3D11Interop.SafeRelease(ref psAtrous2);
-        D3D11Interop.SafeRelease(ref psAtrous4);
-        D3D11Interop.SafeRelease(ref psTemporal);
-        D3D11Interop.SafeRelease(ref psComposite);
-        D3D11Interop.SafeRelease(ref cbuffer);
-        D3D11Interop.SafeRelease(ref psToGame);
-        D3D11Interop.SafeRelease(ref blendToGameReplace);
-        D3D11Interop.SafeRelease(ref blendToGameMultiply);
-        toGameReady = false;
-    }
-
-    /// <summary>The mid-frame shader and its two blend states (RGB only: the game's A must stay as it is), made once; a
-    /// failure stays reported and isn't retried, as in <see cref="EnsureCompiled"/>.</summary>
+    /// <summary>The mid-frame shader and its two blend states (RGB only: the game's A must stay as it is). Apart from the
+    /// rest, so their failure only ends the mid-frame way.</summary>
     private bool EnsureToGame(in PostFxExecContext ctx)
     {
-        if (toGameReady)
-            return true;
-        if (toGameFailed || !EnsureCompiled(ctx))
+        if (!EnsureCompiled(ctx))
             return false;
-
-        string? problem = null;
-        if (!ctx.CompilePixelShader(AmbientOcclusionShaderSource.Hlsl, "InstantPoseAmbientOcclusion.hlsl", "PS_AoToGame", out psToGame, out var err))
+        if (toGame.Start(ctx.Device))
         {
-            problem = err;
-        }
-        else
-        {
+            psToGame = toGame.PixelShader("PS_AoToGame");
             // PS_AoToGame's output is premultiplied by how much of ours applies (a). Replace: ours + game (1 - a), that is
             // lerp(game, vis, a), so the game's AO stays where ours fades out, on hair and on the sky.
             var replace = new D3D11Interop.D3D11BlendDesc
@@ -346,147 +309,46 @@ internal sealed unsafe class AmbientOcclusionPass : IPostFxPass
             // Multiply: game x ours + game (1 - a), that is game x lerp(1, vis, a); the game's AO needs no copy.
             var multiply = replace;
             multiply.Rt0.SrcBlend = D3D11Interop.D3D11BlendDestColor;
-            var hr = D3D11Interop.DeviceCreateBlendState(device, replace, out blendToGameReplace);
-            if (hr >= 0)
-                hr = D3D11Interop.DeviceCreateBlendState(device, multiply, out blendToGameMultiply);
-            if (hr < 0)
-                problem = $"CreateBlendState (AO to game) failed: 0x{hr:X8}";
+            blendToGameReplace = toGame.Keep(D3D11Interop.DeviceCreateBlendState(ctx.Device, replace, out var state), state, "CreateBlendState (AO to game)");
+            blendToGameMultiply = toGame.Keep(D3D11Interop.DeviceCreateBlendState(ctx.Device, multiply, out state), state, "CreateBlendState (AO to game)");
+            if (toGame.Finish() is { } problem)
+                Problem = problem;
         }
-
-        if (problem != null)
-        {
-            D3D11Interop.SafeRelease(ref psToGame);
-            D3D11Interop.SafeRelease(ref blendToGameReplace);
-            D3D11Interop.SafeRelease(ref blendToGameMultiply);
-            toGameFailed = true;
-            Problem = problem;
-            return false;
-        }
-
-        toGameReady = true;
-        return true;
+        return toGame.Ready;
     }
 
-    /// <summary>Compiles once. A failure releases what was made, stays reported and isn't retried every frame (the source
-    /// is a constant, so a retry would fail the same way on the render thread).</summary>
     private bool EnsureCompiled(in PostFxExecContext ctx)
     {
-        if (compiled)
-            return true;
-        if (compileFailed)
-            return false;
-        if (device == 0)
+        if (gpu.Start(ctx.Device))
         {
-            D3D11Interop.AddRef(ctx.Device);
-            device = ctx.Device;
+            psMain = gpu.PixelShader("PS_AoMain");
+            psAtrous1 = gpu.PixelShader("PS_Atrous1");
+            psAtrous2 = gpu.PixelShader("PS_Atrous2");
+            psAtrous4 = gpu.PixelShader("PS_Atrous4");
+            psTemporal = gpu.PixelShader("PS_Temporal");
+            psComposite = gpu.PixelShader("PS_AoComposite");
+            cbuffer = gpu.ConstantBuffer<AoFrameParams>("AO cb");
+            Problem = gpu.Finish();
         }
-
-        const string src = AmbientOcclusionShaderSource.Hlsl;
-        const string name = "InstantPoseAmbientOcclusion.hlsl";
-        string? problem = null;
-        if (!ctx.CompilePixelShader(src, name, "PS_AoMain", out psMain, out var err) ||
-            !ctx.CompilePixelShader(src, name, "PS_Atrous1", out psAtrous1, out err) ||
-            !ctx.CompilePixelShader(src, name, "PS_Atrous2", out psAtrous2, out err) ||
-            !ctx.CompilePixelShader(src, name, "PS_Atrous4", out psAtrous4, out err) ||
-            !ctx.CompilePixelShader(src, name, "PS_Temporal", out psTemporal, out err) ||
-            !ctx.CompilePixelShader(src, name, "PS_AoComposite", out psComposite, out err))
-        {
-            problem = err;
-        }
-        else
-        {
-            var cbDesc = new D3D11Interop.D3D11BufferDesc
-            {
-                ByteWidth = (uint)Marshal.SizeOf<AoFrameParams>(),
-                Usage = D3D11Interop.D3D11UsageDefault,
-                BindFlags = D3D11Interop.D3D11BindConstantBuffer,
-            };
-            var hr = D3D11Interop.DeviceCreateBuffer(device, cbDesc, null, out cbuffer);
-            if (hr < 0)
-                problem = $"CreateBuffer (AO cb) failed: 0x{hr:X8}";
-        }
-
-        if (problem != null)
-        {
-            ReleaseShaders();
-            compileFailed = true;
-            Problem = problem;
-            return false;
-        }
-
-        compiled = true;
-        return true;
+        return gpu.Ready;
     }
 
     private bool EnsureTargets(uint width, uint height)
     {
-        if (aoWidth == width && aoHeight == height && srvA != 0)
+        if (aoWidth == width && aoHeight == height && targetA.Srv != 0)
             return true;
 
         ReleaseTargets();
-        if (!CreateTarget(width, height, out texA, out rtvA, out srvA) ||
-            !CreateTarget(width, height, out texB, out rtvB, out srvB) ||
-            !CreateTarget(width, height, out histTex[0], out histRtv[0], out histSrv[0]) ||
-            !CreateTarget(width, height, out histTex[1], out histRtv[1], out histSrv[1]))
+        string? Make(ref RenderTarget target) => target.Create(gpu.Device, width, height, D3D11Interop.DxgiFormatR16G16B16A16Float, "AO RGBA16F");
+        if ((Make(ref targetA) ?? Make(ref targetB) ?? Make(ref history[0]) ?? Make(ref history[1])) is { } problem)
         {
             ReleaseTargets();
+            Problem = problem;
             return false;
         }
 
         aoWidth = width;
         aoHeight = height;
-        return true;
-    }
-
-    private bool CreateTarget(uint width, uint height, out nint tex, out nint rtv, out nint srv)
-    {
-        tex = 0;
-        rtv = 0;
-        srv = 0;
-        var desc = new D3D11Interop.D3D11Texture2DDesc
-        {
-            Width = width,
-            Height = height,
-            MipLevels = 1,
-            ArraySize = 1,
-            Format = D3D11Interop.DxgiFormatR16G16B16A16Float,
-            SampleDesc = new D3D11Interop.DxgiSampleDesc { Count = 1, Quality = 0 },
-            Usage = D3D11Interop.D3D11UsageDefault,
-            BindFlags = D3D11Interop.D3D11BindRenderTarget | D3D11Interop.D3D11BindShaderResource,
-        };
-        var hr = D3D11Interop.DeviceCreateTexture2D(device, desc, null, out tex);
-        if (hr < 0)
-        {
-            Problem = $"CreateTexture2D (AO RGBA16F) failed: 0x{hr:X8}";
-            return false;
-        }
-
-        var rtvDesc = new D3D11Interop.D3D11RenderTargetViewDesc
-        {
-            Format = D3D11Interop.DxgiFormatR16G16B16A16Float,
-            ViewDimension = D3D11Interop.D3D11RtvDimensionTexture2D,
-        };
-        hr = D3D11Interop.DeviceCreateRenderTargetView(device, tex, &rtvDesc, out rtv);
-        if (hr < 0)
-        {
-            Problem = $"CreateRenderTargetView (AO RGBA16F) failed: 0x{hr:X8}";
-            return false;
-        }
-
-        var srvDesc = new D3D11Interop.D3D11ShaderResourceViewDesc
-        {
-            Format = D3D11Interop.DxgiFormatR16G16B16A16Float,
-            ViewDimension = D3D11Interop.D3D11SrvDimensionTexture2D,
-            MostDetailedMip = 0,
-            MipLevels = 1,
-        };
-        hr = D3D11Interop.DeviceCreateShaderResourceView(device, tex, &srvDesc, out srv);
-        if (hr < 0)
-        {
-            Problem = $"CreateShaderResourceView (AO RGBA16F) failed: 0x{hr:X8}";
-            return false;
-        }
-
         return true;
     }
 
