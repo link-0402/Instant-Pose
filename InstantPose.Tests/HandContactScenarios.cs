@@ -35,6 +35,7 @@ internal static class HandContactScenarios
         Scenarios.Run(DrawnOffsetIsTakenOff);
         Scenarios.Run(WholeArmLeansOnlyForAPartner);
         Scenarios.Run(MirrorTwinGetsThePlainDrag);
+        Scenarios.Run(LetGoTheTwinGoesAlong);
         Scenarios.Run(LockedTwinKeepsItsMirrorWhenTheBackLeans);
         Scenarios.Run(DeepInsideReadsInside);
     }
@@ -783,6 +784,54 @@ internal static class HandContactScenarios
         var finger = rig.At("j_naka_b_r");
         Assertions.Check(Degrees(start[finger].Rotation, now[finger].Rotation) < 0.01f, "the twin's fingers don't curl");
         Assertions.Check(Degrees(start[finger].Rotation, naive[finger].Rotation) > 1, "as they would with the settled pose mirrored (the test tells them apart)");
+    }
+
+    /// <summary>
+    /// A hand let go with a mirror mode, as the editor shows it: the twin with its own solve goes to its new place over the same frames, the twin given
+    /// the drag's change bone by bone stays where the drag had it. Neither jumps, and both end where a release that isn't eased puts them.
+    /// </summary>
+    static void LetGoTheTwinGoesAlong()
+    {
+        var rig = Build();
+        var (hand, twin) = (rig.At("j_te_l"), rig.At("j_te_r"));
+        var names = rig.Skeleton.Bones.Select(bone => bone.Name).ToArray();
+        var right = Enumerable.Range(0, names.Length).Where(b => names[b].EndsWith("_r", StringComparison.Ordinal)).ToArray();
+        float Farthest(MotionTransform[] a, MotionTransform[] b) => Enumerable.Range(0, a.Length).Max(i => Vector3.Distance(a[i].Position, b[i].Position));
+        foreach (var how in new[] { MirrorMode.Mirror, MirrorMode.Copy })
+            foreach (var apart in new[] { true, false })
+            {
+                var what = $"{how}, {(apart ? "the twin's own solve" : "bone by bone")}";
+                MirrorMode Mode(int bone) => names[bone].EndsWith("_l", StringComparison.Ordinal) ? how : MirrorMode.None;
+                var (contact, drag) = Contact(rig, "j_te_l", Surface((Torso, 0)));
+                var other = new IkDrag(rig.Skeleton, twin, [twin], ["j_te_r"], new DragHolds(), true, false);
+                Assertions.Require(PoseMirror.TwinSolvesApart(hand, drag.Touches, twin, other.Touches), "the two arms solve apart");
+                var aim = AimFor(rig, drag, contact.Palm, OnChest);
+                var plain = drag.MoveTo(rig.Pose, aim, 0);
+                var settled = contact.Apply(rig.Pose, plain, aim, 0, full: true);
+                Assertions.Require(contact.Last is { Snapped: true, OutOfReach: false }, $"{what}: the palm settles");
+                MotionTransform[] WithTwin(MotionTransform[] target, Vector3 wrist) =>
+                    !apart ? target : other.MoveTo(target, PoseMirror.TwinAim(rig.Skeleton, rig.Pose, hand, twin, wrist - rig.Pose[hand].Position, how), 0);
+                // As PoseEditor.Shown: what was eased, then the twins of the bone-by-bone rule on top.
+                MotionTransform[] Shown(MotionTransform[] target) =>
+                    apart ? target : ContactDrags.Overlay(rig.Skeleton, plain, target, PoseMirror.Twinned(rig.Partial, rig.Pose, plain, Mode));
+                var (from, to) = (WithTwin(plain, aim), WithTwin(settled, contact.Last!.Aim ?? aim));
+                var (ease, shown, frames, step, twinStep) = (new ReleaseEase(rig.Skeleton, from, to), Shown(from), 0, 0f, 0f);
+                var (first, whole) = (shown, Farthest(Shown(from), Shown(to)));
+                while (ease.Behind && frames < 100)
+                {
+                    var next = Shown(ease.Apply(1 / 60f));
+                    ease.Keep();
+                    (step, twinStep) = (MathF.Max(step, Farthest(shown, next)), MathF.Max(twinStep, right.Max(b => Vector3.Distance(shown[b].Position, next[b].Position))));
+                    (shown, frames) = (next, frames + 1);
+                }
+                var twinWay = right.Max(b => Vector3.Distance(first[b].Position, shown[b].Position));
+                Console.WriteLine($"  let go, {what}: {whole * 1000:F0} mm in {frames} frames, {step * 1000:F0} mm in one at most; the twin {twinWay * 1000:F0} mm, {twinStep * 1000:F0} in one");
+                Assertions.Check(shown.SequenceEqual(Shown(to)), $"{what}: it ends where a release that isn't eased puts it");
+                Assertions.Check(frames > 2 && step < whole / 2, $"{what}: no jump ({step * 1000:F0} of {whole * 1000:F0} mm in one frame)");
+                Assertions.Check(right.Any(b => first[b] != rig.Pose[b]), $"{what}: the twin follows the drag");
+                Assertions.Check(apart ? twinWay > .001f && twinStep < twinWay / 2 : twinStep < 1e-5f,
+                    $"{what}: the twin {(apart ? "goes along" : "stays")} ({twinStep * 1000:F1} of {twinWay * 1000:F1} mm in one frame)");
+            }
     }
 
     static void LockedTwinKeepsItsMirrorWhenTheBackLeans()
