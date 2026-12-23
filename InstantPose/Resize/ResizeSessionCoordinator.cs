@@ -105,7 +105,7 @@ internal sealed class ResizeSessionCoordinator
         try
         {
             if (IsBusy && _clock() - _started > 10000)
-                throw new TimeoutException("Resolution/UI restoration did not complete. Original UI snapshots are retained; use Toggle Resolution Scaling to retry.");
+                throw new TimeoutException("The size change didn't finish. Press the size button in the Window size window, and again if the game ends up larger, to go back to the original size.");
             if (!_surface.TryGetGeometry(out var geometry))
             {
                 if (_unloading) RestoreUnseen();

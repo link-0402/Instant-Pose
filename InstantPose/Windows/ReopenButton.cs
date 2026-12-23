@@ -123,6 +123,6 @@ internal sealed class ReopenButton : Window
             dragged = null;
         }
         if (dragged == null)
-            Ui.Tooltip("Show or hide the main window. Drag to move this button.");
+            Ui.Tooltip("Show the main window. Drag to move this button.");
     }
 }

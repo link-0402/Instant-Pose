@@ -173,7 +173,7 @@ internal sealed record StandInStatus(int Member, string Name, uint World, StandI
 
     public string Text => (State switch
     {
-        StandInState.WaitingForGPose => "waiting for GPose",
+        StandInState.WaitingForGPose => "waiting for you to enter GPose",
         StandInState.NotInView => "not in view",
         StandInState.Cloning => "cloning",
         StandInState.Ready => $"ready ({ObjectIndex})" + (NotFrozen ? ", not frozen" : ""),

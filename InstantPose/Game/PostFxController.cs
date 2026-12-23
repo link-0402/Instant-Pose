@@ -231,7 +231,7 @@ internal sealed class PostFxController(IPostFxHost host)
     public string? ApplyColorGradePreset(string name)
     {
         if (ColorGradePresets.Apply(ColorGrade, name) is not { } next)
-            return $"Unknown color grading preset '{name}'.";
+            return $"Unknown colour grading preset '{name}'.";
         return SetColorGrade(next);
     }
 

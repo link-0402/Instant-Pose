@@ -416,7 +416,7 @@ internal sealed class LightPanel(ITextureProvider textures, Action closeOnEscape
         {
             var current = LightFixtures.Shown(view.Fixture, live);
             var names = LightFixtures.All.Select(fixture => fixture.Name).ToArray();
-            Ui.Label("Fixture", "Sets the light up as a studio or household light. Shows Custom once you change its look.");
+            Ui.Label("Fixture", "Sets the light up as a studio or household light. Shows Custom once you change its shape, size, angles, falloff type or switches.");
             ImGui.SetNextItemWidth(RowWidth());
             if (Choice("##fixture", current, names, Array.IndexOf(names, current)) is { } chosen)
                 problem = heldBy(view.Id) ?? lights.SetFixture(view.Id, LightFixtures.All[chosen]);

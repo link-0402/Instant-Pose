@@ -73,7 +73,7 @@ internal sealed class WorldPanel(ITextureProvider textures, IDataManager data, A
         var held = Held(session);
         var fog = session.PostFx.HeightFog;
         if (Ui.IconTextButton(FontAwesomeIcon.UndoAlt, "Reset all",
-                held ?? "Reset the time, weather, water, house, festivals and environment to the game's, turn off the fog, show the zone again and remove the studio set.",
+                held ?? "Reset the time, weather, water, house, festivals and environment to the game's, turn off the fog, show the zone again and remove the stage and studio set.",
                 enabled: held == null && (session.WorldBaseline.Touched != WorldParts.None || session.WorldVoid.On || session.StudioSets.Layout != null || fog.Enabled)))
         {
             locks.ReleaseAll(ReleasedHere);
@@ -871,7 +871,7 @@ internal sealed class WorldPanel(ITextureProvider textures, IDataManager data, A
             ImGui.SameLine();
             DrawPicker(session, locks, weather.Zone, shown, held);
 
-            Ui.Label("ID", "Type a weather ID from this zone and press Enter. Other zones' weathers can turn the screen black.");
+            Ui.Label("ID", "Type a weather ID from this zone and press Enter. Other zones' weathers are refused, as they can turn the screen black.");
             if (!weatherIdTyping)
                 weatherId = shown;
             ImGui.SetNextItemWidth(120 * Theme.Current.Metrics.Scale);
@@ -910,7 +910,7 @@ internal sealed class WorldPanel(ITextureProvider textures, IDataManager data, A
                 problem = locks.SetWeather(id);
         }
         if (ids.Length == 0)
-            Ui.Hint("This zone has no weathers. Type an ID below.");
+            Ui.Hint("This zone has no weathers to pick from.");
         ImGui.EndCombo();
     }
 

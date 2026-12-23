@@ -698,7 +698,7 @@
       "Version": 1,
       "Name": "Low-key",
       "Category": "Portrait",
-      "Description": "One narrow light from the side and up, the rest in shadow. Use it with Darken surroundings at about 80 %.",
+      "Description": "One narrow light from the side and up, the rest in shadow. Use it with Darken at about 80 %.",
       "Lights": [
         {
           "Version": 1,
@@ -1333,7 +1333,7 @@
       "Version": 1,
       "Name": "Spot low-key",
       "Category": "Portrait",
-      "Description": "A hard spot high to the side and a faint cool rim behind, the rest in shadow. Use it with Darken surroundings at about 80 %.",
+      "Description": "A hard spot high to the side and a faint cool rim behind, the rest in shadow. Use it with Darken at about 80 %.",
       "Lights": [
         {
           "Version": 1,
@@ -1589,7 +1589,7 @@
       "Version": 1,
       "Name": "Noir window",
       "Category": "Cinematic",
-      "Description": "Hard daylight slanting in through a window from the side, the rest dark. For blinds, give the window light a slatted texture, and use Darken surroundings.",
+      "Description": "Hard daylight slanting in through a window from the side, the rest dark. For blinds, give the window light a slatted texture, and use Darken.",
       "Lights": [
         {
           "Version": 1,
@@ -1731,7 +1731,7 @@
       "Version": 1,
       "Name": "Moonlight",
       "Category": "Cinematic",
-      "Description": "A cool, hard light from high up on the left with a faint blue fill: night outdoors. Pair it with a night sky or Darken surroundings.",
+      "Description": "A cool, hard light from high up on the left with a faint blue fill: night outdoors. Pair it with a night sky or Darken.",
       "Lights": [
         {
           "Version": 1,
@@ -2595,7 +2595,7 @@
       "Version": 1,
       "Name": "Stage spot",
       "Category": "Scene",
-      "Description": "A follow spot from far in front and above, with magenta and blue washes behind on each side. Use it with Darken surroundings.",
+      "Description": "A follow spot from far in front and above, with magenta and blue washes behind on each side. Use it with Darken.",
       "Lights": [
         {
           "Version": 1,

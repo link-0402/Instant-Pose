@@ -65,7 +65,7 @@ internal sealed class ShaderLightsPanel(Action closeOnEscape)
 
         using (Ui.Disabled(locked))
         {
-            if (EffectRows.Presets(ShaderLightsPresets.Names, "##fx-sl-preset-", name => held ?? $"Apply {name} around the selected actor/camera.") is { } preset &&
+            if (EffectRows.Presets(ShaderLightsPresets.Names, "##fx-sl-preset-", name => held ?? $"Replace all shader lights with {name}, placed around the selected actor.") is { } preset &&
                 ShaderLightsPresets.Apply(edit.Next, preset, anchor, camFwd) is { } applied)
                 edit.Set(applied);
 

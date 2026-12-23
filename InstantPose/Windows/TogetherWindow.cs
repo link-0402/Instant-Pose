@@ -304,7 +304,7 @@ internal sealed class TogetherWindow : ToolWindow
             config.TogetherAskFirst = ask;
             save();
         }
-        Ui.Tooltip("When a party member or friend asks to join your lobby, ask you first instead of letting them in at once.\nThe first time someone asks, you're always asked.");
+        Ui.Tooltip("When a party member or friend asks to join your lobby, ask you first instead of letting them in at once.\nYou're always asked the first time, and again if they don't seem to be the one you let in before (a new computer, say).");
         if (people.Shown(people.Problem) is { } why)
             Ui.Banner("together-directory-problem", Severity.Warning, why);
         if (people.Status is { } status)

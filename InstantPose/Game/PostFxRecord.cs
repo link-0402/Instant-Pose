@@ -63,7 +63,7 @@ internal static class PostFxRecords
         if (record.BokehDof is { } dof && DofProblem(dof) is { } dofWhy)
             return $"Bokeh DoF: {dofWhy}";
         if (record.ColorGrade is { } cg && ColorGradeProblem(cg) is { } cgWhy)
-            return $"Color grading: {cgWhy}";
+            return $"Colour grading: {cgWhy}";
         if (record.EngineHooks is { } eh && EngineHooksProblem(eh) is { } ehWhy)
             return $"Engine hooks: {ehWhy}";
         if (record.ShaderLights is { } sl && ShaderLightsProblem(sl) is { } slWhy)

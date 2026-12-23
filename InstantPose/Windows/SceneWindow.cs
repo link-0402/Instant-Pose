@@ -788,7 +788,8 @@ internal sealed class SceneWindow : ToolWindow
         }
         ImGui.TableNextColumn();
         var hidden = folder.Hidden;
-        if (UiHelpers.IconToggle("hide", hidden ? FontAwesomeIcon.EyeSlash : FontAwesomeIcon.Eye, ref hidden,
+        // Cameras can't be hidden, so their folders have no eye.
+        if (folder.Kind != SceneGroup.Cameras && UiHelpers.IconToggle("hide", hidden ? FontAwesomeIcon.EyeSlash : FontAwesomeIcon.Eye, ref hidden,
                 hidden ? "Show this folder's contents." : "Hide this folder's contents, including items added later.", ghost: true))
             Apply(tree.SetHidden(folder.Id, hidden));
         if (open)

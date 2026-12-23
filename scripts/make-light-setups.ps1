@@ -124,7 +124,7 @@ $setups = @(
         (New-Light 'Fill' 'SpotLight' -20 10 2.2 $white 0.153 6 $fillFlags 45 10)
         (New-Light 'Background left' 'PointLight' -155 10 2.5 $white 0.2 5 $fillFlags)
         (New-Light 'Background right' 'PointLight' 155 10 2.5 $white 0.2 5 $fillFlags))),
-    (New-Setup 'Low-key' 'Portrait' 'One narrow light from the side and up, the rest in shadow. Use it with Darken surroundings at about 80 %.' @(
+    (New-Setup 'Low-key' 'Portrait' 'One narrow light from the side and up, the rest in shadow. Use it with Darken at about 80 %.' @(
         (New-Light 'Key' 'SpotLight' 70 30 2 $warm 0.3 6 $keyFlags 18 4))),
     (New-Setup 'Two-colour' 'Cinematic' 'Teal from the left and orange from the right, one on each cheek: a stylised, cinematic look.' @(
         (New-Light 'Teal' 'SpotLight' -75 10 2 @(2, 15, 18) 0.25 6 $rimFlags)
@@ -150,7 +150,7 @@ $setups = @(
         (New-FixtureLight 'Strip softbox' 'Fill' -25 10 2.2 0.6 6)
         (New-FixtureLight 'Bare bulb' 'Background left' -155 10 2.5 0.8 5)
         (New-FixtureLight 'Bare bulb' 'Background right' 155 10 2.5 0.8 5))),
-    (New-Setup 'Spot low-key' 'Portrait' 'A hard spot high to the side and a faint cool rim behind, the rest in shadow. Use it with Darken surroundings at about 80 %.' @(
+    (New-Setup 'Spot low-key' 'Portrait' 'A hard spot high to the side and a faint cool rim behind, the rest in shadow. Use it with Darken at about 80 %.' @(
         (New-FixtureLight 'Hard spot' 'Key' 65 35 2 1 6)
         (New-Light 'Rim' 'SpotLight' -140 25 2 $cool (Get-KeyAt 1 2 0.5) 5 $rimFlags))),
     (New-Setup 'Strip rim' 'Portrait' 'Two tall strips behind, left and right: thin lines of light down the hair, cheeks and shoulders. Add a key of your own, or keep it as a silhouette.' @(
@@ -159,12 +159,12 @@ $setups = @(
     (New-Setup 'Beauty ring' 'Portrait' 'A ring light around the lens: flat, shadowless light with round catchlights in the eyes, and a soft light on the hair from behind.' @(
         (New-FixtureLight 'Ring light' 'Ring' 0 3 1.5 0.8 5)
         (New-Light 'Hair' 'SpotLight' 180 50 2 $warm (Get-KeyAt 1 2 0.6) 5 $rimFlags))),
-    (New-Setup 'Noir window' 'Cinematic' 'Hard daylight slanting in through a window from the side, the rest dark. For blinds, give the window light a slatted texture, and use Darken surroundings.' @(
+    (New-Setup 'Noir window' 'Cinematic' 'Hard daylight slanting in through a window from the side, the rest dark. For blinds, give the window light a slatted texture, and use Darken.' @(
         (New-FixtureLight 'Window' 'Window' 70 30 2.5 1))),
     (New-Setup 'Two-tone neon' 'Cinematic' 'Two neon tubes close in, pink on the left and cyan on the right: saturated colour on each side of the face, as under a city sign.' @(
         (New-FixtureLight 'Tube light' 'Pink' -80 5 1.5 1 5 @(20, 4, 16))
         (New-FixtureLight 'Tube light' 'Cyan' 80 5 1.5 1 5 @(3, 16, 20)))),
-    (New-Setup 'Moonlight' 'Cinematic' 'A cool, hard light from high up on the left with a faint blue fill: night outdoors. Pair it with a night sky or Darken surroundings.' @(
+    (New-Setup 'Moonlight' 'Cinematic' 'A cool, hard light from high up on the left with a faint blue fill: night outdoors. Pair it with a night sky or Darken.' @(
         (New-FixtureLight 'Hard spot' 'Key' -50 55 2.5 0.6 6 (Get-Kelvin 9000))
         (New-Light 'Fill' 'SpotLight' 30 0 2.5 (Get-Kelvin 10000) (Get-KeyAt 1 2.5 0.15) 6 $fillFlags 45 10))),
     (New-Setup 'Sunset' 'Cinematic' 'A low, deep orange sun from the right, a glow from behind on the same side and a cool sky fill on the left: golden hour.' @(
@@ -195,7 +195,7 @@ $setups = @(
     (New-Setup 'Street lamp' 'Scene' 'An orange sodium lamp high above and to the right, a little way off, with a faint blue night fill from the left.' @(
         (New-FixtureLight 'Hard spot' 'Lamp' 35 60 3 1 8 (Get-Kelvin 2200))
         (New-Light 'Fill' 'SpotLight' -40 10 3 (Get-Kelvin 9000) (Get-KeyAt 1 3 0.15) 8 $fillFlags 45 10))),
-    (New-Setup 'Stage spot' 'Scene' 'A follow spot from far in front and above, with magenta and blue washes behind on each side. Use it with Darken surroundings.' @(
+    (New-Setup 'Stage spot' 'Scene' 'A follow spot from far in front and above, with magenta and blue washes behind on each side. Use it with Darken.' @(
         (New-FixtureLight 'Hard spot' 'Follow spot' 10 35 4 1 10)
         (New-Light 'Wash left' 'SpotLight' -150 40 2.5 @(16, 3, 18) (Get-KeyAt 1 2.5 0.8) 6 $rimFlags)
         (New-Light 'Wash right' 'SpotLight' 150 40 2.5 @(3, 8, 20) (Get-KeyAt 1 2.5 0.8) 6 $rimFlags)))

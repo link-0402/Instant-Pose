@@ -816,6 +816,8 @@ internal sealed class PosingWindow : ToolWindow
         ImGui.Separator();
         if (ImGui.MenuItem("Face"))
             editor.ResetFace();
+        if (ImGui.IsItemHovered())
+            ImGui.SetTooltip("Resets the head and hair too.");
         if (ImGui.MenuItem("Body"))
             editor.ResetBody();
         if (ImGui.IsItemHovered())
@@ -1719,7 +1721,7 @@ internal sealed class PosingWindow : ToolWindow
             if (Ui.Checkbox("Keep out of bodies##gizmo-keep-out", ref keepOut))
                 editor.KeepOut = keepOut;
         }
-        Ui.Tooltip("Knees and elbows swing aside instead of sinking into a body while you drag.");
+        Ui.Tooltip("Knees and elbows swing aside instead of sinking into a body while you drag. Reach to doesn't use it.");
         if (editor.Ik && editor.KeepOutProblem is { } problem)
             Ui.HintWrapped(problem);
         if (choice.Ik && !editor.MotionFrozen)

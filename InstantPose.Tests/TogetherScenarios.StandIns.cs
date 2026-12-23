@@ -702,7 +702,7 @@ internal static partial class TogetherScenarios
         var members = new[] { Member(2, "Bea") };
         standIns.Reconcile(members);
         standIns.Reconcile(members);
-        Assertions.Check(world.Clones == 0 && world.Finds == 0 && standIns.StatusOf(2) is { State: StandInState.WaitingForGPose, Text: "waiting for GPose" } && standIns.Resolve("Bea", 40) == null,
+        Assertions.Check(world.Clones == 0 && world.Finds == 0 && standIns.StatusOf(2) is { State: StandInState.WaitingForGPose, Text: "waiting for you to enter GPose" } && standIns.Resolve("Bea", 40) == null,
             "a hello before GPose: no clone, no search, the status waits for GPose");
         world.InGPose = true;
         standIns.Reconcile(members);

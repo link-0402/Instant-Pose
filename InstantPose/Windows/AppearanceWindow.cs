@@ -79,7 +79,7 @@ internal sealed class AppearanceWindow : ToolWindow
         DrawOpenPenumbra(session);
         if (!session.GPose.IsGPosing)
         {
-            Ui.EmptyState(FontAwesomeIcon.UserEdit, "Not in GPose", "Enter GPose to change an actor's look. Your real character never changes.");
+            Ui.EmptyState(FontAwesomeIcon.UserEdit, "Not in GPose", "Enter GPose to change an actor's look.");
             return;
         }
         if (posing.Pick != ScenePick.Actor || editor.Actor is not { } actor)

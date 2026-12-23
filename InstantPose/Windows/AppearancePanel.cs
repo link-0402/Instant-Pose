@@ -118,7 +118,7 @@ internal sealed partial class AppearancePanel(ITextureProvider textures, Action 
             ImGui.SameLine();
             Ui.Hint("Redrawing...");
         }
-        Ui.HintWrapped("Only this GPose actor changes, and only you see it. Nothing is saved; unloading the plugin restores the look.");
+        Ui.HintWrapped("Only this GPose actor changes, except from the Plugins tab. Only you and GPose Together members see it. Nothing is saved; unloading the plugin restores the look.");
         if (problem != null)
             Ui.Banner("appearance-problem", Severity.Warning, problem);
         Ui.TabStrip("appearance-section", Sections, ref section);

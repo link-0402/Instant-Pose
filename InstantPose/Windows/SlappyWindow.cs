@@ -236,7 +236,7 @@ internal sealed unsafe class SlappyWindow : ToolWindow
             if (Ui.IconTextButton(FontAwesomeIcon.Times, "Cancel", "Stop lining the actors up."))
                 aligner.Cancel();
         }
-        else if (Ui.IconTextButton(FontAwesomeIcon.Magnet, "Align", "Move the actors so the link's ends meet."))
+        else if (Ui.IconTextButton(FontAwesomeIcon.Magnet, "Align", "Move the doer so the link's ends meet, or the partner if the doer can't move."))
             setup.Align(aligner, link);
         if (setup.AlignStatus(aligner, link) is { } status)
             Ui.HintWrapped(status);

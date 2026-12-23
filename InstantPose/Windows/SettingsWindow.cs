@@ -108,8 +108,7 @@ internal sealed class SettingsWindow : ToolWindow
         var holdSnap = editor.AllowHoldSnap;
         if (Ui.Checkbox("Ctrl snaps##hold-snap", ref holdSnap))
             editor.AllowHoldSnap = holdSnap;
-        Ui.Tooltip("Hold Ctrl while dragging to rotate in 5° steps and move or scale in 0.1 steps, or Ctrl+Shift for 0.5° and 0.01. " +
-                   "Move + rotate and lights snap position only.");
+        Ui.Tooltip("Hold Ctrl while dragging the arrows to move in 10 cm steps, or Ctrl+Shift for 1 cm.");
         var raySnap = editor.AllowRaySnap;
         if (Ui.Checkbox("Shift drops##ray-snap", ref raySnap))
             editor.AllowRaySnap = raySnap;
@@ -292,7 +291,7 @@ internal sealed class SettingsWindow : ToolWindow
         var enabled = autoSaver.Enabled;
         if (Ui.Checkbox("Autosave poses##autosave", ref enabled))
             autoSaver.Enabled = enabled;
-        Ui.Tooltip("In GPose, saves each actor whose pose changed since its last autosave.");
+        Ui.Tooltip("In GPose, saves each pose changed since the last autosave, and the whole scene.");
         var scale = Theme.Current.Metrics.Scale;
         using (Ui.Disabled(!enabled))
         {

@@ -366,7 +366,7 @@ internal sealed class EffectsPanel(Action closeOnEscape)
         if (edit.Next.Mode == BackdropMode.CustomImage)
         {
             edit.FileCombo("Backdrop image", "##fx-bd-img", "None", host.BackdropFiles, edit.Next.ImageFile, static (n, v) => n with { ImageFile = v },
-                help: "Put PNG, JPG or BMP images in the Backdrops folder.");
+                help: "Put PNG, JPG, BMP, WEBP or TIFF images in the Backdrops folder.");
             DrawFolderButtons(host, "fx-bd", "Backdrops", host.BackdropsFolder);
 
             edit.Combo("Image fit", "##fx-bd-fit", "##fx-bd-fit-", BackdropFitNames, (int)edit.Next.FitMode, static (n, v) => n with { FitMode = (BackdropFitMode)v });
@@ -519,10 +519,10 @@ internal sealed class EffectsPanel(Action closeOnEscape)
     {
         var s = fx.ColorGrade;
         var host = session.PostFxHost;
-        Ui.SectionHeader("Color grading & LUTs", s.Enabled ? "On" : "Off");
+        Ui.SectionHeader("Colour grading & LUTs", s.Enabled ? "On" : "Off");
 
         var edit = new EffectEdit<ColorGradeSettings>(s, closeOnEscape);
-        edit.Checkbox("Enable color grading##fx-grade-on", s.Enabled, static (n, v) => n with { Enabled = v });
+        edit.Checkbox("Enable colour grading##fx-grade-on", s.Enabled, static (n, v) => n with { Enabled = v });
         Ui.Tooltip("Colour grading, LUTs, chromatic aberration, film grain and vignette. The HUD keeps its colours.");
 
         if (!s.Enabled)
@@ -535,7 +535,7 @@ internal sealed class EffectsPanel(Action closeOnEscape)
         if (host.LastGradeProblem is { } lutErr)
             Ui.Banner("fx-grade-problem", Severity.Warning, lutErr);
 
-        if (EffectRows.Presets(ColorGradePresets.Names, "##fx-grade-preset-", static name => $"Apply {name} color grade without clearing your selected .cube LUT.") is { } preset)
+        if (EffectRows.Presets(ColorGradePresets.Names, "##fx-grade-preset-", static name => $"Apply the {name} colour grade without clearing your selected .cube LUT.") is { } preset)
             problem = fx.ApplyColorGradePreset(preset);
         edit.Reset("##fx-grade-reset", ColorGradeSettings.Default with { Enabled = true });
 
@@ -567,7 +567,7 @@ internal sealed class EffectsPanel(Action closeOnEscape)
             edit.Colour("Highlight tint", "##fx-grade-hitint", edit.Next.HighlightTint, static (n, v) => n with { HighlightTint = v });
             edit.Slider("Chromatic aberration", "##fx-grade-ca", edit.Next.ChromaticAberration, 0f, 3f, "%.2f", static (n, v) => n with { ChromaticAberration = v });
             edit.Checkbox("Freeze grain seed##fx-grade-gfreeze", edit.Next.GrainFreeze, static (n, v) => n with { GrainFreeze = v });
-            edit.Checkbox("Color film grain##fx-grade-gcolor", edit.Next.GrainColored, static (n, v) => n with { GrainColored = v });
+            edit.Checkbox("Colour film grain##fx-grade-gcolor", edit.Next.GrainColored, static (n, v) => n with { GrainColored = v });
             edit.Slider("Vignette roundness", "##fx-grade-viground", edit.Next.VignetteRoundness, 0f, 1f, "%.2f", static (n, v) => n with { VignetteRoundness = v });
             edit.Slider("Vignette feather", "##fx-grade-vigfeather", edit.Next.VignetteFeather, 0.05f, 1f, "%.2f", static (n, v) => n with { VignetteFeather = v });
             edit.Combo("Debug view", "##fx-grade-debug", "##fx-grade-dbg-", GradeDebugNames, (int)edit.Next.DebugView, static (n, v) => n with { DebugView = (ColorGradeDebugView)v });
@@ -740,7 +740,7 @@ internal sealed class EffectsPanel(Action closeOnEscape)
         }
 
         UiHelpers.SameLineIfFits(UiHelpers.IconTextButtonWidth(FontAwesomeIcon.Paste, "Paste"));
-        if (Ui.IconTextButton(FontAwesomeIcon.Paste, "Paste##fx-paste", "Apply copied post-processing effects from the clipboard."))
+        if (Ui.IconTextButton(FontAwesomeIcon.Paste, "Paste##fx-paste", "Apply copied effects from the clipboard. They replace every effect in use, shader lights included."))
         {
             if (PostFxRecords.FromText(ImGui.GetClipboardText() ?? string.Empty, out problem) is { } record)
             {
@@ -798,7 +798,7 @@ internal sealed class EffectsPanel(Action closeOnEscape)
         ImGui.TextUnformatted(preset.Name);
         ImGui.TableNextColumn();
 
-        if (Ui.IconButton("apply", FontAwesomeIcon.Check, "Apply this effects preset."))
+        if (Ui.IconButton("apply", FontAwesomeIcon.Check, "Apply this preset. It replaces every effect in use, shader lights included."))
         {
             problem = fx.ApplyRecord(preset.Record);
             if (problem == null)
@@ -833,7 +833,7 @@ internal sealed class EffectsPanel(Action closeOnEscape)
 
         var edit = new EffectEdit<GodRaySettings>(s, closeOnEscape);
         edit.Checkbox("Enable god rays##fx-godrays-on", s.Enabled, static (n, v) => n with { Enabled = v });
-        Ui.Tooltip("Shafts of light from the sun or a light.");
+        Ui.Tooltip("Shafts of light from a direction, a spot or one of your lights.");
 
         if (!s.Enabled)
         {
@@ -886,7 +886,7 @@ internal sealed class EffectsPanel(Action closeOnEscape)
                 ImGui.SetNextItemWidth(-1);
                 if (ImGui.DragFloat3("##fx-godrays-worldpos", ref worldPos, 0.02f, -5000f, 5000f, "%.2f"))
                     edit.Set(edit.Next with { WorldPos = worldPos, HasWorldPos = true });
-                if (Ui.IconTextButton(FontAwesomeIcon.Video, "At camera##fx-godrays-atcam", "Place the god ray spot in front of the camera.",
+                if (Ui.IconTextButton(FontAwesomeIcon.Video, "At camera##fx-godrays-atcam", "Place the god ray spot where the camera is.",
                         enabled: session.CameraControl.ViewPose is not null) && session.CameraControl.ViewPose is { } pose)
                     edit.Set(edit.Next with { WorldPos = pose.Position, HasWorldPos = true });
                 break;
