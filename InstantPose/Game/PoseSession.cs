@@ -199,7 +199,7 @@ internal sealed class PoseSession : IDisposable
             ], () => GPose.IsGPosing, message => log.Warning(message));
             Hooks =[GPose.EnterHook, GPose.ExitHook, Tracker.InitHook, Tracker.DtorHook, Tracker.TerminateHook, Skeletons.UpdateBonePhysics, Skeletons.FinalizeSkeletons,
                 Models.SetPositionHook, Spawner.GuardHook, TargetName.NameHook, CameraHooks.UpdateHook, CameraHooks.SceneViewHook, CameraHooks.CollisionHook,
-                CameraHooks.OrbitHook, WorldHooks.CopyHook, WorldHooks.UpdateHook, WorldHooks.WaterHook, WorldHooks.TimeHook, AppearanceHooks.CreateHook,
+                CameraHooks.OrbitHook, WorldHooks.CopyHook, WorldHooks.UpdateHook, WorldHooks.WaterHook, AppearanceHooks.CreateHook,
                 AppearanceHooks.EnableDrawHook, PostFxHost.OMSetRenderTargetsHook, PostFxHost.PresentHook, PostFxHost.ResizeBuffersHook, StillGame.Hook];
 
             GPose.StateChanged += OnGPoseChanged;

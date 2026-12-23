@@ -78,10 +78,6 @@ internal static class WorldSectionScenarios
 
         public void QueueFestivals(WorldFestival[] slots) => Log.Add("festivals queued");
 
-        public WorldWeatherPick? ReadWeatherPick() => null;
-
-        public void WriteWeatherPick(WorldWeatherPick pick) => Log.Add("pick");
-
         public EnvLayout? ReadSections()
         {
             Reads++;

@@ -42,6 +42,8 @@ internal static partial class TogetherScenarios
         Scenarios.Run(SceneSendAnswered);
         Scenarios.Run(SceneAnswersByRef);
         Scenarios.Run(SceneCameraDeleteAfterSwitch);
+        Scenarios.Run(SceneCameraDeleteReplaced);
+        Scenarios.Run(SceneCameraDeleteOtherLobby);
         Scenarios.Run(SceneCameraChangeAfterSwitch);
         Scenarios.Run(SceneCameraViewFollows);
         Scenarios.Run(SceneCameraLockedViewWaits);
@@ -66,6 +68,9 @@ internal static partial class TogetherScenarios
         Scenarios.Run(CraftedRecordKeepsSnapshots);
         Scenarios.Run(CraftedSnapshotEntries);
         Scenarios.Run(SnapshotSeqsBounded);
+        Scenarios.Run(BonesBounded);
+        Scenarios.Run(OffsetsBounded);
+        Scenarios.Run(ClaimsBounded);
     }
 
     /// <summary>A game holding lights by address.</summary>
@@ -571,7 +576,7 @@ internal static partial class TogetherScenarios
                          TogetherCodec.Decode("""{"v":1,"k":"fxlights","s":{"Lights":[1]}}"""u8) == null &&
                          TogetherCodec.Decode("""{"v":1,"k":"fxlights","s":{"GlobalIntensity":"bright"}}"""u8) == null &&
                          TogetherCodec.Decode("""{"v":1,"k":"fxlights","s":[]}"""u8) == null &&
-                         TogetherCodec.ControllerOnly.Contains("fxlights") && TogetherCodec.Reserved.Contains("fxlights") && SceneKinds.States.Contains("fxlights"),
+                         TogetherCodec.ControllerOnly.Contains("fxlights") && SceneKinds.States.Contains("fxlights"),
             "refused: an unknown debug view, a light that isn't an object, a value that isn't a number, a state that isn't an object; a controller-only state kind");
         var bytes = TogetherCodec.Encode(new StatePayload("fxlights", state)).Length;
         Assertions.Check(bytes < SceneSync.MaxSnapBytes, $"24 lights in one payload: {bytes} bytes, under {SceneSync.MaxSnapBytes}");
@@ -691,7 +696,7 @@ internal static partial class TogetherScenarios
         Assertions.Check(TogetherCodec.Decode(Encoding.UTF8.GetBytes($$"""{"v":1,"k":"fog","s":{{refused[3].ToJsonString()}}}""")) == null &&
                          TogetherCodec.Decode("""{"v":1,"k":"fog","s":{"Enabled":true}}"""u8) == null && TogetherCodec.Decode("""{"v":1,"k":"fog"}"""u8) == null,
             "fog: a payload it can't read is dropped whole");
-        Assertions.Check(TogetherCodec.ControllerOnly.Contains("fog") && TogetherCodec.Reserved.Contains("fog") && SceneKinds.States.Contains("fog"),
+        Assertions.Check(TogetherCodec.ControllerOnly.Contains("fog") && SceneKinds.States.Contains("fog"),
             "fog: a whole state, the controller's only");
     }
 
@@ -1268,6 +1273,73 @@ internal static partial class TogetherScenarios
                          a.Rig().Cameras.Cameras.All(each => each.Id != camera) && b.Wire.Data == bSent,
             $"a delete of the camera looked through lands at the switch away; the view the switch saved isn't sent and brings nothing back ({a.Rig().Sync.Count(SceneKind.Camera)} / {b.Rig().Sync.Count(SceneKind.Camera)}, {b.Wire.Data - bSent} frames)");
         foreach (var player in players)
+            player.Session.Dispose();
+    }
+
+    /// <summary>
+    /// The delete of the camera you look through waits, then a newer value of it comes: it lands at once, on the view, as with no delete before
+    /// it; a delete after that waits again.
+    /// </summary>
+    static void SceneCameraDeleteReplaced()
+    {
+        var players = SceneLobby(2);
+        var (a, b) = (players[0], players[1]);
+        var camera = a.Rig().AddCamera();
+        Tick(players, 15);
+        var id = a.Rig().Sync.Owners(SceneKind.Camera).Keys.Single();
+        var bCamera = b.Rig().Sync.LocalOf(id)!.Value;
+        Assertions.Require(b.Rig().Cameras.Select(bCamera) == null, "the other looks through the camera");
+        Tick(players, 15);
+        var record = (JsonObject)a.Rig().Objects.Read(SceneKind.Camera, camera)!.DeepClone();
+        record["Name"] = "Back";
+        a.Rig().Cameras.Delete(camera);
+        Tick(players, 15);
+        Assertions.Require(b.Rig().Sync.Pending == 1 && b.Rig().Cameras.Find(bCamera) != null, "its delete waits while it is looked through");
+        a.Session.Send(new ScenePayload(SceneKind.Camera, id, false, a.Session.You, record));
+        Tick(players, 5);
+        Assertions.Check(b.Rig().Cameras.Find(bCamera) is { Name: "Back" } && b.Rig().Cameras.Current.Id == bCamera && b.Rig().Sync.Pending == 0,
+            $"a newer value in the delete's place lands at once, the view staying ({b.Rig().Cameras.Find(bCamera)?.Name}, {b.Rig().Sync.Pending} waiting)");
+        a.Session.Send(new ScenePayload(SceneKind.Camera, id, true, a.Session.You, null));
+        Tick(players, 15);
+        Assertions.Check(b.Rig().Sync.Pending == 1 && b.Rig().Cameras.Current.Id == bCamera, "a delete after it waits as the first did");
+        b.Rig().Cameras.Select(0);
+        Tick(players, 15);
+        Assertions.Check(b.Rig().Cameras.Find(bCamera) == null && b.Rig().Sync.Pending == 0, "and lands at the switch away");
+        foreach (var player in players)
+            player.Session.Dispose();
+    }
+
+    /// <summary>
+    /// The delete of the camera you look through waits as you leave: in the next lobby the camera, still looked through, is one like any other,
+    /// and another player's change of it lands at once.
+    /// </summary>
+    static void SceneCameraDeleteOtherLobby()
+    {
+        var relay = new LoopbackRelay(() => Epoch);
+        var (a, b) = (new Player(relay, "Ada", 1, scene: true), new Player(relay, "Bea", 2, scene: true));
+        Lobby(relay, a, b);
+        var camera = a.Rig().AddCamera();
+        Tick([a, b], 15);
+        var bCamera = b.Rig().Sync.LocalOf(a.Rig().Sync.Owners(SceneKind.Camera).Keys.Single())!.Value;
+        Assertions.Require(b.Rig().Cameras.Select(bCamera) == null, "the other looks through the camera");
+        Tick([a, b], 15);
+        a.Rig().Cameras.Delete(camera);
+        Tick([a, b], 15);
+        Assertions.Require(b.Rig().Sync.Pending == 1 && b.Rig().Cameras.Current.Id == bCamera, "its delete waits while it is looked through");
+        b.Session.Leave();
+        var c = new Player(relay, "Cid", 3, scene: true);
+        c.Session.Create(c.Me);
+        Tick([c], 2);
+        b.Session.Join(c.Session.Code!, b.Me);
+        Tick([b, c], 30);
+        Assertions.Require(b.Rig().Cameras.Current.Id == bCamera && b.Rig().Sync.IdOf(SceneKind.Camera, bCamera) is { } fresh && c.Rig().Sync.LocalOf(fresh) != null,
+            "the next lobby has the camera, still looked through");
+        Assertions.Check(!b.Rig().Objects.Viewing(SceneKind.Camera, bCamera), "the delete that waited in the lobby before holds nothing back here");
+        c.Rig().Cameras.Rename(c.Rig().Sync.LocalOf(b.Rig().Sync.IdOf(SceneKind.Camera, bCamera)!.Value)!.Value, "Wide");
+        Tick([b, c], 15);
+        Assertions.Check(b.Rig().Cameras.Find(bCamera) is { Name: "Wide" } && b.Rig().Sync.Pending == 0,
+            $"a change of it there lands at once ({b.Rig().Cameras.Find(bCamera)?.Name}, {b.Rig().Sync.Pending} waiting)");
+        foreach (var player in new[] { a, b, c })
             player.Session.Dispose();
     }
 

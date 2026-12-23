@@ -55,10 +55,6 @@ internal static class WorldWaterHousingScenarios
 
         public byte[] ReadZoneWeathers() => [2];
 
-        public WorldWeatherPick? ReadWeatherPick() => null;
-
-        public void WriteWeatherPick(WorldWeatherPick pick) => log.Add("pick");
-
         public EnvLayout? ReadSections() => default(EnvLayout);
 
         public void WriteSections(in EnvLayout values, WorldParts sections) => log.Add($"sections {sections}");

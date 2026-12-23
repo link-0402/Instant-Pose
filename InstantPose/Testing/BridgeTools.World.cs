@@ -1288,8 +1288,6 @@ internal sealed partial class BridgeTools
                 ["heldTime"] = locks.HeldTime is { } held ? EorzeaNode(held) : null,
                 ["weatherLocked"] = locks.WeatherLocked,
                 ["heldWeather"] = locks.HeldWeather,
-                ["weatherRoute"] = WorldLocks.Route.ToString(),
-                ["timeByHook"] = WorldLocks.TimeByHook,
             },
             ["sections"] = state.ReadSections() is { } sections ? SectionsNode(sections) : null,
             ["housing"] = state.ReadHousing() is { } house ? HousingNode(house) : null,
@@ -1309,16 +1307,12 @@ internal sealed partial class BridgeTools
                 ["copyOn"] = hooks.CopyOn,
                 ["updateOn"] = hooks.UpdateOn,
                 ["waterOn"] = hooks.WaterOn,
-                ["timeOn"] = hooks.TimeOn,
             },
             ["baseline"] = new JsonObject
             {
                 ["touched"] = PartsNode(baseline.Touched),
                 ["time"] = baseline.Time is { } time ? new JsonObject { ["override"] = time.Override, ["overridden"] = time.Overridden } : null,
                 ["weather"] = baseline.Weather is { } found ? new JsonObject { ["active"] = found.Active, ["transitionTime"] = Finite(found.TransitionTime) } : null,
-                ["weatherPick"] = baseline.WeatherPick is { } pick
-                    ? new JsonObject { ["weatherOverride"] = pick.WeatherOverride, ["individualWeatherId"] = pick.IndividualWeatherId, ["individualFlag"] = pick.IndividualFlag }
-                    : null,
                 ["sectionTerritory"] = baseline.SectionTerritory == 0 ? null : baseline.SectionTerritory,
                 // Only the touched sections, by their named fields: an untouched one holds nothing.
                 ["sections"] = (baseline.Touched & WorldParts.Sections) != 0
@@ -1337,14 +1331,12 @@ internal sealed partial class BridgeTools
                 ["offThread"] = other.OffThread,
                 ["weatherWrites"] = other.WeatherWrites,
                 ["waterSkips"] = other.WaterSkips,
-                ["timeWrites"] = hooks.TimeWrites,
             },
             ["hooks"] = new JsonArray([.. new[]
             {
                 (hooks.CopyHook, hooks.CopyScan),
                 (hooks.UpdateHook, hooks.UpdateScan),
                 (hooks.WaterHook, hooks.WaterScan),
-                (hooks.TimeHook, hooks.TimeScan),
             }.Select(pair => (JsonNode)new JsonObject
             {
                 ["name"] = pair.Item1.Name,

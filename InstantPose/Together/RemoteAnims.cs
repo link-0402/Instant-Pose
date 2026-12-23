@@ -198,8 +198,7 @@ internal sealed class RemoteAnims(IRemoteAnimTarget target, SyncIds ids, RemoteA
         if (!anims.TryGetValue(offsets.Actor, out var kept))
             anims[offsets.Actor] = kept = new Anim();
         kept.Incoming ??= new Dictionary<string, BoneOffset>(StringComparer.Ordinal);
-        foreach (var (key, value) in offsets.Bones)
-            kept.Incoming[key] = value;
+        RemoteApply.Merge(kept.Incoming, offsets.Bones);
         if (!offsets.End)
             return;
         kept.Offsets = kept.Incoming;

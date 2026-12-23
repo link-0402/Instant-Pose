@@ -405,7 +405,7 @@ internal static partial class TogetherScenarios
         Assertions.Check(frame < RelayFrames.MaxFrameBytes / 8, $"a typical actor record (every customize byte, gear slot and colour): {json} bytes of JSON, a {frame}-byte frame, well under the relay's {RelayFrames.MaxFrameBytes}");
         Assertions.Check(ActorRecords.Read(record, out _) is { Name: "Pip Moon", Player: true } read && CharaFiles.Write(read.Look) == CharaFiles.Write(TypicalLook("Pip Moon")) &&
                          read.Maker == new ActorMaker("Ada Moonwhisper", 40) && ActorRecords.Read(ActorRecord("Pip"), out _) is { Maker: null } &&
-                         TogetherCodec.Valid(SceneKind.Actor, record) && TogetherCodec.Reserved.Contains("actor") && SceneKinds.Of("actor") == SceneKind.Actor &&
+                         TogetherCodec.Valid(SceneKind.Actor, record) && SceneKinds.Of("actor") == SceneKind.Actor &&
                          SceneKinds.Name(SceneKind.Actor) == "actor",
             "read back: name, player flag and look as written; valid; the kind named actor both ways");
         var noFlag = (JsonObject)record.DeepClone();

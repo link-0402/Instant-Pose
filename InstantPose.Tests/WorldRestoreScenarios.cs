@@ -87,10 +87,6 @@ internal static class WorldRestoreScenarios
 
         public void QueueFestivals(WorldFestival[] slots) => Log.Add("festivals queued");
 
-        public WorldWeatherPick? ReadWeatherPick() => null;
-
-        public void WriteWeatherPick(WorldWeatherPick pick) => Log.Add($"pick {pick}");
-
         public EnvLayout? ReadSections() => State;
 
         public void WriteSections(in EnvLayout values, WorldParts sections)

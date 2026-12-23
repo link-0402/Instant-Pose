@@ -92,9 +92,6 @@ internal static class XcpReader
 
     /// <summary>A record's float32 field <paramref name="field"/> (0 to 7).</summary>
     private static float Field(ReadOnlySpan<byte> record, int field) => BinaryPrimitives.ReadSingleLittleEndian(record[(4 * field)..]);
-
-    private static string Printable(ReadOnlySpan<byte> bytes) =>
-        string.Concat(bytes.ToArray().Select(value => value is >= 0x20 and < 0x7F ? ((char)value).ToString() : $"\\x{value:X2}"));
 }
 
 /// <summary>A playback's own settings (Brio's <c>CutsceneCameraSettings</c>): the scale and offset on the keyframes' positions, loop, and the FoV from the file.</summary>

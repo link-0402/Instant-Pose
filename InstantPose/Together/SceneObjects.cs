@@ -62,6 +62,14 @@ internal sealed class SceneObjects(LightList lights, PropSpawns props, CameraLis
     public bool Viewing(SceneKind kind, int local) =>
         kind == SceneKind.Camera && cameras.Current.Id == local && (!cameras.TakesRemote || deleteWaits.Contains(local));
 
+    public void DeleteReplaced(SceneKind kind, int local)
+    {
+        if (kind == SceneKind.Camera)
+            deleteWaits.Remove(local);
+    }
+
+    public void Forget() => deleteWaits.Clear();
+
     public IEnumerable<(SceneKind Kind, int Local)> Objects =>
         lights.Views.Where(view => !view.Unsaved).Select(view => (SceneKind.Light, view.Id))
             .Concat(props.Views.Select(view => (SceneKind.Prop, view.Id)))

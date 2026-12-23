@@ -11,21 +11,10 @@ internal readonly record struct WorldWeather(byte Active, float TransitionTime);
 
 /// <summary>
 /// The weather manager's own pick (<c>WeatherManager.WeatherOverride</c> +0x65, <c>IndividualWeatherId</c> +0x67 and the unnamed byte at
-/// +0x68): its update copies the individual weather into the override while the byte is 1 (p6-map section 3). Read and put back only on the
-/// individual weather route (<see cref="WeatherRoute"/>).
+/// +0x68): its update copies the individual weather into the override while the byte is 1 (p6-map section 3). Only read, for the Bridge's
+/// restore_check: a held weather goes into <c>EnvManager.ActiveWeather</c> instead.
 /// </summary>
 internal readonly record struct WorldWeatherPick(byte WeatherOverride, byte IndividualWeatherId, byte IndividualFlag);
-
-/// <summary>
-/// How a held weather is held (p6-map section 4 and open check 3): written into <c>EnvManager.ActiveWeather</c> before each environment update
-/// (Ktisis's way, the map's recommendation), or handed to the weather manager as its individual weather, which its update turns into the
-/// override. The route in use is <see cref="WorldLocks.Route"/>.
-/// </summary>
-internal enum WeatherRoute
-{
-    ActiveWeather,
-    IndividualWeather,
-}
 
 /// <summary>
 /// The house's runtime brightness and SSAO and the saved values (<c>IndoorTerritory</c>; <see cref="Interior"/> is its address, an identity
@@ -79,11 +68,6 @@ internal interface IWorldGame
     /// <summary>The zone's weathers (<see cref="ZoneWeathers.Parse"/> of the environment scene's <c>WeatherIds</c>); empty without a scene.</summary>
     byte[] ReadZoneWeathers();
 
-    /// <summary>The weather manager's pick, or null without one.</summary>
-    WorldWeatherPick? ReadWeatherPick();
-
-    void WriteWeatherPick(WorldWeatherPick pick);
-
     /// <summary>The environment state's sections, or null without an environment manager.</summary>
     EnvLayout? ReadSections();
 
@@ -128,7 +112,7 @@ internal interface IWorldGame
 /// <item>Weather: hook off, then, on GPose end, unload and a release, the zone's weather now (<c>WeatherManager.GetCurrentWeather()</c>, or
 /// the weather shown at the touch when that is 0) written into <c>ActiveWeather</c>: the game doesn't pick it again by itself until GPose is
 /// entered again (measured in game 2026-12-04, Empyreum: a held weather stayed after the release and after GPose). A zone change and logout
-/// only let it go: the new zone picks its own. On the individual weather route, the weather manager's pick goes back as found instead.</item>
+/// only let it go: the new zone picks its own.</item>
 /// <item>Sections: the game's fresh values, which the state copy detour hands over every frame (<see cref="Fresh"/>; read at the touch in case
 /// it doesn't run), written back on GPose end and unload while the zone is the touch's; dropped on a zone change, on logout and in another
 /// zone, which bring their own.</item>
@@ -148,9 +132,8 @@ internal interface IWorldGame
 /// release). No game access: the offline tests compile this file. Framework thread only.
 /// </summary>
 /// <param name="gposing">Whether the game is in GPose at the restore: the time is written back only then.</param>
-internal sealed class WorldBaseline(IWorldGame game, Action letGo, Func<bool> gposing, Action<string>? warn = null, WeatherRoute? weatherRoute = null)
+internal sealed class WorldBaseline(IWorldGame game, Action letGo, Func<bool> gposing, Action<string>? warn = null)
 {
-    private readonly WeatherRoute route = weatherRoute ?? WorldLocks.Route;
     private EnvLayout sections;
 
     /// <summary>The parts a feature changed since the last restore.</summary>
@@ -161,9 +144,6 @@ internal sealed class WorldBaseline(IWorldGame game, Action letGo, Func<bool> gp
 
     /// <summary>The weather shown at its touch, for the report; null while untouched.</summary>
     public WorldWeather? Weather { get; private set; }
-
-    /// <summary>The weather manager's pick at the weather's touch, on the individual weather route only; null otherwise.</summary>
-    public WorldWeatherPick? WeatherPick { get; private set; }
 
     /// <summary>The zone the sections were touched in; 0 while none is touched.</summary>
     public uint SectionTerritory { get; private set; }
@@ -192,14 +172,11 @@ internal sealed class WorldBaseline(IWorldGame game, Action letGo, Func<bool> gp
         var fresh = parts & WorldParts.All & ~Touched;
         WorldTime? time = null;
         WorldWeather? weather = null;
-        WorldWeatherPick? pick = null;
         EnvLayout? read = null;
         WorldHousing? house = null;
         if ((fresh & WorldParts.Time) != 0 && (time = game.ReadTime()) == null)
             return false;
         if ((fresh & WorldParts.Weather) != 0 && (weather = game.ReadWeather()) == null)
-            return false;
-        if ((fresh & WorldParts.Weather) != 0 && route == WeatherRoute.IndividualWeather && (pick = game.ReadWeatherPick()) == null)
             return false;
         if ((fresh & WorldParts.Sections) != 0 && (read = game.ReadSections()) == null)
             return false;
@@ -214,8 +191,6 @@ internal sealed class WorldBaseline(IWorldGame game, Action letGo, Func<bool> gp
             Time = time;
         if (weather != null)
             Weather = weather;
-        if (pick != null)
-            WeatherPick = pick;
         if (read is { } values)
         {
             if ((Touched & WorldParts.Sections) == 0)
@@ -253,7 +228,6 @@ internal sealed class WorldBaseline(IWorldGame game, Action letGo, Func<bool> gp
         var touched = Touched;
         var time = Time;
         var weather = Weather;
-        var pick = WeatherPick;
         var kept = sections;
         var territory = SectionTerritory;
         var housing = Housing;
@@ -262,7 +236,6 @@ internal sealed class WorldBaseline(IWorldGame game, Action letGo, Func<bool> gp
         Touched = WorldParts.None;
         Time = null;
         Weather = null;
-        WeatherPick = null;
         SectionTerritory = 0;
         sections = default;
         Housing = null;
@@ -272,7 +245,7 @@ internal sealed class WorldBaseline(IWorldGame game, Action letGo, Func<bool> gp
         // The new zone loads its own festivals: nothing waiting goes on there, touched or not.
         if (exit is WorldExit.ZoneChanged or WorldExit.Logout)
             FestivalQueue.Drop();
-        var result = PutBack(touched, time, weather, pick, kept, territory, housing, festivals, festivalTerritory, exit, reason);
+        var result = PutBack(touched, time, weather, kept, territory, housing, festivals, festivalTerritory, exit, reason);
         // No tick comes after an unload: a set still waiting goes to the game's own queue.
         if (exit == WorldExit.Unload)
             Try(() => FestivalQueue.Flush(), "the festivals waiting for the layout", reason);
@@ -291,7 +264,6 @@ internal sealed class WorldBaseline(IWorldGame game, Action letGo, Func<bool> gp
             return default;
         var time = (released & WorldParts.Time) != 0 ? Time : null;
         var weather = (released & WorldParts.Weather) != 0 ? Weather : null;
-        var pick = (released & WorldParts.Weather) != 0 ? WeatherPick : null;
         var kept = sections;
         var territory = SectionTerritory;
         var housing = Housing;
@@ -301,10 +273,7 @@ internal sealed class WorldBaseline(IWorldGame game, Action letGo, Func<bool> gp
         if ((released & WorldParts.Time) != 0)
             Time = null;
         if ((released & WorldParts.Weather) != 0)
-        {
             Weather = null;
-            WeatherPick = null;
-        }
         if ((Touched & WorldParts.Sections) == 0)
             SectionTerritory = 0;
         if ((Touched & WorldParts.Housing) == 0)
@@ -314,10 +283,10 @@ internal sealed class WorldBaseline(IWorldGame game, Action letGo, Func<bool> gp
             Festivals = null;
             FestivalTerritory = 0;
         }
-        return PutBack(released, time, weather, pick, kept, territory, housing, festivals, festivalTerritory, WorldExit.GPoseEnded, reason);
+        return PutBack(released, time, weather, kept, territory, housing, festivals, festivalTerritory, WorldExit.GPoseEnded, reason);
     }
 
-    private WorldRestore PutBack(WorldParts touched, WorldTime? time, WorldWeather? weather, WorldWeatherPick? pick, in EnvLayout kept, uint territory,
+    private WorldRestore PutBack(WorldParts touched, WorldTime? time, WorldWeather? weather, in EnvLayout kept, uint territory,
         WorldHousingFound? housing, WorldFestival[]? festivals, uint festivalTerritory, WorldExit exit, string reason)
     {
         if (touched == WorldParts.None)
@@ -337,15 +306,7 @@ internal sealed class WorldBaseline(IWorldGame game, Action letGo, Func<bool> gp
             else
                 dropped |= WorldParts.Time;
         }
-        if ((touched & WorldParts.Weather) != 0 && pick is { } foundPick)
-        {
-            letGoParts &= ~WorldParts.Weather;
-            if (Try(() => game.WriteWeatherPick(foundPick), "the weather manager's pick", reason))
-                written |= WorldParts.Weather;
-            else
-                dropped |= WorldParts.Weather;
-        }
-        else if ((touched & WorldParts.Weather) != 0 && route == WeatherRoute.ActiveWeather && !placeGone && ZoneWeather(weather) is var zone and not 0)
+        if ((touched & WorldParts.Weather) != 0 && !placeGone && ZoneWeather(weather) is var zone and not 0)
         {
             // The game keeps the held id until GPose is entered again (measured 2026-12-04): the zone's weather goes back in by hand.
             letGoParts &= ~WorldParts.Weather;

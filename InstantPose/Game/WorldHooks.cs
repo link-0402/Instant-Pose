@@ -1,7 +1,6 @@
 using Dalamud.Hooking;
 using Dalamud.Plugin.Services;
 using FFXIVClientStructs.FFXIV.Client.Graphics.Environment;
-using CsFramework = FFXIVClientStructs.FFXIV.Client.System.Framework.Framework;
 
 namespace InstantPose.Game;
 
@@ -22,15 +21,11 @@ internal sealed record WorldScan(string Name, string Source, nint[] Expected, Si
 /// overridden sections go to the baseline and the plan's are written. Calls into any other destination are counted with the last one seen, for
 /// open check 1.</item>
 /// <item>The environment manager update, by Ktisis's signature: before the game's update, the held weather goes into <c>ActiveWeather</c>
-/// (Ktisis's <c>EnvUpdateDetour</c>, here only for <c>EnvManager.Instance()</c> on the framework thread and without its time write), or, on
-/// the individual weather route (<see cref="WorldLocks.Route"/>), to the weather manager as its individual weather.</item>
+/// (Ktisis's <c>EnvUpdateDetour</c>, here only for <c>EnvManager.Instance()</c> on the framework thread and without its time write).</item>
 /// <item>The water update, by Ktisis's signature (Brio's reaches the same function): skipped, returning 0, while the water is frozen, as both
 /// do.</item>
-/// <item>The Eorzea time update (0xE15700), by Ktisis's signature: made and never turned on while <see cref="WorldLocks.TimeByHook"/> is off,
-/// the fallback of p6-map open check 2. On, before the game's function it would write the held time into <c>EorzeaTimeOverride</c> with
-/// <c>IsEorzeaTimeOverridden</c> set (Ktisis's <c>UpdateTimeDetour</c> writes the clock and the override without the flag, which the game
-/// adds to the clock as an offset). Not part of the probe.</item>
 /// </list>
+/// The time needs no hook: the game's own override flag holds it (<see cref="WorldLocks"/>).
 /// Ktisis's housing SSAO signature (<c>Services/Data/HousingDataService.cs</c>) is scanned at load and never hooked: its one function is
 /// called by <c>WorldState.WriteSsao</c> (<see cref="SsaoAddress"/>). Brio's state copy, territory weather, Eorzea time, water and
 /// "environment part" signatures are scanned only, never hooked, for the Bridge's report; those scans run on the first report and are kept.
@@ -46,9 +41,6 @@ internal sealed unsafe class WorldHooks : IDisposable
     // Ktisis EnvModule.cs:141. Offline: unique, +0x299120, one caller.
     private const string WaterSignature = "48 8B C4 48 89 58 18 57 48 81 EC ?? ?? ?? ?? 0F B6 B9 ?? ?? ?? ??";
 
-    // Ktisis EnvModule.cs:129. Offline: unique, +0xE15700, one caller (+0x604B77, beside the territory weather update's call).
-    private const string TimeSignature = "48 89 5C 24 ?? 57 48 83 EC 30 4C 8B 15 ?? ?? ?? ??";
-
     private const string BrioCopySignature = "0F 10 42 08 0F 11 41 08 F2 0F 10 4A 18";
     // Brio's detour skips the whole function (EnvironmentService.cs:280-284); not adopted.
     private const string BrioTerritoryWeatherSignature = "48 89 5C 24 ?? 55 56 57 48 83 EC ?? 48 8B F9 48 8D 0D";
@@ -63,7 +55,6 @@ internal sealed unsafe class WorldHooks : IDisposable
     private delegate nint CopyDelegate(nint dest, nint source);
     private delegate nint UpdateDelegate(EnvManager* env, float a2, float a3);
     private delegate nint WaterDelegate(nint renderer);
-    private delegate void TimeDelegate(nint a1);
 
     private readonly HookFactory hooks;
     private readonly WorldBaseline baseline;
@@ -71,12 +62,10 @@ internal sealed unsafe class WorldHooks : IDisposable
     private readonly SignatureScan copyScan;
     private readonly SignatureScan updateScan;
     private readonly SignatureScan waterScan;
-    private readonly SignatureScan timeScan;
     private readonly SignatureScan ssaoScan;
     private readonly Hook<CopyDelegate>? copyHook;
     private readonly Hook<UpdateDelegate>? updateHook;
     private readonly Hook<WaterDelegate>? waterHook;
-    private readonly Hook<TimeDelegate>? timeHook;
     private readonly Lazy<IReadOnlyList<WorldScan>> scans;
     private long copyOurs;
     private long copyOther;
@@ -84,7 +73,6 @@ internal sealed unsafe class WorldHooks : IDisposable
     private long offThread;
     private long weatherWrites;
     private long waterSkips;
-    private long timeWrites;
     private nint lastOther;
     // Swapped whole by Apply; the detours read it once per call.
     private volatile WorldPlan plan = WorldPlan.None;
@@ -101,8 +89,6 @@ internal sealed unsafe class WorldHooks : IDisposable
         updateHook = hooks.FromScan<UpdateDelegate>(UpdateHook, updateScan, UpdateDetour);
         waterScan = hooks.Scan(WaterSignature);
         waterHook = hooks.FromScan<WaterDelegate>(WaterHook, waterScan, WaterDetour);
-        timeScan = hooks.Scan(TimeSignature);
-        timeHook = hooks.FromScan<TimeDelegate>(TimeHook, timeScan, TimeDetour);
         ssaoScan = hooks.Scan(SsaoSignature);
         if (SsaoProblem is { } problem)
             log.Warning(problem);
@@ -115,16 +101,12 @@ internal sealed unsafe class WorldHooks : IDisposable
 
     public HookStatus WaterHook { get; } = new("Water update", "Ktisis signature");
 
-    public HookStatus TimeHook { get; } = new("Eorzea time update", "Ktisis signature");
-
-    /// <summary>The scans of the four hooked signatures, made at load.</summary>
+    /// <summary>The scans of the three hooked signatures, made at load.</summary>
     public SignatureScan CopyScan => copyScan;
 
     public SignatureScan UpdateScan => updateScan;
 
     public SignatureScan WaterScan => waterScan;
-
-    public SignatureScan TimeScan => timeScan;
 
     /// <summary>The housing SSAO function's scan, made at load.</summary>
     public SignatureScan SsaoScan => ssaoScan;
@@ -151,11 +133,6 @@ internal sealed unsafe class WorldHooks : IDisposable
 
     public bool WaterOn => waterHook?.IsEnabled == true;
 
-    public bool TimeOn => timeHook?.IsEnabled == true;
-
-    /// <summary>The time detour's writes of the held time (only while the time hook is on).</summary>
-    public long TimeWrites => Interlocked.Read(ref timeWrites);
-
     /// <summary>
     /// The state copy detour's framework-thread calls into the environment manager's state (ours) and into any other destination, the copies
     /// it wrote the plan's sections into, and the last other destination; counted only while the hook is on.
@@ -177,7 +154,6 @@ internal sealed unsafe class WorldHooks : IDisposable
         Set(CopyHook, copyHook, next.NeedsCopy);
         Set(UpdateHook, updateHook, next.NeedsUpdate);
         Set(WaterHook, waterHook, next.NeedsWater);
-        Set(TimeHook, timeHook, next.NeedsTime);
     }
 
     private void Set<T>(HookStatus status, Hook<T>? hook, bool on) where T : Delegate
@@ -199,7 +175,6 @@ internal sealed unsafe class WorldHooks : IDisposable
         new("environment update", "Ktisis EnvModule.cs:119 (hooked)", [0x74250], updateScan),
         new("territory weather", "Brio EnvironmentService.cs:111", [0xE15470], hooks.Scan(BrioTerritoryWeatherSignature)),
         new("Eorzea time", "Brio TimeService.cs:97", [0xD3670, 0xD37B0], hooks.Scan(BrioTimeSignature)),
-        new("Eorzea time", "Ktisis EnvModule.cs:129 (hooked, off: open check 2's fallback)", [0xE15700], timeScan),
         new("water", "Ktisis EnvModule.cs:141 (hooked)", [0x299120], waterScan),
         new("water", "Brio WorldRenderingService.cs:42", [0x299120], hooks.Scan(BrioWaterSignature)),
         new("environment part", "Brio EnvironmentService.cs:122", [0x6ED00], hooks.Scan(BrioEnvironmentPartSignature)),
@@ -249,8 +224,7 @@ internal sealed unsafe class WorldHooks : IDisposable
             // Before the game's update, only into the one environment manager.
             else if (current.Weather is { } weather && env != null && (nint)env == WorldState.EnvManagerAddress())
             {
-                // The one-line route switch of p6-map open check 3.
-                if (WorldLocks.Route == WeatherRoute.IndividualWeather) WorldState.HoldIndividualWeather(weather); else env->ActiveWeather = weather;
+                env->ActiveWeather = weather;
                 Interlocked.Increment(ref weatherWrites);
             }
         }
@@ -281,38 +255,13 @@ internal sealed unsafe class WorldHooks : IDisposable
         return waterHook!.OriginalDisposeSafe(renderer);
     }
 
-    private void TimeDetour(nint a1)
-    {
-        var current = plan;
-        try
-        {
-            TimeHook.Record();
-            if (!OnFrameworkThread)
-                Interlocked.Increment(ref offThread);
-            // Before the game's time function: the held time as the override with its flag, never the clock.
-            else if (current.Time is { } time && CsFramework.Instance() is var framework && framework != null)
-            {
-                framework->ClientTime.EorzeaTimeOverride = time;
-                framework->ClientTime.IsEorzeaTimeOverridden = true;
-                Interlocked.Increment(ref timeWrites);
-            }
-        }
-        catch (Exception error)
-        {
-            TimeHook.Fail(error, log);
-        }
-        timeHook!.OriginalDisposeSafe(a1);
-    }
-
     public void Dispose()
     {
         copyHook?.Dispose();
         updateHook?.Dispose();
         waterHook?.Dispose();
-        timeHook?.Dispose();
         CopyHook.MarkDisposed();
         UpdateHook.MarkDisposed();
         WaterHook.MarkDisposed();
-        TimeHook.MarkDisposed();
     }
 }
