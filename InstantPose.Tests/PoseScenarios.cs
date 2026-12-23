@@ -21,6 +21,7 @@ internal static class PoseScenarios
         Scenarios.Run(GestureHistory);
         Scenarios.Run(HistoryTrim);
         Scenarios.Run(CancelAndEmptyGestures);
+        Scenarios.Run(BeginInTheFrameOneEnded);
         Scenarios.Run(GestureRefusals);
         Scenarios.Run(GestureKeepsItsWatch);
         Scenarios.Run(RidesAlongWithMotion);
@@ -283,6 +284,29 @@ internal static class PoseScenarios
         gestures.Begin(Key);
         Assertions.Check(!gestures.End() && history.UndoCount(Key.ObjectIndex) == 1, "a gesture without updates leaves no step");
         Assertions.Check(!gestures.End() && !gestures.Cancel(), "nothing to end or cancel");
+    }
+
+    static void BeginInTheFrameOneEnded()
+    {
+        var (captures, store, history, gestures) = Session();
+        var partial = Partial();
+        var basePose = Model(Locals());
+        var before = store.Snapshot;
+        Frame(captures, store, partial, basePose);
+        gestures.Begin(Key, GestureMode.Start);
+        MotionTransform[] target = [];
+        // On over the frames after the mouse let go, until another edit begins.
+        for (var i = 1; i <= 3; i++)
+        {
+            Frame(captures, store, partial, basePose);
+            gestures.Update(pose => target = PoseTargets.Turned(partial, pose, Spine, Quaternion.CreateFromAxisAngle(Vector3.UnitY, 0.2f * i)));
+        }
+        gestures.End();
+        gestures.Begin(Key, GestureMode.Start);
+        Assertions.Check(FirstDifference(gestures.Active!.Start, target) < 0, "a gesture begun in the frame another ended in starts from its last update");
+        gestures.Cancel();
+        Assertions.Check(history.UndoCount(Key.ObjectIndex) == 1 && gestures.Undo(Key.ObjectIndex) && EditStore.SameActor(before, store.Snapshot, Key.ObjectIndex),
+            "a gesture over several frames is one step, undone exactly");
     }
 
     static void GestureRefusals()

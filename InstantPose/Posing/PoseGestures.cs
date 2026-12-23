@@ -140,7 +140,8 @@ internal sealed class PoseGestures(EditStore store, PoseHistory history, PoseCap
     ExpressionStore? expressions = null)
 {
     // The writer frame in which the edits last changed outside an update (a cancel, an undo, a reset): that frame's final
-    // poses still show the edits from before, so a gesture beginning in it builds its start from the base pose instead.
+    // poses still show the edits from before, so a gesture beginning in it builds its start from the base pose instead. So does one beginning in the
+    // frame another ended in with an update.
     private long restoredFrame = -1;
 
     /// <summary>The single-partial gesture under way, or null (a group gesture is <see cref="Group"/>).</summary>
@@ -357,6 +358,8 @@ internal sealed class PoseGestures(EditStore store, PoseHistory history, PoseCap
             return false;
         Active = null;
         Finish(gesture);
+        if (gesture.Updates > 0 && gesture.UpdatedFrame == captures.Frame)
+            restoredFrame = captures.Frame;
         var pushed = Push(gesture.Key.ObjectIndex, gesture.StartEdits, gesture.WeightsStart);
         Raise(GestureChange.Ended, gesture.Key.ObjectIndex);
         return pushed;

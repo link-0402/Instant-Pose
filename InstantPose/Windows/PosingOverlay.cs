@@ -95,7 +95,7 @@ internal sealed partial class PosingOverlay : Window
         ImGui.SetNextWindowPos(viewport.Pos);
         ImGui.SetNextWindowSize(viewport.Size);
         // While a gizmo (a bone's or a light's) is dragged the window takes the mouse, so the game's camera stays put.
-        Flags = editor.Drag == DragSource.Mouse || LightDragging || placeDrag != null ? Still & ~ImGuiWindowFlags.NoInputs : Still;
+        Flags = editor is { Drag: DragSource.Mouse, Settling: false } || LightDragging || placeDrag != null ? Still & ~ImGuiWindowFlags.NoInputs : Still;
         ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, Vector2.Zero);
         ImGui.PushStyleVar(ImGuiStyleVar.WindowBorderSize, 0f);
     }
@@ -171,7 +171,7 @@ internal sealed partial class PosingOverlay : Window
 
         // A dot takes the mouse when no window, field, popup, drag or the gizmo (as of last frame) has it.
         var hover = -1;
-        if (editor.Drag == null && !gizmoOver && !ImGui.IsWindowHovered(ImGuiHoveredFlags.AnyWindow) && !ImGui.IsAnyItemActive() &&
+        if ((editor.Drag == null || editor.Settling) && !gizmoOver && !ImGui.IsWindowHovered(ImGuiHoveredFlags.AnyWindow) && !ImGui.IsAnyItemActive() &&
             !ImGui.IsPopupOpen("", ImGuiPopupFlags.AnyPopupId | ImGuiPopupFlags.AnyPopupLevel) &&
             (!ImGui.IsAnyMouseDown() || ImGui.IsMouseClicked(ImGuiMouseButton.Left)))
             hover = BoneOverlayModes.Nearest(dotAt, dotShown, ImGui.GetMousePos(), Scaled(10), dotHelper);
@@ -330,6 +330,9 @@ internal sealed partial class PosingOverlay : Window
         // The game must not turn its camera with the drag.
         if (dragging || over)
             ImGui.SetNextFrameWantCaptureMouse(true);
+        // Taken again while the last drag's elbow or knee is still on its way: that drag ends first.
+        if (dragging && editor.Settling)
+            editor.GizmoEnd();
         // Alt switches the Hand contact box for the drag while it is held; the release keeps the last frame's.
         if (dragging && free && (editor.Drag == null || editor.Drag == DragSource.Mouse))
             editor.ContactHeld = keys.Alt;
@@ -344,9 +347,11 @@ internal sealed partial class PosingOverlay : Window
         editor.FrameSeconds = ImGui.GetIO().DeltaTime;
         if (!dragging)
         {
-            editor.GizmoEnd();
+            var released = !editor.Settling;
+            editor.GizmoRelease();
             // As after a dot's click: the drag's click fell on nothing, so the window takes the keyboard back.
-            window.BringBonesToFront();
+            if (released)
+                window.BringBonesToFront();
             return;
         }
         // The ray snap puts the gizmo as it shows on the hit; the dot offset comes off below as after any drag.

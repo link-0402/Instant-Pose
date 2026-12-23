@@ -33,6 +33,7 @@ internal static class KeepOutScenarios
         Scenarios.Run(AGuardReadyInTheMiddleEasesIn);
         Scenarios.Run(AnElbowChangingSidesIsEased);
         Scenarios.Run(APlainDragIsNeverEased);
+        Scenarios.Run(AKneeNeverStepsFar);
         Scenarios.Run(ALimbDrawnOffItsBonesSwingsOut);
     }
 
@@ -127,6 +128,7 @@ internal static class KeepOutScenarios
             Assertions.Check(!ReferenceEquals(eased, kept) && Vector3.Distance(eased[at].Position, solved[at].Position) < Vector3.Distance(kept[at].Position, solved[at].Position) &&
                 Vector3.Distance(Shown(solved)[end].Position, Shown(eased)[end].Position) < 1e-4f && PoseFixture.Near(Shown(solved)[end].Rotation, Shown(eased)[end].Rotation, 1e-4f),
                 $"{what}: a frame on its way out it does as well");
+            Assertions.Check(Vector3.Distance(eased[at].Position, solved[at].Position) < .01f, $"{what}: and goes no further in it than one that isn't ({Vector3.Distance(eased[at].Position, solved[at].Position) * 1000:F1} mm)");
         }
         var plain = HandContactScenarios.Build();
         var foot = Drag(plain, "j_asi_d_l");
@@ -357,21 +359,26 @@ internal static class KeepOutScenarios
     }
 
     /// <summary>
-    /// <paramref name="solves"/> shown a frame each, then the last one until nothing is behind: no joint turns faster than <see cref="LimbEase.Speed"/>,
-    /// the end is where the solve has it, and what is shown at last is the solve. How many frames it was behind.
+    /// <paramref name="solves"/> shown a frame each, <paramref name="seconds"/> long, then the last one until nothing is behind: no joint goes further
+    /// round than the end was moved and <see cref="LimbEase.Speed"/> takes it, the end is where the solve has it, and what is shown at last is the
+    /// solve. How many frames it was behind.
     /// </summary>
-    static int Shown(Rig rig, string end, IReadOnlyList<MotionTransform[]> solves, string what)
+    static int Shown(Rig rig, string end, IReadOnlyList<MotionTransform[]> solves, string what, float seconds = Frame)
     {
         var ease = new LimbEase(rig.Skeleton, rig.Pose, [rig.At(end)]);
-        var (last, shown, behind, turn, solvedTurn, off) = (rig.Pose, rig.Pose, 0, 0f, 0f, 0f);
-        for (var i = 0; i < solves.Count || ease.Behind && i < solves.Count + 60; i++)
+        var limb = PinSolver.Limb(rig.Skeleton, end).Chain;
+        var (last, shown, behind, turn, solvedTurn, off, over) = (rig.Pose, rig.Pose, 0, 0f, 0f, 0f, 0f);
+        for (var i = 0; i < solves.Count || ease.Behind && i < solves.Count + 200; i++)
         {
             var solved = solves[Math.Min(i, solves.Count - 1)];
             var copy = solved.ToArray();
-            shown = ease.Apply(solved, Frame);
+            shown = ease.Apply(solved, seconds);
             ease.Keep();
             Assertions.Require(solved.SequenceEqual(copy), $"{what}: the solve isn't written to");
             turn = MathF.Max(turn, Turned(rig, end, last, shown));
+            var line = Vector3.Normalize(shown[limb.End].Position - shown[limb.Root].Position);
+            over = MathF.Max(over, Turned(rig, end, last, shown) * MathF.PI / 180 * Vector3.Cross(shown[limb.Mid].Position - shown[limb.Root].Position, line).Length() -
+                                   Vector3.Distance(last[limb.End].Position - last[limb.Root].Position, shown[limb.End].Position - shown[limb.Root].Position));
             if (i > 0)
                 solvedTurn = MathF.Max(solvedTurn, Turned(rig, end, solves[Math.Min(i, solves.Count) - 1], solved));
             off = MathF.Max(off, Vector3.Distance(shown[rig.At(end)].Position, solved[rig.At(end)].Position) +
@@ -379,11 +386,11 @@ internal static class KeepOutScenarios
             behind += ease.Behind ? 1 : 0;
             last = shown;
         }
-        Console.WriteLine($"  {what}: the solve turns {solvedTurn:F1} degrees in a frame, shown {turn:F1} at most over {behind} frames, the end {off * 1000:F3} mm off");
-        Assertions.Check(turn <= LimbEase.Speed * Frame + .1f, $"{what}: shown without a jump ({turn:F1} degrees in a frame)");
+        Console.WriteLine($"  {what}: the solve turns {solvedTurn:F1} degrees in a frame, shown {turn:F1} at most over {behind} frames ({over * 1000:F1} mm past the end's own way), the end {off * 1000:F3} mm off");
+        Assertions.Check(over <= LimbEase.Speed * MathF.Min(seconds, LimbEase.LongestFrame) + .0005f, $"{what}: shown without a jump ({over * 1000:F1} mm in a frame past the end's own way)");
         Assertions.Check(off < 1e-4f, $"{what}: the end is where the solve has it all the way");
         Assertions.Check(!ease.Behind && ReferenceEquals(shown, solves[^1]), $"{what}: it ends on the solve, to the bit");
-        // The release doesn't wait.
+        // A tool's step doesn't wait.
         var other = new LimbEase(rig.Skeleton, rig.Pose, [rig.At(end)]);
         Assertions.Check(ReferenceEquals(other.Apply(solves[^1], null), solves[^1]), $"{what}: without a frame's time it is the solve at once");
         return behind;
@@ -399,7 +406,9 @@ internal static class KeepOutScenarios
         var solves = Enumerable.Range(1, 40).Select(Solve).Append(guard.Apply(Solve(40))).ToArray();
         Assertions.Require(MathF.Abs(guard.Swings.Single()) > 10, $"the guard swings the knee ({guard.Swings.Single():F1} degrees)");
         var frames = Shown(rig, "j_asi_d_l", solves, "a guard ready in the middle of a drag");
-        Assertions.Check(frames >= (int)(MathF.Abs(guard.Swings.Single()) / (LimbEase.Speed * Frame)) - 1 && frames < 30, $"over a few frames ({frames})");
+        Assertions.Check(frames is > 5 and < 45, $"over a few frames ({frames})");
+        // A frame that took a quarter of a second is no reason to jump.
+        Shown(rig, "j_asi_d_l", solves, "a guard ready in a hitch", .25f);
     }
 
     static void AnElbowChangingSidesIsEased()
@@ -430,6 +439,57 @@ internal static class KeepOutScenarios
                     ease.Keep();
                 }
             Assertions.Check(behind == 0, $"{end}: a fast plain drag is shown as solved ({behind} of 66 behind)");
+        }
+    }
+
+    /// <summary>
+    /// Hips dragged past two balls with the knees up, whose ways out jump from one side to the other: at any frame rate and size of step no knee is
+    /// shown going more than 2 cm in a frame past what the plain drag does, nor after the release, which ends on a pose as clear as one step gives.
+    /// </summary>
+    static void AKneeNeverStepsFar()
+    {
+        var rig = KneesUp();
+        var drag = Drag(rig, PinChains.Hips);
+        var middle = drag.Move(rig.Pose, new Vector3(.1f, 0, 0), 0)[rig.At("j_asi_b_l")].Position;
+        var balls = HandContactScenarios.Surface([.. new Vector4[] { new(-.09f, .05f, -.125f, .045f), new(.04f, .1f, -.045f, .095f) }
+            .Select(ball => (HandContactScenarios.Sphere(middle + new Vector3(ball.X, ball.Y, ball.Z), ball.W), 1))]);
+        var ends = LimbGuard.Ends(rig.Skeleton, drag, null, null);
+        foreach (var (step, seconds) in new[] { (.001f, Frame), (.006f, Frame), (.006f, .05f) })
+        {
+            var (guard, ease) = (Guard(rig, balls, drag), new LimbEase(rig.Skeleton, rig.Pose, ends));
+            var (solves, shows, settling, released) = (0f, 0f, 0, 0);
+            float Step(MotionTransform[] from, MotionTransform[] to) => Knees.Max(knee => Vector3.Distance(from[rig.At(knee)].Position, to[rig.At(knee)].Position));
+            MotionTransform[] plain = rig.Pose, target = rig.Pose, shown = rig.Pose;
+            for (var i = 1; i * step <= .2f; i++)
+            {
+                var solved = drag.Move(rig.Pose, new Vector3(step * i, 0, 0), 0);
+                var kept = guard.Apply(solved);
+                guard.Keep();
+                var next = ease.Apply(kept, seconds);
+                ease.Keep();
+                var without = Step(plain, solved);
+                (solves, shows) = (MathF.Max(solves, Step(target, kept) - without), MathF.Max(shows, Step(shown, next) - without));
+                (plain, target, shown) = (solved, kept, next);
+                // Let go here, as the editor does: solved as the pose left behind, and shown until it is there.
+                if (i * step % .02f > step)
+                    continue;
+                var (left, last) = (Guard(rig, balls, drag).Apply(solved, left: true), shown);
+                var settle = new LimbEase(rig.Skeleton, shown, ends);
+                var frames = 0;
+                do
+                {
+                    var then = settle.Apply(left, seconds);
+                    settle.Keep();
+                    (shows, last) = (MathF.Max(shows, Step(last, then)), then);
+                }
+                while (settle.Behind && ++frames < 200);
+                (settling, released) = (Math.Max(settling, frames), released + (ReferenceEquals(last, left) ? 0 : 1));
+            }
+            var what = $"{step * 1000:F0} mm a frame of {seconds * 1000:F0} ms";
+            Console.WriteLine($"  {what}: the guard's knee goes {solves * 1000:F0} mm in a frame past the plain drag's, shown {shows * 1000:F1}, {settling} frames after a release at most");
+            Assertions.Require(solves > .02f, $"{what}: the guard's knee jumps ({solves * 1000:F0} mm)");
+            Assertions.Check(shows < .02f, $"{what}: shown it doesn't ({shows * 1000:F1} mm)");
+            Assertions.Check(released == 0, $"{what}: a release ends on the pose left behind ({released} don't)");
         }
     }
 
