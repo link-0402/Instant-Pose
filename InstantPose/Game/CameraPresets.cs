@@ -6,15 +6,12 @@ namespace InstantPose.Game;
 
 /// <summary>
 /// The camera presets (row 109 of the adoption plan): named <see cref="CameraRecord"/>s, the record's name being the preset's, in their own file
-/// in the plugin's config folder (<c>{ "Version": 1, "Presets": [records] }</c>), written atomically on every saved change
-/// (<see cref="PoseFiles.Save"/>), never in <c>Configuration</c>. As <see cref="PartnerPresetStore"/> keeps the partner presets: a change made
-/// without <c>persist</c> (the Bridge tool's) goes to a copy that holds until <see cref="DropUnsaved"/> or the next saved change, so a test never
-/// writes the file; a file that didn't read whole (not JSON, or a preset that can't be read, has no usable name or repeats one) is copied to the
-/// first free of <c>.bak</c>, <c>.1.bak</c>... before anything is written over it, and nothing is written until a copy succeeds
-/// (<see cref="Problem"/>). Without a folder they are kept in memory only. Framework thread only. No game access: the offline tests compile this
-/// file.
+/// (<c>{ "Version": 1, "Presets": [records] }</c>), kept as <see cref="PresetFile{T}"/> says. A preset that can't be read, has no usable name or
+/// repeats one is skipped. No game access: the offline tests compile this file.
 /// </summary>
-internal sealed class CameraPresetStore
+/// <param name="folder">The plugin's config folder; null keeps the presets in memory only.</param>
+/// <param name="warn">Gets a file that couldn't be read whole (kept as a backup) or written.</param>
+internal sealed class CameraPresetStore(string? folder, Action<string>? warn = null) : PresetFile<CameraRecord>(folder, FileName, "camera presets", warn)
 {
     public const string FileName = "CameraPresets.json";
     public const int Version = 1;
@@ -23,78 +20,28 @@ internal sealed class CameraPresetStore
     public const string NoPreset = "That preset doesn't exist.";
     public static readonly string TooLong = $"Preset names can be up to {CameraList.MaxName} characters.";
 
-    private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
-
-    private readonly string? path;
-    private readonly SharedFile? shared;
-    private readonly Action<string>? warn;
-    private List<CameraRecord> saved = [];
-    private List<CameraRecord>? unsaved;
-    // The file didn't read whole and isn't backed up yet: nothing is written over it until it is.
-    private bool backupOwed;
-
-    /// <param name="folder">The plugin's config folder; null keeps the presets in memory only.</param>
-    /// <param name="warn">Gets a file that couldn't be read whole (kept as a backup) or written.</param>
-    public CameraPresetStore(string? folder, Action<string>? warn = null)
+    protected override (List<CameraRecord> Read, int Skipped) Parse(byte[] file)
     {
-        this.warn = warn;
-        if (folder == null)
-            return;
-        path = Path.Combine(folder, FileName);
-        shared = new SharedFile(path);
-        Load();
-    }
-
-    /// <summary><see cref="Load"/> again, and what it had to say.</summary>
-    private string? Reload()
-    {
-        Problem = null;
-        Load();
-        return Problem;
-    }
-
-    /// <summary>Reads the saved presets from the file; one that can't be read leaves them as they were.</summary>
-    private void Load()
-    {
-        var before = saved;
-        saved = [];
-        try
+        var root = JsonNode.Parse(file) as JsonObject ?? throw new JsonException("the file isn't a JSON object");
+        if (root["Presets"] is not JsonArray presets)
+            throw new JsonException("it has no Presets list");
+        var read = new List<CameraRecord>();
+        var skipped = 0;
+        foreach (var node in presets)
         {
-            shared!.Seen();
-            if (!File.Exists(path))
-                return;
-            var root = JsonNode.Parse(File.ReadAllBytes(path)) as JsonObject ?? throw new JsonException("the file isn't a JSON object");
-            if (root["Presets"] is not JsonArray presets)
-                throw new JsonException("it has no Presets list");
-            var skipped = 0;
-            foreach (var node in presets)
-            {
-                if (CameraRecords.Read(node, out _) is { } record && NameProblem(record.Name) == null && FindIn(saved, record.Name) == null)
-                    saved.Add(record);
-                else
-                    skipped++;
-            }
-            if (skipped > 0)
-                Unread($"Some camera presets couldn't be read and were skipped ({skipped})");
+            if (CameraRecords.Read(node, out _) is { } record && NameProblem(record.Name) == null && FindIn(read, record.Name) == null)
+                read.Add(record);
+            else
+                skipped++;
         }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException or ArgumentException)
-        {
-            saved = before;
-            Unread($"The camera presets couldn't be read ({e.Message})");
-        }
+        return (read, skipped);
     }
 
-    /// <summary>
-    /// For the panel: the file that didn't read whole and where its copy is, until the next save writes it; or why the presets aren't being
-    /// saved to the file. Null when all is well.
-    /// </summary>
-    public string? Problem { get; private set; }
+    protected override byte[] Bytes(List<CameraRecord> presets) => JsonSerializer.SerializeToUtf8Bytes(
+        new JsonObject { ["Version"] = Version, ["Presets"] = new JsonArray([.. presets.Select(record => (JsonNode)CameraRecords.Write(record))]) }, Indented);
 
     /// <summary>The presets in the order first saved: the saved ones, or the Bridge tool's changes to them until <see cref="DropUnsaved"/>.</summary>
-    public IReadOnlyList<CameraRecord> Presets => unsaved ?? saved;
-
-    /// <summary>Whether the presets shown are the Bridge tool's unsaved copy.</summary>
-    public bool Unsaved => unsaved != null;
+    public IReadOnlyList<CameraRecord> Presets => Shown;
 
     /// <summary>The preset of this name, trimmed, case ignored, or null.</summary>
     public CameraRecord? Find(string name) => FindIn(Presets, name);
@@ -155,96 +102,7 @@ internal sealed class CameraPresetStore
         return null;
     }
 
-    /// <summary>Back to the saved presets, dropping the changes made without saving.</summary>
-    public void DropUnsaved() => unsaved = null;
-
     private static bool Same(string a, string b) => string.Equals(a.Trim(), b.Trim(), StringComparison.OrdinalIgnoreCase);
 
     private static CameraRecord? FindIn(IEnumerable<CameraRecord> list, string name) => list.FirstOrDefault(preset => Same(preset.Name, name));
-
-    /// <summary>The list a change goes to: the saved one with <paramref name="persist"/> (the unsaved copy dropped), else the unsaved copy.</summary>
-    private List<CameraRecord> Target(bool persist)
-    {
-        if (!persist)
-            return unsaved ??= [.. saved];
-        unsaved = null;
-        // Another game client saved some since: this change goes on top of them.
-        shared?.Reread(Reload);
-        return saved;
-    }
-
-    /// <summary>A file that didn't read whole: backed up now, or else nothing is written over it until a backup succeeds.</summary>
-    private void Unread(string why)
-    {
-        backupOwed = true;
-        if (Backup() is not { } copy)
-            Problem = $"{why}, and the file couldn't be backed up, so changes won't be saved this session.";
-        else
-            Problem = copy == path ? $"{why}; the file has since been deleted." : $"{why}; it was backed up as {Path.GetFileName(copy)}.";
-        warn?.Invoke(Problem);
-    }
-
-    /// <summary>Writes the saved presets, unless a file that didn't read whole still can't be backed up.</summary>
-    private void Write()
-    {
-        if (path == null)
-            return;
-        if (shared!.Blocked)
-        {
-            Problem = "The camera presets weren't saved: another program is using their file. Try again.";
-            warn?.Invoke(Problem);
-            return;
-        }
-        if (backupOwed && Backup() == null)
-        {
-            Problem = "The camera presets file couldn't be read or backed up, so changes won't be saved this session.";
-            warn?.Invoke(Problem);
-            return;
-        }
-        try
-        {
-            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-            var file = new JsonObject { ["Version"] = Version, ["Presets"] = new JsonArray([.. saved.Select(record => (JsonNode)CameraRecords.Write(record))]) };
-            PoseFiles.Save(path, JsonSerializer.SerializeToUtf8Bytes(file, JsonOptions));
-            Problem = shared!.Written();
-        }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-        {
-            Problem = $"The camera presets couldn't be saved: {e.Message}";
-            warn?.Invoke(Problem);
-        }
-    }
-
-    /// <summary>
-    /// Copies a file that didn't read whole to the first free name of <c>CameraPresets.json.bak</c>, <c>.1.bak</c>, <c>.2.bak</c>..., never over
-    /// an older backup; a backup holding the same bytes already (the same file read again at the next load) is used as it is. The copy's path,
-    /// or null when it failed. A file gone since needs none: its own path. As <see cref="PartnerPresetStore"/>'s.
-    /// </summary>
-    private string? Backup()
-    {
-        try
-        {
-            if (!File.Exists(path))
-            {
-                backupOwed = false;
-                return path;
-            }
-            var bytes = File.ReadAllBytes(path);
-            for (var number = 0; ; number++)
-            {
-                var copy = number == 0 ? path + ".bak" : $"{path}.{number}.bak";
-                if (File.Exists(copy) && !File.ReadAllBytes(copy).AsSpan().SequenceEqual(bytes))
-                    continue;
-                if (!File.Exists(copy))
-                    File.Copy(path!, copy, false);
-                backupOwed = false;
-                return copy;
-            }
-        }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-        {
-            warn?.Invoke($"The saved camera presets couldn't be backed up: {e.Message}");
-            return null;
-        }
-    }
 }

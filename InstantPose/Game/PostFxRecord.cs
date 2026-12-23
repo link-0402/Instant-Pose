@@ -1786,9 +1786,9 @@ internal static class PostFxRecords
 internal sealed record PostFxPreset(string Name, PostFxRecord Record);
 
 /// <summary>
-/// Stores named user post-processing presets in <c>EffectsPresets.json</c> with atomic writes, corruption backup, and Bridge unsaved copy support.
+/// Stores named user post-processing presets in <c>EffectsPresets.json</c>, kept as <see cref="PresetFile{T}"/> says.
 /// </summary>
-internal sealed class PostFxPresetStore
+internal sealed class PostFxPresetStore(string? folder, Action<string>? warn = null) : PresetFile<PostFxPreset>(folder, FileName, "effects presets", warn)
 {
     public const string FileName = "EffectsPresets.json";
     public const int Version = 1;
@@ -1799,57 +1799,21 @@ internal sealed class PostFxPresetStore
     public const string Empty = "Turn on at least one effect first.";
     public static readonly string TooLong = $"Preset names can be up to {MaxName} characters.";
 
-    private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
+    protected override (List<PostFxPreset> Read, int Skipped) Parse(byte[] file) => (ReadList(JsonNode.Parse(file), out var skipped), skipped);
 
-    private readonly string? path;
-    private readonly SharedFile? shared;
-    private readonly Action<string>? warn;
-    private List<PostFxPreset> saved = [];
-    private List<PostFxPreset>? unsaved;
-    private bool backupOwed;
-
-    public PostFxPresetStore(string? folder, Action<string>? warn = null)
+    protected override byte[] Bytes(List<PostFxPreset> presets) => JsonSerializer.SerializeToUtf8Bytes(new JsonObject
     {
-        this.warn = warn;
-        if (folder == null)
-            return;
-        path = Path.Combine(folder, FileName);
-        shared = new SharedFile(path);
-        Load();
-    }
-
-    /// <summary><see cref="Load"/> again, and what it had to say.</summary>
-    private string? Reload()
-    {
-        Problem = null;
-        Load();
-        return Problem;
-    }
-
-    /// <summary>Reads the saved presets from the file; one that can't be read leaves them as they were.</summary>
-    private void Load()
-    {
-        var before = saved;
-        saved = [];
-        try
+        ["Version"] = Version,
+        ["Presets"] = new JsonArray([.. presets.Select(p => (JsonNode)new JsonObject
         {
-            shared!.Seen();
-            if (!File.Exists(path))
-                return;
-            saved = ReadList(JsonNode.Parse(File.ReadAllBytes(path)), out var skipped);
-            if (skipped > 0)
-                Unread($"Some effects presets couldn't be read and were skipped ({skipped})");
-        }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException or ArgumentException)
-        {
-            saved = before;
-            Unread($"The effects presets couldn't be read ({e.Message})");
-        }
-    }
+            ["Name"] = p.Name,
+            ["Effects"] = PostFxRecords.Write(p.Record),
+        })]),
+    }, Indented);
 
-    public string? Problem { get; private set; }
-    public IReadOnlyList<PostFxPreset> Presets => unsaved ?? saved;
-    public bool Unsaved => unsaved != null;
+    protected override string NotSaved(string why) => $"Couldn't save the effects presets: {why}";
+
+    public IReadOnlyList<PostFxPreset> Presets => Shown;
 
     public PostFxPreset? Find(string name) => Presets.FirstOrDefault(p => Same(p.Name, name));
 
@@ -1908,8 +1872,6 @@ internal sealed class PostFxPresetStore
         return null;
     }
 
-    public void DropUnsaved() => unsaved = null;
-
     private static List<PostFxPreset> ReadList(JsonNode? node, out int skipped)
     {
         var root = node as JsonObject ?? throw new JsonException("the file isn't a JSON object");
@@ -1935,89 +1897,4 @@ internal sealed class PostFxPresetStore
     }
 
     private static bool Same(string a, string b) => string.Equals(a.Trim(), b.Trim(), StringComparison.OrdinalIgnoreCase);
-
-    private List<PostFxPreset> Target(bool persist)
-    {
-        if (!persist)
-            return unsaved ??= [.. saved];
-        unsaved = null;
-        // Another game client saved some since: this change goes on top of them.
-        shared?.Reread(Reload);
-        return saved;
-    }
-
-    private void Unread(string why)
-    {
-        backupOwed = true;
-        Problem = Backup() is not { } copy
-            ? $"{why}, and the file couldn't be backed up, so changes won't be saved this session."
-            : copy == path ? $"{why}; the file has since been deleted." : $"{why}; it was backed up as {Path.GetFileName(copy)}.";
-        warn?.Invoke(Problem);
-    }
-
-    private void Write()
-    {
-        if (path == null)
-            return;
-        if (shared!.Blocked)
-        {
-            Problem = "The effects presets weren't saved: another program is using their file. Try again.";
-            warn?.Invoke(Problem);
-            return;
-        }
-        if (backupOwed && Backup() == null)
-        {
-            Problem = "The effects presets file couldn't be read or backed up, so changes won't be saved this session.";
-            warn?.Invoke(Problem);
-            return;
-        }
-        try
-        {
-            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-            var root = new JsonObject
-            {
-                ["Version"] = Version,
-                ["Presets"] = new JsonArray([.. saved.Select(p => (JsonNode)new JsonObject
-                {
-                    ["Name"] = p.Name,
-                    ["Effects"] = PostFxRecords.Write(p.Record),
-                })]),
-            };
-            PoseFiles.Save(path, JsonSerializer.SerializeToUtf8Bytes(root, JsonOptions));
-            Problem = shared!.Written();
-        }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-        {
-            Problem = $"Couldn't save the effects presets: {e.Message}";
-            warn?.Invoke(Problem);
-        }
-    }
-
-    private string? Backup()
-    {
-        try
-        {
-            if (path == null || !File.Exists(path))
-            {
-                backupOwed = false;
-                return path;
-            }
-            var bytes = File.ReadAllBytes(path);
-            for (var number = 0; ; number++)
-            {
-                var copy = number == 0 ? path + ".bak" : $"{path}.{number}.bak";
-                if (File.Exists(copy) && !File.ReadAllBytes(copy).AsSpan().SequenceEqual(bytes))
-                    continue;
-                if (!File.Exists(copy))
-                    File.Copy(path, copy, false);
-                backupOwed = false;
-                return copy;
-            }
-        }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-        {
-            warn?.Invoke($"The saved effects presets couldn't be backed up: {e.Message}");
-            return null;
-        }
-    }
 }

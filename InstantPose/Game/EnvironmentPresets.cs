@@ -8,18 +8,18 @@ namespace InstantPose.Game;
 internal sealed record EnvironmentPreset(string Name, EnvironmentRecord Record, HeightFogSettings? Fog = null);
 
 /// <summary>
-/// The environment presets: named <see cref="EnvironmentRecord"/>s in their own file in the plugin's config folder
+/// The environment presets: named <see cref="EnvironmentRecord"/>s in their own file
 /// (<c>{ "Version": 1, "Presets": [{ "Name", "Environment": record, "Fog": fog }] }</c>, Fog only for a preset with the fog on, as
-/// <see cref="PostFxRecords.WriteHeightFog"/> writes it; older files have none), kept exactly as <see cref="LightPresetStore"/> keeps the light
-/// presets: written atomically on every saved change (<see cref="PoseFiles.Save"/>); a change made without <c>persist</c> (the Bridge tool's)
-/// goes to a copy that holds until <see cref="DropUnsaved"/> or the next saved change, so a test never writes the file; a file that didn't read
-/// whole is copied to the first free of <c>.bak</c>, <c>.1.bak</c>... before anything is written over it (<see cref="Problem"/>). A preset that
+/// <see cref="PostFxRecords.WriteHeightFog"/> writes it; older files have none), kept as <see cref="PresetFile{T}"/> says. A preset that
 /// holds nothing (no part of the environment, no fog), or that a read would refuse (<see cref="EnvironmentRecords.Problem"/>), is never kept. Beside them, read-only and apart (a
 /// name may be in both), the built-in list embedded as <c>Resources/Data/EnvironmentPresets.json</c> in the same format. Applying one replaces
-/// the environment (<see cref="Apply"/>). Without a folder they are kept in memory only. Framework thread only. No game access: the offline
-/// tests compile this file.
+/// the environment (<see cref="Apply"/>). No game access: the offline tests compile this file.
 /// </summary>
-internal sealed class EnvironmentPresetStore
+/// <param name="folder">The plugin's config folder; null keeps the presets in memory only.</param>
+/// <param name="builtIn">The built-in presets (<see cref="LoadBuiltIn"/>), shown before the user's and never changed.</param>
+/// <param name="warn">Gets a file that couldn't be read whole (kept as a backup) or written.</param>
+internal sealed class EnvironmentPresetStore(string? folder, IReadOnlyList<EnvironmentPreset> builtIn, Action<string>? warn = null)
+    : PresetFile<EnvironmentPreset>(folder, FileName, "environment presets", warn)
 {
     public const string FileName = "EnvironmentPresets.json";
     public const string BuiltInResource = "InstantPose.Data.EnvironmentPresets.json";
@@ -31,73 +31,16 @@ internal sealed class EnvironmentPresetStore
     public const string Empty = "Lock the time or weather, freeze the water, override a section or turn on the fog first.";
     public static readonly string TooLong = $"Preset names can be up to {MaxName} characters.";
 
-    private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
+    protected override (List<EnvironmentPreset> Read, int Skipped) Parse(byte[] file) => (ReadList(JsonNode.Parse(file), out var skipped), skipped);
 
-    private readonly string? path;
-    private readonly SharedFile? shared;
-    private readonly Action<string>? warn;
-    private List<EnvironmentPreset> saved = [];
-    private List<EnvironmentPreset>? unsaved;
-    // The file didn't read whole and isn't backed up yet: nothing is written over it until it is.
-    private bool backupOwed;
-
-    /// <param name="folder">The plugin's config folder; null keeps the presets in memory only.</param>
-    /// <param name="builtIn">The built-in presets (<see cref="LoadBuiltIn"/>), shown before the user's and never changed.</param>
-    /// <param name="warn">Gets a file that couldn't be read whole (kept as a backup) or written.</param>
-    public EnvironmentPresetStore(string? folder, IReadOnlyList<EnvironmentPreset> builtIn, Action<string>? warn = null)
-    {
-        BuiltIn = builtIn;
-        this.warn = warn;
-        if (folder == null)
-            return;
-        path = Path.Combine(folder, FileName);
-        shared = new SharedFile(path);
-        Load();
-    }
-
-    /// <summary><see cref="Load"/> again, and what it had to say.</summary>
-    private string? Reload()
-    {
-        Problem = null;
-        Load();
-        return Problem;
-    }
-
-    /// <summary>Reads the saved presets from the file; one that can't be read leaves them as they were.</summary>
-    private void Load()
-    {
-        var before = saved;
-        saved = [];
-        try
-        {
-            shared!.Seen();
-            if (!File.Exists(path))
-                return;
-            saved = ReadList(JsonNode.Parse(File.ReadAllBytes(path)), out var skipped);
-            if (skipped > 0)
-                Unread($"Some environment presets couldn't be read and were skipped ({skipped})");
-        }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException or ArgumentException)
-        {
-            saved = before;
-            Unread($"The environment presets couldn't be read ({e.Message})");
-        }
-    }
-
-    /// <summary>
-    /// For the panel: the file that didn't read whole and where its copy is, until the next save writes it; or why the presets aren't being
-    /// saved to the file. Null when all is well.
-    /// </summary>
-    public string? Problem { get; private set; }
+    protected override byte[] Bytes(List<EnvironmentPreset> presets) => JsonSerializer.SerializeToUtf8Bytes(
+        new JsonObject { ["Version"] = Version, ["Presets"] = new JsonArray([.. presets.Select(preset => (JsonNode)Entry(preset))]) }, Indented);
 
     /// <summary>The built-in presets, read-only.</summary>
-    public IReadOnlyList<EnvironmentPreset> BuiltIn { get; }
+    public IReadOnlyList<EnvironmentPreset> BuiltIn { get; } = builtIn;
 
     /// <summary>The user's presets in the order first saved: the saved ones, or the Bridge tool's changes to them until <see cref="DropUnsaved"/>.</summary>
-    public IReadOnlyList<EnvironmentPreset> Presets => unsaved ?? saved;
-
-    /// <summary>Whether the presets shown are the Bridge tool's unsaved copy.</summary>
-    public bool Unsaved => unsaved != null;
+    public IReadOnlyList<EnvironmentPreset> Presets => Shown;
 
     /// <summary>The user's preset of this name, trimmed, case ignored, or null.</summary>
     public EnvironmentPreset? Find(string name) => FindIn(Presets, name);
@@ -167,9 +110,6 @@ internal sealed class EnvironmentPresetStore
             Write();
         return null;
     }
-
-    /// <summary>Back to the saved presets, dropping the changes made without saving.</summary>
-    public void DropUnsaved() => unsaved = null;
 
     /// <summary>
     /// Applies <paramref name="record"/> as a preset: it replaces the environment. First every part the record lacks is released (each section
@@ -283,63 +223,6 @@ internal sealed class EnvironmentPresetStore
 
     private static EnvironmentPreset? FindIn(IEnumerable<EnvironmentPreset> list, string name) => list.FirstOrDefault(preset => Same(preset.Name, name));
 
-    /// <summary>The list a change goes to: the saved one with <paramref name="persist"/> (the unsaved copy dropped), else the unsaved copy.</summary>
-    private List<EnvironmentPreset> Target(bool persist)
-    {
-        if (!persist)
-            return unsaved ??= [.. saved];
-        unsaved = null;
-        // Another game client saved some since: this change goes on top of them.
-        shared?.Reread(Reload);
-        return saved;
-    }
-
-    /// <summary>A file that didn't read whole: backed up now, or else nothing is written over it until a backup succeeds.</summary>
-    private void Unread(string why)
-    {
-        backupOwed = true;
-        if (Backup() is not { } copy)
-            Problem = $"{why}, and the file couldn't be backed up, so changes won't be saved this session.";
-        else
-            Problem = copy == path ? $"{why}; the file has since been deleted." : $"{why}; it was backed up as {Path.GetFileName(copy)}.";
-        warn?.Invoke(Problem);
-    }
-
-    /// <summary>Writes the saved presets, unless a file that didn't read whole still can't be backed up.</summary>
-    private void Write()
-    {
-        if (path == null)
-            return;
-        if (shared!.Blocked)
-        {
-            Problem = "The environment presets weren't saved: another program is using their file. Try again.";
-            warn?.Invoke(Problem);
-            return;
-        }
-        if (backupOwed && Backup() == null)
-        {
-            Problem = "The environment presets file couldn't be read or backed up, so changes won't be saved this session.";
-            warn?.Invoke(Problem);
-            return;
-        }
-        try
-        {
-            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-            var file = new JsonObject
-            {
-                ["Version"] = Version,
-                ["Presets"] = new JsonArray([.. saved.Select(preset => (JsonNode)Entry(preset))]),
-            };
-            PoseFiles.Save(path, JsonSerializer.SerializeToUtf8Bytes(file, JsonOptions));
-            Problem = shared!.Written();
-        }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-        {
-            Problem = $"The environment presets couldn't be saved: {e.Message}";
-            warn?.Invoke(Problem);
-        }
-    }
-
     /// <summary>A preset's entry in the file: its name, its environment and, only when it has one, its fog.</summary>
     private static JsonObject Entry(EnvironmentPreset preset)
     {
@@ -347,38 +230,5 @@ internal sealed class EnvironmentPresetStore
         if (preset.Fog is { } fog)
             entry["Fog"] = PostFxRecords.WriteHeightFog(fog);
         return entry;
-    }
-
-    /// <summary>
-    /// Copies a file that didn't read whole to the first free name of <c>EnvironmentPresets.json.bak</c>, <c>.1.bak</c>, <c>.2.bak</c>..., never
-    /// over an older backup; a backup holding the same bytes already is used as it is. The copy's path, or null when it failed. A file gone
-    /// since needs none: its own path. As <see cref="LightPresetStore"/>'s.
-    /// </summary>
-    private string? Backup()
-    {
-        try
-        {
-            if (!File.Exists(path))
-            {
-                backupOwed = false;
-                return path;
-            }
-            var bytes = File.ReadAllBytes(path);
-            for (var number = 0; ; number++)
-            {
-                var copy = number == 0 ? path + ".bak" : $"{path}.{number}.bak";
-                if (File.Exists(copy) && !File.ReadAllBytes(copy).AsSpan().SequenceEqual(bytes))
-                    continue;
-                if (!File.Exists(copy))
-                    File.Copy(path!, copy, false);
-                backupOwed = false;
-                return copy;
-            }
-        }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-        {
-            warn?.Invoke($"The saved environment presets couldn't be backed up: {e.Message}");
-            return null;
-        }
     }
 }

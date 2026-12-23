@@ -140,15 +140,13 @@ internal static class LightSetupList
 }
 
 /// <summary>
-/// Your lighting setups (lighting-setups-map section 3), in their own file in the plugin's config folder (<see cref="FileName"/>, the shape of
-/// <see cref="LightSetupFiles"/>), kept as <see cref="LightPresetStore"/> keeps the light presets: written atomically on every saved change
-/// (<see cref="PoseFiles.Save"/>), never in <c>Configuration</c>; a change made without <c>persist</c> (the Bridge tool's) goes to a copy that holds
-/// until <see cref="DropUnsaved"/> or the next saved change, so a test never writes the file; a file that didn't read whole is copied to the first
-/// free of <c>.bak</c>, <c>.1.bak</c>... before anything is written over it, and nothing is written until a copy succeeds. A setup is checked as a
-/// read checks it before it is kept. Without a folder they are kept in memory only. Framework thread only. No game access: the offline tests
-/// compile this file.
+/// Your lighting setups (lighting-setups-map section 3), in their own file (<see cref="FileName"/>, the shape of <see cref="LightSetupFiles"/>),
+/// kept as <see cref="PresetFile{T}"/> says. A setup is checked as a read checks it before it is kept. No game access: the offline tests compile
+/// this file.
 /// </summary>
-internal sealed class LightSetupStore
+/// <param name="folder">The plugin's config folder; null keeps the setups in memory only.</param>
+/// <param name="warn">Gets a file that couldn't be read whole (kept as a backup) or written.</param>
+internal sealed class LightSetupStore(string? folder, Action<string>? warn = null) : PresetFile<LightSetupRecord>(folder, FileName, "lighting setups", warn)
 {
     public const string FileName = "LightSetups.json";
     public const int MaxName = 32;
@@ -157,69 +155,12 @@ internal sealed class LightSetupStore
     public const string NoSetup = "That lighting setup doesn't exist.";
     public static readonly string TooLong = $"Lighting setup names can be up to {MaxName} characters.";
 
-    private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
+    protected override (List<LightSetupRecord> Read, int Skipped) Parse(byte[] file) => LightSetupFiles.Parse(JsonNode.Parse(file));
 
-    private readonly string? path;
-    private readonly SharedFile? shared;
-    private readonly Action<string>? warn;
-    private List<LightSetupRecord> saved = [];
-    private List<LightSetupRecord>? unsaved;
-    // The file didn't read whole and isn't backed up yet: nothing is written over it until it is.
-    private bool backupOwed;
-
-    /// <param name="folder">The plugin's config folder; null keeps the setups in memory only.</param>
-    /// <param name="warn">Gets a file that couldn't be read whole (kept as a backup) or written.</param>
-    public LightSetupStore(string? folder, Action<string>? warn = null)
-    {
-        this.warn = warn;
-        if (folder == null)
-            return;
-        path = Path.Combine(folder, FileName);
-        shared = new SharedFile(path);
-        Load();
-    }
-
-    /// <summary><see cref="Load"/> again, and what it had to say.</summary>
-    private string? Reload()
-    {
-        Problem = null;
-        Load();
-        return Problem;
-    }
-
-    /// <summary>Reads the saved setups from the file; one that can't be read leaves them as they were.</summary>
-    private void Load()
-    {
-        var before = saved;
-        saved = [];
-        try
-        {
-            shared!.Seen();
-            if (!File.Exists(path))
-                return;
-            var (setups, skipped) = LightSetupFiles.Parse(JsonNode.Parse(File.ReadAllBytes(path)));
-            saved = setups;
-            if (skipped > 0)
-                Unread($"Some lighting setups couldn't be read and were skipped ({skipped})");
-        }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException or ArgumentException)
-        {
-            saved = before;
-            Unread($"The lighting setups couldn't be read ({e.Message})");
-        }
-    }
-
-    /// <summary>
-    /// For the panel: the file that didn't read whole and where its copy is, until the next save writes it; or why the setups aren't being saved
-    /// to the file. Null when all is well.
-    /// </summary>
-    public string? Problem { get; private set; }
+    protected override byte[] Bytes(List<LightSetupRecord> setups) => JsonSerializer.SerializeToUtf8Bytes(LightSetupFiles.Write(setups), Indented);
 
     /// <summary>The setups in the order first saved: the saved ones, or the Bridge tool's changes to them until <see cref="DropUnsaved"/>.</summary>
-    public IReadOnlyList<LightSetupRecord> Setups => unsaved ?? saved;
-
-    /// <summary>Whether the setups shown are the Bridge tool's unsaved copy.</summary>
-    public bool Unsaved => unsaved != null;
+    public IReadOnlyList<LightSetupRecord> Setups => Shown;
 
     /// <summary>The setup of this name, trimmed, case ignored, or null.</summary>
     public LightSetupRecord? Find(string name) => FindIn(Setups, name);
@@ -283,95 +224,7 @@ internal sealed class LightSetupStore
         return null;
     }
 
-    /// <summary>Back to the saved setups, dropping the changes made without saving.</summary>
-    public void DropUnsaved() => unsaved = null;
-
     private static bool Same(string a, string b) => string.Equals(a.Trim(), b.Trim(), StringComparison.OrdinalIgnoreCase);
 
     internal static LightSetupRecord? FindIn(IEnumerable<LightSetupRecord> list, string name) => list.FirstOrDefault(setup => Same(setup.Name, name));
-
-    /// <summary>The list a change goes to: the saved one with <paramref name="persist"/> (the unsaved copy dropped), else the unsaved copy.</summary>
-    private List<LightSetupRecord> Target(bool persist)
-    {
-        if (!persist)
-            return unsaved ??= [.. saved];
-        unsaved = null;
-        // Another game client saved some since: this change goes on top of them.
-        shared?.Reread(Reload);
-        return saved;
-    }
-
-    /// <summary>A file that didn't read whole: backed up now, or else nothing is written over it until a backup succeeds.</summary>
-    private void Unread(string why)
-    {
-        backupOwed = true;
-        if (Backup() is not { } copy)
-            Problem = $"{why}, and the file couldn't be backed up, so changes won't be saved this session.";
-        else
-            Problem = copy == path ? $"{why}; the file has since been deleted." : $"{why}; it was backed up as {Path.GetFileName(copy)}.";
-        warn?.Invoke(Problem);
-    }
-
-    /// <summary>Writes the saved setups, unless a file that didn't read whole still can't be backed up.</summary>
-    private void Write()
-    {
-        if (path == null)
-            return;
-        if (shared!.Blocked)
-        {
-            Problem = "The lighting setups weren't saved: another program is using their file. Try again.";
-            warn?.Invoke(Problem);
-            return;
-        }
-        if (backupOwed && Backup() == null)
-        {
-            Problem = "The lighting setups file couldn't be read or backed up, so changes won't be saved this session.";
-            warn?.Invoke(Problem);
-            return;
-        }
-        try
-        {
-            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-            PoseFiles.Save(path, JsonSerializer.SerializeToUtf8Bytes(LightSetupFiles.Write(saved), JsonOptions));
-            Problem = shared!.Written();
-        }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-        {
-            Problem = $"The lighting setups couldn't be saved: {e.Message}";
-            warn?.Invoke(Problem);
-        }
-    }
-
-    /// <summary>
-    /// Copies a file that didn't read whole to the first free name of <c>LightSetups.json.bak</c>, <c>.1.bak</c>, <c>.2.bak</c>..., never over an
-    /// older backup; a backup holding the same bytes already is used as it is. The copy's path, or null when it failed. A file gone since needs
-    /// none: its own path. As <see cref="LightPresetStore"/>'s.
-    /// </summary>
-    private string? Backup()
-    {
-        try
-        {
-            if (!File.Exists(path))
-            {
-                backupOwed = false;
-                return path;
-            }
-            var bytes = File.ReadAllBytes(path);
-            for (var number = 0; ; number++)
-            {
-                var copy = number == 0 ? path + ".bak" : $"{path}.{number}.bak";
-                if (File.Exists(copy) && !File.ReadAllBytes(copy).AsSpan().SequenceEqual(bytes))
-                    continue;
-                if (!File.Exists(copy))
-                    File.Copy(path!, copy, false);
-                backupOwed = false;
-                return copy;
-            }
-        }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-        {
-            warn?.Invoke($"The saved lighting setups couldn't be backed up: {e.Message}");
-            return null;
-        }
-    }
 }

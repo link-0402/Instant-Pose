@@ -135,6 +135,7 @@
     <Compile Include="..\InstantPose\Game\GoboCatalog.cs" Link="Plugin\GoboCatalog.cs" />
     <Compile Include="..\InstantPose\Game\SpawnAssignments.cs" Link="Plugin\SpawnAssignments.cs" />
     <Compile Include="..\InstantPose\Game\SharedFile.cs" Link="Plugin\SharedFile.cs" />
+    <Compile Include="..\InstantPose\Game\PresetFile.cs" Link="Plugin\PresetFile.cs" />
     <Compile Include="..\InstantPose\Game\PartnerPresets.cs" Link="Plugin\PartnerPresets.cs" />
     <Compile Include="..\InstantPose\Game\ActorLook.cs" Link="Plugin\ActorLook.cs" />
     <Compile Include="..\InstantPose\Game\AppearanceBaseline.cs" Link="Plugin\AppearanceBaseline.cs" />
