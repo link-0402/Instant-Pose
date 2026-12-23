@@ -27,6 +27,7 @@ internal static class HandContactScenarios
         Scenarios.Run(WholeArmSettles);
         Scenarios.Run(ContactKeepsAWayOfItsOwn);
         Scenarios.Run(ThePalmKeepsItsTurn);
+        Scenarios.Run(LetGoTheHandGoesThere);
         Scenarios.Run(OneUndoStep);
         Scenarios.Run(QuickSolveTime);
         Scenarios.Run(BoxAndModifier);
@@ -558,6 +559,43 @@ internal static class HandContactScenarios
         Console.WriteLine($"  a palm to and fro over {places.Count} places where its best turn changes: {changes} changes in {places.Count * 38} frames, the hand {most * 1000:F1} mm a frame at most");
         Assertions.Check(changes == 0, $"the palm keeps its turn ({changes} changes)");
         Assertions.Check(most < .01f, $"and the hand doesn't jump ({most * 1000:F1} mm)");
+    }
+
+    /// <summary>Let go on a body, the hand goes from the drag's own pose to the settled one over a few frames, ends on it bit for bit and moves nothing else.</summary>
+    static void LetGoTheHandGoesThere()
+    {
+        var rig = Build();
+        var (contact, drag) = Contact(rig, "j_te_l", Surface((Torso, 0)));
+        var aim = AimFor(rig, drag, contact.Palm, OnChest);
+        var plain = drag.MoveTo(rig.Pose, aim, 0);
+        var settled = contact.Apply(rig.Pose, plain, aim, 0, full: true);
+        Assertions.Require(contact.Last is { Snapped: true, OutOfReach: false }, "the palm settles");
+        float Farthest(MotionTransform[] a, MotionTransform[] b) => Enumerable.Range(0, a.Length).Max(i => Vector3.Distance(a[i].Position, b[i].Position));
+        var whole = Farthest(plain, settled);
+        foreach (var seconds in new[] { 1 / 60f, .1f })
+        {
+            var (ease, shown, frames, step) = (new ReleaseEase(rig.Skeleton, plain, settled), plain, 0, 0f);
+            while (ease.Behind && frames < 100)
+            {
+                var next = ease.Apply(seconds);
+                ease.Keep();
+                (step, shown, frames) = (MathF.Max(step, Farthest(shown, next)), next, frames + 1);
+                if (ease.Behind)
+                    Assertions.Check(Enumerable.Range(0, next.Length).All(b => plain[b] != settled[b] || next[b] == plain[b]), "a bone the settling leaves alone stays");
+            }
+            Console.WriteLine($"  a release over {whole * 1000:F0} mm in frames of {seconds * 1000:F0} ms: {frames} frames, {step * 1000:F0} mm in one at most");
+            Assertions.Check(ReferenceEquals(shown, settled), "it ends on the settled pose");
+            Assertions.Check(frames > 2 && step < whole / 2, $"it takes a few frames ({frames}, {step * 1000:F0} mm in one)");
+            Assertions.Check(ease.Seconds <= ReleaseEase.Longest, "and no longer than it may");
+        }
+        var refused = new ReleaseEase(rig.Skeleton, plain, settled);
+        refused.Apply(1 / 60f);
+        Assertions.Check(Farthest(refused.Apply(1 / 60f), plain) == Farthest(new ReleaseEase(rig.Skeleton, plain, settled).Apply(1 / 60f), plain), "a pose that wasn't shown doesn't take it on");
+        Assertions.Check(ReferenceEquals(refused.Apply(null), settled), "a drag that ends at once is put there");
+        var still = new ReleaseEase(rig.Skeleton, settled, settled);
+        still.Apply(1 / 60f);
+        still.Keep();
+        Assertions.Check(!still.Behind, "a hand already there takes no time");
     }
 
     static void OneUndoStep()

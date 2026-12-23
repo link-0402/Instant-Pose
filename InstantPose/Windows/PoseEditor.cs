@@ -79,6 +79,10 @@ internal sealed partial class PoseEditor(PoseSession session, Configuration conf
     private LinkIk.Posing.DrawnPose? drawing;
     // Takes the dragged limbs' elbows and knees to where the solve has them over a few frames; null for a drag that keeps out of nothing.
     private LimbEase? limbEase;
+    // Takes a hand let go on a body from where it was shown to where its full solve settled it; null before the release. The dragged side's pose as
+    // last sent, which it goes on from, and as the send under way has it.
+    private ReleaseEase? releaseEase;
+    private MotionTransform[]? shownLast, shownNext;
     // The last limb solve before that, with the plain drag's that a mirror mode's twins take their change from (null when they don't): what a drag
     // that was let go still goes to. And what its release has to say once it ends.
     private (MotionTransform[] Solved, MotionTransform[]? Plain) goal;
@@ -184,7 +188,7 @@ internal sealed partial class PoseEditor(PoseSession session, Configuration conf
     public DragSource? Drag { get; private set; }
 
     /// <summary>
-    /// Whether the mouse has let go of the gizmo drag under way and only its elbows and knees still go to where the solve has them
+    /// Whether the mouse has let go of the gizmo drag under way and only its elbows and knees, or a hand settling on a body, still go to where the solve has them
     /// (<see cref="GizmoRelease"/>). Whatever begins next puts them there at once.
     /// </summary>
     public bool Settling { get; private set; }
@@ -1284,6 +1288,8 @@ internal sealed partial class PoseEditor(PoseSession session, Configuration conf
         var contact = ik is { Moves: not IkMove.None } && change.Moves ? ContactNow() : null;
         if (ik is { Moves: IkMove.ArmReach })
             ik.Obstacle = ArmObstacle(ik);
+        // A hand let go on a body, or with contact just switched off, goes to its last pose over a few frames.
+        var settles = lettingGo && FrameSeconds != null && (contact != null || contactSent is { On: true });
         if (contactDrag != null)
             contactSent = contact != null ? (true, Holds.Fit) : (false, ContactFit.Natural);
         var guard = change.Moves ? GuardNow() : null;
@@ -1322,7 +1328,7 @@ internal sealed partial class PoseEditor(PoseSession session, Configuration conf
                 {
                     // The hands and feet stay where the drag has them; their limbs swing out of the bodies.
                     goal = (guard?.Apply(target, once) ?? target, plainTarget);
-                    return Shown(active.Partial, pose);
+                    return Eased();
                 }
                 if (active.Partial.Description is not { } skeleton)
                     return target;
@@ -1333,7 +1339,7 @@ internal sealed partial class PoseEditor(PoseSession session, Configuration conf
                 // The primary's miss as the twin's solve left it, against where it was aimed.
                 primaryMiss = Vector3.Distance(both[primary].Position, settled ?? pose[primary].Position + framed.Move);
                 goal = (guard?.Apply(both, once) ?? both, null);
-                return Shown(active.Partial, pose);
+                return Eased();
             }
             else if (pivot)
                 target = PoseChange.AboutPivot(active.Partial, pose, primary, bones, seen, view);
@@ -1341,6 +1347,13 @@ internal sealed partial class PoseEditor(PoseSession session, Configuration conf
                 target = PoseChange.Apply(active.Partial, pose, primary, bones, framed);
             // The bones with a mirror mode give their change to their twins.
             return mode != null ? PoseMirror.Twinned(active.Partial, pose, target, mode, locked) : target;
+
+            MotionTransform[] Eased()
+            {
+                if (settles && shownLast != null && active.Partial.Description is { } bones)
+                    releaseEase = new ReleaseEase(bones, shownLast, goal.Solved);
+                return Shown(active.Partial, pose);
+            }
         });
         if (sent && ik?.Last is { } solved)
             LastIk = twin?.Last is { } other && twinAim is { } aimed
@@ -1353,18 +1366,19 @@ internal sealed partial class PoseEditor(PoseSession session, Configuration conf
             LastSwings = guard != null ? [.. guard.Swings] : [];
             ik?.Keep();
             guard?.Keep();
-            limbEase?.Keep();
+            KeepShown();
         }
         return sent;
     }
 
     /// <summary>
-    /// The drag's last limb solve as it is shown: its elbows and knees on their way (<see cref="LimbEase"/>), and the twins of a mirror mode, on the
-    /// <paramref name="pose"/> the gesture hands over.
+    /// The drag's last limb solve as it is shown: its elbows and knees on their way (<see cref="LimbEase"/>), or all of a hand let go on a body
+    /// (<see cref="ReleaseEase"/>), and the twins of a mirror mode, on the <paramref name="pose"/> the gesture hands over.
     /// </summary>
     private MotionTransform[] Shown(PartialSkeleton partial, MotionTransform[] pose)
     {
-        var target = limbEase?.Apply(goal.Solved, FrameSeconds) ?? goal.Solved;
+        var target = releaseEase?.Apply(FrameSeconds) ?? limbEase?.Apply(goal.Solved, FrameSeconds) ?? goal.Solved;
+        shownNext = target;
         if (goal.Plain is not { } plain || twinMode is not { } mode)
             return target;
         // The twins take the plain drag's change; the contact's hand turn and curl, and a limb's swing, stay on the dragged side.
@@ -1373,6 +1387,19 @@ internal sealed partial class PoseEditor(PoseSession session, Configuration conf
             ? twinned
             : ContactDrags.Overlay(description, plain, target, twinned);
     }
+
+    /// <summary>What <see cref="Shown"/> gave last is the pose shown.</summary>
+    private void KeepShown()
+    {
+        shownLast = shownNext;
+        if (releaseEase != null)
+            releaseEase.Keep();
+        else
+            limbEase?.Keep();
+    }
+
+    /// <summary>Whether a joint of the drag still goes to where the solve has it.</summary>
+    private bool Behind => releaseEase?.Behind ?? limbEase is { Behind: true };
 
     // ---- Hand contact ----
 
@@ -1747,6 +1774,8 @@ internal sealed partial class PoseEditor(PoseSession session, Configuration conf
         limbGuard = null;
         guardSent = false;
         limbEase = null;
+        releaseEase = null;
+        shownLast = shownNext = null;
         goal = default;
         releaseNote = null;
         Settling = false;
@@ -1830,8 +1859,8 @@ internal sealed partial class PoseEditor(PoseSession session, Configuration conf
 
     /// <summary>
     /// The mouse let go of the drag; called each frame until it has ended. What it leaves behind is the drag's own last solve, with hand contact its
-    /// full one (<see cref="LetGo"/>); while an elbow or a knee is still on its way there the drag stays open and only takes it on, so it never jumps
-    /// and the way there is in the drag's own undo step.
+    /// full one (<see cref="LetGo"/>); while an elbow or a knee, or that hand, is still on its way there the drag stays open and only takes it on, so it
+    /// never jumps and the way there is in the drag's own undo step.
     /// </summary>
     public void GizmoRelease()
     {
@@ -1843,12 +1872,12 @@ internal sealed partial class PoseEditor(PoseSession session, Configuration conf
             LetGo();
         else
             Settle();
-        if (limbEase is not { Behind: true })
+        if (!Behind)
             GizmoEnd();
     }
 
     /// <summary>
-    /// The drag ends at once, let go of (<see cref="LetGo"/>) unless <see cref="GizmoRelease"/> has, an elbow or a knee still on its way put there.
+    /// The drag ends at once, let go of (<see cref="LetGo"/>) unless <see cref="GizmoRelease"/> has, what is still on its way put there.
     /// </summary>
     public void GizmoEnd()
     {
@@ -1857,7 +1886,7 @@ internal sealed partial class PoseEditor(PoseSession session, Configuration conf
         if (!Settling)
             LetGo();
         FrameSeconds = null;
-        if (limbEase is { Behind: true })
+        if (Behind)
             Settle();
         var note = releaseNote;
         Finish();
@@ -1884,7 +1913,7 @@ internal sealed partial class PoseEditor(PoseSession session, Configuration conf
         {
             session.Log.Error(e, "Hand contact's solve on release failed; the drag keeps the last pose it sent.");
             releaseNote = $"{gestureName}: done. Hand contact failed, so the hand stays as it was shown.";
-            limbEase = null;
+            (limbEase, releaseEase) = (null, null);
         }
         finally
         {
@@ -1892,22 +1921,22 @@ internal sealed partial class PoseEditor(PoseSession session, Configuration conf
         }
     }
 
-    /// <summary>The pose left behind sent once more, its elbows and knees a frame further on; the last pose sent stays when it is refused or fails.</summary>
+    /// <summary>The pose left behind sent once more, what is on its way a frame further on; the last pose sent stays when it is refused or fails.</summary>
     private void Settle()
     {
         try
         {
             if (Editing && session.Gestures.Update(pose => Shown(gesture!.Partial, pose)))
             {
-                limbEase!.Keep();
+                KeepShown();
                 return;
             }
         }
         catch (Exception e)
         {
-            session.Log.Error(e, "An elbow or a knee couldn't be put where the drag had it; the drag keeps the last pose it sent.");
+            session.Log.Error(e, "An elbow, a knee or a hand couldn't be put where the drag had it; the drag keeps the last pose it sent.");
         }
-        limbEase = null;
+        (limbEase, releaseEase) = (null, null);
     }
 
     // ---- Reach to ----
