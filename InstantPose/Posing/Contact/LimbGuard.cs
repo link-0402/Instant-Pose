@@ -6,7 +6,7 @@ namespace InstantPose.Posing.Contact;
 /// The Keep out of bodies box for one drag: each hand or foot of <see cref="Ends"/> keeps its place and turn, and its elbow or knee swings aside
 /// when the solve sinks the limb into a body, the actor's own without that limb or another one near (<see cref="LimbClear"/>). The body follows
 /// the bones the drag's solve turns (<see cref="PosedSurface"/>), so one held foot's leg keeps out of the other's too. The bodies are read as drawn,
-/// so the limbs are looked at where Customize+ and a body gaze draw them too (<see cref="LinkIk.Posing.DrawnPose"/>), and it is the drawn hand or foot
+/// so the limbs are looked at where Customize+ and a body gaze draw them too (<see cref="Ape.Posing.DrawnPose"/>), and it is the drawn hand or foot
 /// that keeps its place. Making it takes tens of milliseconds on full bodies: off the framework thread. Pure; the offline tests compile this file.
 /// </summary>
 internal sealed class LimbGuard
@@ -23,7 +23,7 @@ internal sealed class LimbGuard
     /// <param name="shape">How thick the actor's limbs are; null for a share of their length.</param>
     /// <param name="drawn">Where the game draws the bones, measured on <paramref name="start"/>; null when that is where they are built.</param>
     public LimbGuard(ContactSurface bodies, SkeletonDescription skeleton, MotionTransform[] start, IkDrag drag, IkDrag? twin, ImmutableArray<int> ends, int ownActor,
-        Func<string, int>? boneOf = null, LinkIk.BodyShape? shape = null, LinkIk.Posing.DrawnPose? drawn = null)
+        Func<string, int>? boneOf = null, Ape.BodyShape? shape = null, Ape.Posing.DrawnPose? drawn = null)
     {
         int[] carries = [.. drag.Carries.Concat(twin?.Carries ?? []).Distinct()];
         // Its triangles, not the stand-in: a stand-in's depth goes in steps, which a limb would jump by.

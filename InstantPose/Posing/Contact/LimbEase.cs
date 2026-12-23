@@ -6,7 +6,7 @@ namespace InstantPose.Posing.Contact;
 /// Shows a dragged limb's elbow or knee on its way to where the solve has it: about the line from the limb's root to its end it goes as far as the
 /// drag moves that end, and by <see cref="Speed"/> besides, so one that changes sides round a body, or is kept out of a body only from the middle of
 /// the drag on, follows the mouse there instead of jumping. Only that turn is eased, measured from the pose last shown, so the hand or foot is
-/// always drawn where the solve has it (with Customize+ the line that keeps the drawn one, <see cref="LinkIk.Posing.DrawnPose.Line"/>). One object
+/// always drawn where the solve has it (with Customize+ the line that keeps the drawn one, <see cref="Ape.Posing.DrawnPose.Line"/>). One object
 /// per drag; a solve is never made from an eased pose. Pure; the offline tests compile this file.
 /// </summary>
 internal sealed class LimbEase
@@ -25,7 +25,7 @@ internal sealed class LimbEase
 
     private readonly SkeletonDescription skeleton;
     private readonly MotionTransform[] start;
-    private readonly LinkIk.Posing.DrawnPose? drawn;
+    private readonly Ape.Posing.DrawnPose? drawn;
     private readonly (PinChain Chain, int Helper)[] limbs;
     // Each limb's line, a unit vector, how far along it from its root and how far off it its end lies, and its upper bone's turn, in the pose last
     // shown and in the one last eased. The bone's turn tells which way the middle joint lies, for a straight limb too. A turn about the line
@@ -36,7 +36,7 @@ internal sealed class LimbEase
     /// <param name="start">The model pose the drag began from, which is the one shown.</param>
     /// <param name="ends">The hands and feet whose limbs are eased.</param>
     /// <param name="drawn">Where the game draws the bones, measured on <paramref name="start"/>; null when that is where they are built.</param>
-    public LimbEase(SkeletonDescription skeleton, MotionTransform[] start, IEnumerable<int> ends, LinkIk.Posing.DrawnPose? drawn = null)
+    public LimbEase(SkeletonDescription skeleton, MotionTransform[] start, IEnumerable<int> ends, Ape.Posing.DrawnPose? drawn = null)
     {
         (this.skeleton, this.drawn) = (skeleton, drawn);
         this.start = MotionMath.LocalSpace(skeleton, start);

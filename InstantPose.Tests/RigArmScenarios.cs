@@ -326,7 +326,7 @@ internal static class RigArmScenarios
                 var fine = Run($"hanging {name} against the surface 0.05 mm from {from * 100:F0} cm", direction, .00005f, from > 0 ? 400 : 800, from, hanging, true);
                 // Known limit: where the swing lets go of the hip (about 10 cm forward) the upper arm turns up to 1.2° in one 0.05 mm step;
                 // printed, not held, until that's found. Elsewhere every joint is held; 3.5 cm forward the arm grazes the hip, where the least swing
-                // that is out goes up to 0.74° further a step itself (LinkIk's ContactTests.cs, with the same limit).
+                // that is out goes up to 0.74° further a step itself (APE's ContactTests.cs, with the same limit).
                 var held = from > 0 ? Checked : Enumerable.Range(0, Joints.Length).ToArray();
                 var jitter = held.Select(j => (Joints[j], fine.Steps[j].Max())).MaxBy(w => w.Item2);
                 if (from > 0)

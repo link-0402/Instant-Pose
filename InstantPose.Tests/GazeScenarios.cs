@@ -803,7 +803,7 @@ internal static class GazeScenarios
                 .OutOfGaze(GazeView.Of(writer.Partial, writer.Captures.Latest(PoseFixture.Key)!, writer.Gestures.Active!.StartOffsets), hand, PoseChange.Carried(ik.Moves));
             // Where the arm is drawn, told from the drag's start alone, as the bodies' surface is asked about it.
             var start = writer.Gestures.Active!;
-            var drawn = LinkIk.Posing.DrawnPose.For(writer.Partial.Description!, start.Start, capture.Final, GazeView.Of(writer.Partial, capture, start.StartOffsets)!.Shown)!;
+            var drawn = Ape.Posing.DrawnPose.For(writer.Partial.Description!, start.Start, capture.Final, GazeView.Of(writer.Partial, capture, start.StartOffsets)!.Shown)!;
             MotionTransform[] solved = [];
             Assertions.Require(writer.Gestures.Update(pose => solved = ik.Move(pose, framed.Move, 0)), "the drag updates");
             writer.Gestures.End();

@@ -15,9 +15,9 @@
         <ProjectReference Include="..\LinkUi\LinkUi\LinkUi.csproj" />
     </ItemGroup>
     <ItemGroup>
-        <!-- The posing solvers, hand contact and the reading of people's bodies; LinkIk.Game is the part that touches the game. -->
-        <ProjectReference Include="..\LinkIk\LinkIk\LinkIk.csproj" />
-        <ProjectReference Include="..\LinkIk\LinkIk.Game\LinkIk.Game.csproj" />
+        <!-- The posing solvers, hand contact and the reading of people's bodies; Ape.Game is the part that touches the game. -->
+        <ProjectReference Include="..\Ape\Ape\Ape.csproj" />
+        <ProjectReference Include="..\Ape\Ape.Game\Ape.Game.csproj" />
     </ItemGroup>
     <ItemGroup>
         <!-- A spawn's Penumbra collection (Game/PenumbraCollections.cs), the version Instant Edit references. -->

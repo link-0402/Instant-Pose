@@ -7,8 +7,8 @@ using FFXIVClientStructs.FFXIV.Client.Graphics.Scene;
 using InstantPose.Camera;
 using InstantPose.Posing;
 using InstantPose.Posing.Contact;
-using LinkIk;
-using LinkIk.Game;
+using Ape;
+using Ape.Game;
 using Bone = InstantPose.Posing.Bone;
 
 namespace InstantPose.Game;

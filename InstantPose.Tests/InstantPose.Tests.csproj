@@ -322,7 +322,7 @@
     <Compile Include="..\InstantPose\Posing\Contact\BodyPlaces.cs" Link="Plugin\Contact\BodyPlaces.cs" />
     <Compile Include="..\InstantPose\Posing\Contact\SurfacePeople.cs" Link="Plugin\Contact\SurfacePeople.cs" />
     <!-- The library's own maker of model files, for people made up in BodyPlacesScenarios.cs. -->
-    <Compile Include="..\LinkIk\LinkIk.Tests\MadeFiles.cs" Link="Support\MadeFiles.cs" />
+    <Compile Include="..\Ape\Ape.Tests\MadeFiles.cs" Link="Support\MadeFiles.cs" />
     <!-- The hand inside body hint (ArmSurfaceScenarios.cs) and the limbs kept out of bodies (KeepOutScenarios.cs). -->
     <Compile Include="..\InstantPose\Posing\Contact\LimbGuard.cs" Link="Plugin\Contact\LimbGuard.cs" />
     <Compile Include="..\InstantPose\Posing\Contact\LimbEase.cs" Link="Plugin\Contact\LimbEase.cs" />
@@ -333,7 +333,7 @@
 
   <!-- The solvers and contact with bodies, as the plugin references them. -->
   <ItemGroup>
-    <ProjectReference Include="..\LinkIk\LinkIk\LinkIk.csproj" />
+    <ProjectReference Include="..\Ape\Ape\Ape.csproj" />
   </ItemGroup>
 
   <!-- The MCDF reader's LZ4 legacy stream, as the plugin references it. -->

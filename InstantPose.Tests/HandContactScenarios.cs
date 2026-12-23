@@ -245,7 +245,7 @@ internal static class HandContactScenarios
 
     /// <summary>A hand's drag with contact on <paramref name="surface"/> seen through <paramref name="world"/> (identity), the posed actor object 200.</summary>
     static (HandContactDrag Contact, IkDrag Drag) Contact(Rig rig, string hand, BodySurface? surface, DragHolds? holds = null, Func<int, bool>? locked = null,
-        Matrix4x4? world = null, LinkIk.Posing.DrawnPose? drawn = null)
+        Matrix4x4? world = null, Ape.Posing.DrawnPose? drawn = null)
     {
         var at = rig.At(hand);
         var drag = new IkDrag(rig.Skeleton, at, [at], [hand], holds ?? new DragHolds(), true, false, locked);
@@ -296,7 +296,7 @@ internal static class HandContactScenarios
     /// </summary>
     static (HandContactResult Result, MotionTransform[] Pose) Settle(Rig rig, string hand, BodySurface surface, Vector3 near, string where,
         ContactFit fit = ContactFit.Natural, DragHolds? holds = null, Func<int, bool>? locked = null, bool fingers = true, Matrix4x4? world = null,
-        LinkIk.Posing.DrawnPose? drawn = null)
+        Ape.Posing.DrawnPose? drawn = null)
     {
         var (contact, drag) = Contact(rig, hand, surface, holds, locked, world, drawn);
         contact.Fit = fit;
@@ -710,7 +710,7 @@ internal static class HandContactScenarios
         // Customize+ draws the hand and its fingers off where the bones as built put them, however far: read where the drag begins, then taken off the aim.
         var rig = Build();
         var palm = PalmRig.For(rig.Skeleton, "j_te_l")!;
-        LinkIk.Posing.DrawnPose Moved(Vector3 by) => LinkIk.Posing.DrawnPose.For(rig.Skeleton, rig.Pose,
+        Ape.Posing.DrawnPose Moved(Vector3 by) => Ape.Posing.DrawnPose.For(rig.Skeleton, rig.Pose,
             [.. rig.Pose.Select((bone, b) => Below(rig.Skeleton, b, palm.Hand) ? bone with { Position = bone.Position + by } : bone)])!;
         foreach (var moved in new[] { new Vector3(0, 0.015f, 0.02f), new Vector3(0, 0.2f, 0) })
             Assertions.Check(Vector3.Distance(Contact(rig, "j_te_l", null, drawn: Moved(moved)).Contact.Shift(rig.Pose), moved) < 1e-5f, $"a hand drawn {moved.Length() * 100:F1} cm aside is told so");

@@ -42,7 +42,7 @@ internal static class KeepOutScenarios
 
     static LimbGuard Guard(Rig rig, BodySurface surface, IkDrag drag, IkDrag? twin = null, MotionTransform[]? drawn = null) =>
         new(new ContactSurface(surface, Matrix4x4.Identity), rig.Skeleton, rig.Pose, drag, twin, LimbGuard.Ends(rig.Skeleton, drag, twin, null), 200,
-            drawn: drawn != null ? LinkIk.Posing.DrawnPose.For(rig.Skeleton, rig.Pose, drawn) : null);
+            drawn: drawn != null ? Ape.Posing.DrawnPose.For(rig.Skeleton, rig.Pose, drawn) : null);
 
     /// <summary>How deep a joint lies inside the surface, metres; negative outside.</summary>
     static float Inside(BodySurface surface, Vector3 joint) => -new ContactSurface(surface, Matrix4x4.Identity).Signed(joint, 0.3f, out _);
@@ -121,7 +121,7 @@ internal static class KeepOutScenarios
             Assertions.Check(Vector3.Distance(Shown(solved)[end].Position, Shown(kept)[end].Position) < 1e-4f && PoseFixture.Near(Shown(solved)[end].Rotation, Shown(kept)[end].Rotation, 1e-4f),
                 $"{what}: the end stays where and as the drag has it drawn");
             // On its way there over a few frames too.
-            var ease = new LimbEase(rig.Skeleton, rig.Pose, [end], LinkIk.Posing.DrawnPose.For(rig.Skeleton, rig.Pose, Shown(rig.Pose)));
+            var ease = new LimbEase(rig.Skeleton, rig.Pose, [end], Ape.Posing.DrawnPose.For(rig.Skeleton, rig.Pose, Shown(rig.Pose)));
             ease.Apply(solved, null);
             ease.Keep();
             var eased = ease.Apply(kept, 1 / 60f);

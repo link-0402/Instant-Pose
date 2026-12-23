@@ -2,7 +2,7 @@ using System.Diagnostics;
 using System.Numerics;
 using InstantPose.Posing.Contact;
 using InstantPose.Tests.Support;
-using LinkIk;
+using Ape;
 using static InstantPose.Tests.HandContactScenarios;
 using Made = MadeFiles.Mesh;
 

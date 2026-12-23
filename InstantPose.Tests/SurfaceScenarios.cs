@@ -587,11 +587,11 @@ internal static class SurfaceScenarios
 
     static void PersonReadByTheLibrary()
     {
-        // The V6 model through LinkIk's reader, then posed by names as the plugin copies them: a bone moved takes its vertices along.
+        // The V6 model through APE's reader, then posed by names as the plugin copies them: a bone moved takes its vertices along.
         const string path = "chara/equipment/e6001/model/c0801e6001_top.mdl";
-        LinkIk.BoneTransform rest = new(Vector3.Zero, Quaternion.Identity, Vector3.One);
-        var input = new LinkIk.CharacterInput(801, [new LinkIk.SkeletonInput(["j_x", "j_y", "j_z"], [-1, 0, 1], [rest, rest, rest])], [new LinkIk.ModelInput(path, path, 1)]);
-        var body = new LinkIk.BodyReader(file => file == path ? Mdl() : null).Read(input);
+        Ape.BoneTransform rest = new(Vector3.Zero, Quaternion.Identity, Vector3.One);
+        var input = new Ape.CharacterInput(801, [new Ape.SkeletonInput(["j_x", "j_y", "j_z"], [-1, 0, 1], [rest, rest, rest])], [new Ape.ModelInput(path, path, 1)]);
+        var body = new Ape.BodyReader(file => file == path ? Mdl() : null).Read(input);
         Assertions.Require(body.Meshes.Length == 1 && body.Corners.Length == 6, $"the library reads the model's two triangles ({string.Join(" ", body.Problems)})");
         var skin = ContactSkin.From(body);
         var moved = new Vector3(0.1f, 0.2f, 0.3f);

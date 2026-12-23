@@ -2,9 +2,9 @@
   <Folder Name="/LinkUi/">
     <Project Path="LinkUi/LinkUi/LinkUi.csproj" />
   </Folder>
-  <Folder Name="/LinkIk/">
-    <Project Path="LinkIk/LinkIk/LinkIk.csproj" />
-    <Project Path="LinkIk/LinkIk.Game/LinkIk.Game.csproj" />
+  <Folder Name="/Ape/">
+    <Project Path="Ape/Ape/Ape.csproj" />
+    <Project Path="Ape/Ape.Game/Ape.Game.csproj" />
   </Folder>
   <Project Path="InstantPose/InstantPose.csproj" />
   <Project Path="InstantPose.Tests/InstantPose.Tests.csproj" />

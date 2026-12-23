@@ -76,7 +76,7 @@ internal sealed partial class PoseEditor(PoseSession session, Configuration conf
     private Task<LimbGuard>? limbGuard;
     private bool guardSent;
     // Where the game draws the bones the gizmo drag's limbs and bodies are held against (Customize+, a gaze); null when that is where they are built.
-    private LinkIk.Posing.DrawnPose? drawing;
+    private Ape.Posing.DrawnPose? drawing;
     // Takes the dragged limbs' elbows and knees to where the solve has them over a few frames; null for a drag that keeps out of nothing.
     private LimbEase? limbEase;
     // Takes a hand let go on a body from where it was shown to where its full solve settled it; null before the release. The dragged side's pose as
@@ -1475,7 +1475,7 @@ internal sealed partial class PoseEditor(PoseSession session, Configuration conf
     /// The body a whole-arm drag keeps its arm out of now: the bodies' surface following the bones the solve turns (<see cref="PosedSurface"/>)
     /// once their read has landed, made then and kept for the rest of the drag; null for the chain's capsules until then and when the read failed or
     /// found nothing. The surface is the drawn bodies while the solve poses the built bones: where a gaze or Customize+ draws them elsewhere, the arm is
-    /// held against it as drawn too (<see cref="LinkIk.Posing.DrawnPose"/>).
+    /// held against it as drawn too (<see cref="Ape.Posing.DrawnPose"/>).
     /// </summary>
     private IArmObstacle? ArmObstacle(IkDrag drag)
     {
@@ -1607,12 +1607,12 @@ internal sealed partial class PoseEditor(PoseSession session, Configuration conf
     /// Where the bones of the body gesture that began are drawn, read now, while the drawn pose is the start's, so that what a drag holds against the bodies
     /// is held where it is seen; null when that is where they are built, or the pose isn't drawn.
     /// </summary>
-    private LinkIk.Posing.DrawnPose? Drawing()
+    private Ape.Posing.DrawnPose? Drawing()
     {
         if (Slot != SkeletonSlot.Body || gesture is not { Key.Partial: 0 } began || began.Partial.Description is not { } skeleton ||
             Live()?.Partial(0) is not { } drawn || drawn.Length != began.Start.Length)
             return null;
-        return LinkIk.Posing.DrawnPose.For(skeleton, began.Start, drawn, Gazed(began)?.Shown ?? []);
+        return Ape.Posing.DrawnPose.For(skeleton, began.Start, drawn, Gazed(began)?.Shown ?? []);
     }
 
     /// <summary>The gesture's start as a gaze shows it; null when none turned it.</summary>
