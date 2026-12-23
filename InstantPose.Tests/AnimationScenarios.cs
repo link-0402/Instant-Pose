@@ -346,6 +346,10 @@ internal static class AnimationScenarios
         Assertions.Check(withLoops.Single(i => i.Name == "Bomb Dance") is { Loop: true, Group: AnimationLibraryGroup.Dances } &&
                          !withLoops.Single(i => i.Name == "Bomb Dance (start)").Loop && !withLoops.Single(i => i.Name == "Doze").Loop,
             "a looping timeline is marked; its start and a one-shot emote are not; a dance lists under Dances");
+        Assertions.Check(AnimationLibrary.IsDance("emote_sp/sp10_loop") && AnimationLibrary.IsDance("emote/loop_emot19_loop") &&
+                         AnimationLibrary.IsDance("emote/act_emot42") && !AnimationLibrary.IsDance("emote/cheer") &&
+                         !AnimationLibrary.IsDance("emote/loop_emot14_loop"),
+            "the cheer series and the emotes that move to a rhythm (Hum, Twirl) list under Dances; plain /cheer and Box don't");
         var withEmpty = AnimationLibrary.Build([.. timelines, new(3188, "emote/dance01_loop", 2), new(3187, "emote/dance01_start", 2)],
             [.. emotes, Emote(102, "Bomb Dance", "/bombdance", "General", 3188, 3187)], new HashSet<ushort> { 3187, 3123, 584 });
         Assertions.Check(withEmpty.Any(i => i.Name == "Bomb Dance") && withEmpty.All(i => i.Timeline is not (3187 or 3123 or 584)),
