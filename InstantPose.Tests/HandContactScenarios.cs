@@ -435,9 +435,9 @@ internal static class HandContactScenarios
         var report = drag.Last;
         var settled = contact.Apply(rig.Pose, plain, aim, 0, full: true);
         Assertions.Check(contact.Last is { Snapped: true, OutOfReach: true }, $"the ball is out of reach ({Describe(contact.Last)})");
-        // Only a finger the drag left inside the ball may move: it comes out as far as hand contact brings any finger.
-        var fingers = palm.Fingers.Chains.SelectMany(chain => chain.Bones).ToHashSet();
-        Assertions.Check(Enumerable.Range(0, plain.Length).All(b => fingers.Contains(b) || settled[b] == plain[b]), "the hand stays where the drag left it, bit for bit");
+        // What of the hand lies in the ball comes out, as near as may be: a finger by its own turn or the hand with it.
+        var moved = Vector3.Distance(palm.CentreOf(settled[hand]), palm.CentreOf(plain[hand]));
+        Assertions.Check(moved < .03f && MathF.Abs(moved - contact.Last!.Lifted) < .001f, $"the hand stays about where the drag left it ({moved * 1000:F0} mm off, {contact.Last!.Lifted * 1000:F0} said)");
         float Deepest(MotionTransform[] pose) => palm.Fingers.Chains.SelectMany(chain => PalmRig.Parts(chain, pose)).Max(part => -contact.Surface!.Signed(part, .1f, out _, true));
         Assertions.Check(Deepest(settled) <= HandContactDrag.TipInside && Deepest(settled) <= MathF.Max(Deepest(plain), 0) + 1e-6f,
             $"and no finger is left deep inside the ball ({Deepest(plain) * 1000:F1} mm as dragged, {Deepest(settled) * 1000:F1} after)");
@@ -523,6 +523,8 @@ internal static class HandContactScenarios
     {
         var rig = Build();
         var surface = Surface((Torso, 0));
+        // The turn is counted from the dragged hand, which turns a little itself.
+        static bool Other(float? a, float? b) => a is { } one && b is { } two && MathF.Abs(MathF.IEEERemainder(one - two, 360)) > 10;
         // Where a palm that remembers nothing goes over to another turn, across the chest and up it.
         var places = new List<(Vector3 At, Vector3 Way)>();
         var (alone, plain) = Contact(rig, "j_te_l", surface);
@@ -534,7 +536,7 @@ internal static class HandContactScenarios
                 var aim = OnChest + way * i * .001f;
                 alone.Apply(rig.Pose, plain.MoveTo(rig.Pose, aim, 0), aim, 0, full: false);
                 var turn = alone.Last is { Snapped: true, OutOfReach: false } ? alone.Last.Turn : null;
-                if (was != null && turn != null && turn != was)
+                if (Other(turn, was))
                     places.Add((aim - way * .0005f, way));
                 was = turn;
             }
@@ -552,7 +554,7 @@ internal static class HandContactScenarios
                 var pose = contact.Apply(rig.Pose, drag.MoveTo(rig.Pose, aim, 0), aim, 0, full: false);
                 drag.Keep();
                 if (i > 1)
-                    (changes, most) = (changes + (contact.Last!.Turn != was ? 1 : 0), MathF.Max(most, Vector3.Distance(pose[contact.Palm.Hand].Position, last[contact.Palm.Hand].Position)));
+                    (changes, most) = (changes + (Other(contact.Last!.Turn, was) ? 1 : 0), MathF.Max(most, Vector3.Distance(pose[contact.Palm.Hand].Position, last[contact.Palm.Hand].Position)));
                 (was, last) = (contact.Last!.Turn, pose);
             }
         }
@@ -596,6 +598,12 @@ internal static class HandContactScenarios
         still.Apply(1 / 60f);
         still.Keep();
         Assertions.Check(!still.Behind, "a hand already there takes no time");
+        // A bone scaled to 0 hides itself alone, on the way too.
+        var (hidden, there) = ((MotionTransform[])plain.Clone(), (MotionTransform[])settled.Clone());
+        hidden[contact.Palm.Hand] = hidden[contact.Palm.Hand] with { Scale = Vector3.Zero };
+        there[contact.Palm.Hand] = there[contact.Palm.Hand] with { Scale = Vector3.Zero };
+        var way = new ReleaseEase(rig.Skeleton, hidden, there).Apply(1 / 60f);
+        Assertions.Check(Enumerable.Range(0, way.Length).All(b => way[b].Scale == hidden[b].Scale), "every bone keeps its scale on the way");
     }
 
     static void OneUndoStep()

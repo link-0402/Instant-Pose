@@ -65,7 +65,8 @@ internal sealed class ReleaseEase
             if (!(moved[b] = fromLocal[b] != toLocal[b] || parent >= 0 && moved[parent]))
                 continue;
             var local = MotionMath.Lerp(fromLocal[b], toLocal[b], share);
-            pose[b] = parent < 0 ? local : MotionMath.Compose(pose[parent], local);
+            // A bone scaled to 0 hides itself alone, not those below it.
+            pose[b] = (parent < 0 ? local : MotionMath.Compose(pose[parent], local)) with { Scale = from[b].Scale };
         }
         return pose;
     }

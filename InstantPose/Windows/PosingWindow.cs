@@ -79,6 +79,9 @@ internal sealed class PosingWindow : ToolWindow
     private string search = string.Empty;
     private bool ballHovered;
 
+    // The ball or a field was taken and its gesture hasn't begun: it waits for a hand still on its way (PoseEditor.Landing).
+    private bool ballTaken, fieldTaken;
+
     // The actor picker's entries, made again when the tracked actors or the list's names change.
     private int[] actorIndices = [];
     private nint[] actorAddresses = [];
@@ -851,10 +854,11 @@ internal sealed class PosingWindow : ToolWindow
         }
         var index = Array.IndexOf(pickIndices, actor.ObjectIndex);
         ImGui.SetNextItemWidth(width);
-        using (Ui.Disabled(editor.Editing))
+        var busy = editor.Editing && !editor.Settling;
+        using (Ui.Disabled(busy))
             if (Ui.Combo("##actor", ref index, pickLabels) && (uint)index < (uint)pickIndices.Length)
                 editor.PickActor(pickIndices[index]);
-        if (editor.Editing)
+        if (busy)
             Ui.Tooltip("Finish the current edit first.");
     }
 
@@ -1830,13 +1834,17 @@ internal sealed class PosingWindow : ToolWindow
         var result = RotationBall.Draw("##ball", size, frame, view);
         // The ball's button is the last item: next frame the panel leaves the wheel to it.
         ballHovered = ImGui.IsItemHovered();
-        if (result.Started)
+        ballTaken = result.Started || ballTaken && RotationBall.Dragging;
+        if (ballTaken && !editor.Landing())
+        {
+            ballTaken = false;
             editor.BallBegin();
+        }
         if (result.Turn is { } step)
         {
             if (editor.BallDragging)
                 editor.BallStep(step);
-            else if (!RotationBall.Dragging)
+            else if (!RotationBall.Dragging && !editor.Landing())
                 editor.BallWheel(step);
         }
         if (result.Ended)
@@ -1869,6 +1877,7 @@ internal sealed class PosingWindow : ToolWindow
     {
         if (ImGui.IsItemDeactivated())
         {
+            fieldTaken = false;
             // A click elsewhere ends it now, so the gizmo or the ball that click takes can begin its own.
             if (ImGui.IsMouseClicked(ImGuiMouseButton.Left))
                 editor.FieldEnd();
@@ -1878,8 +1887,12 @@ internal sealed class PosingWindow : ToolWindow
         if (ImGui.IsItemActive())
         {
             fieldRelease.Taken();
-            if (ImGui.IsItemActivated() && !editor.FieldEditing)
+            fieldTaken |= ImGui.IsItemActivated() && !editor.FieldEditing;
+            if (fieldTaken && !editor.Landing())
+            {
+                fieldTaken = false;
                 editor.FieldBegin();
+            }
         }
         if (changed && editor.FieldEditing)
             editor.FieldSet(fieldPosition, fieldEuler, fieldScale);

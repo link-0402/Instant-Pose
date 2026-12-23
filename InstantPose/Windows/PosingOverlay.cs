@@ -47,6 +47,9 @@ internal sealed partial class PosingOverlay : Window
     private OverlayAreas[] dotArea = [];
     private bool gizmoOver;
 
+    // Where the gizmo was when it was taken again with the last drag's hand still on its way, until the new drag begins.
+    private Matrix4x4? regrabbed;
+
     public PosingOverlay(PosingWindow window, PoseEditor editor, ShortcutKeys keys, Func<Vector2, Vector3?> worldAt)
         : base("##InstantPoseOverlay", Still, true)
     {
@@ -292,6 +295,9 @@ internal sealed partial class PosingOverlay : Window
             EndMouseDrag();
             return;
         }
+        // ImGuizmo measures from where it was grabbed.
+        if (editor.Drag == null && regrabbed is { } grabbed)
+            matrix = grabbed;
         var before = matrix;
         // Brio's gizmo offset: shown moved by the primary bone's dot offset, taken off again after the drag.
         var shift = editor.PrimaryBone is { } primaryBone ? DotOffsets.GizmoShift(matrix, editor.DotOffset(primaryBone.Name)) : Vector3.Zero;
@@ -333,7 +339,12 @@ internal sealed partial class PosingOverlay : Window
         // Taken again while the last drag's elbow or knee is still on its way: that drag ends first, and the new one begins when the pose it left is
         // drawn. Begun now, it would take the rest of that way for how the game draws the limb.
         if (dragging && editor.Settling)
+        {
             editor.GizmoEnd();
+            regrabbed = before;
+        }
+        if (!dragging || editor.Drag != null)
+            regrabbed = null;
         if (dragging && editor.Drag == null && !editor.Session.Gestures.Shown)
             return;
         // Alt switches the Hand contact box for the drag while it is held; the release keeps the last frame's.

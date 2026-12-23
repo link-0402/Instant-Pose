@@ -3,6 +3,12 @@ namespace InstantPose.Posing.Contact;
 /// <summary>What Instant Pose adds to the library's hand contact (<see cref="HandContactDrag"/>): a gesture's own, its status line and a mirror mode's copy. Pure; the offline tests compile this file.</summary>
 internal static class ContactDrags
 {
+    /// <summary>
+    /// How far the mouse counts as having gone at least, metres a second, for a hand on its way to a body or off it (<see cref="HandContactDrag.LeastWay"/>):
+    /// it then goes as fast as an elbow to a new side.
+    /// </summary>
+    public const float RestSpeed = LimbEase.Speed / HandContactDrag.Pace;
+
     /// <summary>The status line after a release that couldn't settle.</summary>
     public const string OutOfReach = "Out of reach. The hand stays as near as it can to where you let go.";
 

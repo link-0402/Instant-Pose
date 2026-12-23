@@ -82,6 +82,9 @@ internal sealed partial class PoseEditor(PoseSession session, Configuration conf
     // Takes a hand let go on a body from where it was shown to where its full solve settled it; null before the release. The dragged side's pose as
     // last sent, which it goes on from, and as the send under way has it.
     private ReleaseEase? releaseEase;
+
+    // A hand put where it was going (Landing), not drawn there yet.
+    private bool landing;
     private MotionTransform[]? shownLast, shownNext;
     // The last limb solve before that, with the plain drag's that a mirror mode's twins take their change from (null when they don't): what a drag
     // that was let go still goes to. And what its release has to say once it ends.
@@ -737,6 +740,8 @@ internal sealed partial class PoseEditor(PoseSession session, Configuration conf
             return false;
         if (objectIndex == ActorIndex)
             return true;
+        if (Settling)
+            GizmoEnd();
         if (Editing)
             return false;
         ModelEnd();
@@ -763,6 +768,8 @@ internal sealed partial class PoseEditor(PoseSession session, Configuration conf
     /// <summary>Picks the skeleton slot to pose (the slot picker); the selection empties. False under a gesture or for a slot the actor doesn't offer.</summary>
     public bool SelectSlot(SkeletonSlot slot)
     {
+        if (Settling)
+            GizmoEnd();
         if (session.Gestures.Active != null || !OfferedSlots.Contains(slot))
             return false;
         if (slot == Slot)
@@ -1288,14 +1295,17 @@ internal sealed partial class PoseEditor(PoseSession session, Configuration conf
         var contact = ik is { Moves: not IkMove.None } && change.Moves ? ContactNow() : null;
         if (ik is { Moves: IkMove.ArmReach })
             ik.Obstacle = ArmObstacle(ik);
-        // A hand let go on a body, or with contact just switched off, goes to its last pose over a few frames.
-        var settles = lettingGo && FrameSeconds != null && (contact != null || contactSent is { On: true });
+        // A hand let go on a body goes to its last pose over a few frames. One whose contact is switched off in a drag (Alt let go) is at the mouse at once.
+        var settles = lettingGo && FrameSeconds != null && contact != null;
         if (contactDrag != null)
             contactSent = contact != null ? (true, Holds.Fit) : (false, ContactFit.Natural);
         var guard = change.Moves ? GuardNow() : null;
         guardSent = guard != null;
         var full = lettingGo;
         var once = FrameSeconds == null;
+        // A hand on its way to a body goes on with the mouse at rest, as fast as an elbow goes to a new side.
+        if (contact != null)
+            contact.LeastWay = !full && FrameSeconds is { } seconds ? MathF.Min(seconds, LimbEase.LongestFrame) * ContactDrags.RestSpeed : 0;
         Vector3? twinAim = null;
         float? primaryMiss = null;
         var sent = session.Gestures.Update(pose =>
@@ -1641,14 +1651,15 @@ internal sealed partial class PoseEditor(PoseSession session, Configuration conf
     /// Sends the gizmo drag's last change again when the contact state changed since it was sent (Alt pressed or let go, the box or the Fit
     /// changed, or the bodies came in) without the mouse moving, a whole arm's when the bodies came in after it was solved against the
     /// capsules, a limb's when what keeps it out came in or its box changed, and while an elbow or a knee is still on its way to a new side
-    /// (<see cref="LimbEase"/>). The overlay calls it each frame of a drag; the release (<see cref="LetGo"/>) calls it first.
+    /// (<see cref="LimbEase"/>) or a hand to a body or off it (<see cref="HandContactResult.Going"/>). The overlay calls it each frame of a drag; the release (<see cref="LetGo"/>) calls it first.
     /// </summary>
     public void ContactCheck()
     {
         if (Drag == null || lastChange is not { Moves: true } change || !Editing)
             return;
         if (contactDrag != null && contactSent != ContactState() || ikDrag is { Moves: IkMove.ArmReach, Last.Obstacle: "capsules" } arm && ArmObstacle(arm) != null ||
-            guardSent != (GuardNow() != null) || limbEase is { Behind: true })
+            guardSent != (GuardNow() != null) || limbEase is { Behind: true } ||
+            FrameSeconds != null && contactSent is { On: true } && contactDrag?.Last is { Going: true })
             Send(change);
     }
 
@@ -1896,7 +1907,7 @@ internal sealed partial class PoseEditor(PoseSession session, Configuration conf
 
     /// <summary>
     /// The drag's last change sent once more where that changes something: a hand's contact in full, or as any frame does (<see cref="ContactCheck"/>),
-    /// with contact switched off since the last one (Alt let go) or a joint on its way. Never both: each send takes the joint on by a frame. One that
+    /// with a joint on its way. Never both: each send takes the joint on by a frame. One that
     /// fails is logged and the last pose sent stays.
     /// </summary>
     private void LetGo()
@@ -1998,6 +2009,19 @@ internal sealed partial class PoseEditor(PoseSession session, Configuration conf
             return LastGesture = "Couldn't move the bone: the pose changed. Try again.";
         LastReachMiss = BoneReach.WorldMiss(miss, live.Scale);
         return LastGesture = BoneReach.Result(LastReachMiss.Value);
+    }
+
+    /// <summary>
+    /// Whether a hand let go is still on its way for what measures from the bone as it is drawn (a field, the ball): it is put there now, and this is true until the game draws it so.
+    /// </summary>
+    public bool Landing()
+    {
+        if (Settling)
+        {
+            GizmoEnd();
+            landing = true;
+        }
+        return landing &= !session.Gestures.Shown;
     }
 
     // ---- Rotation ball ----

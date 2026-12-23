@@ -322,8 +322,8 @@ internal static class PlaceOnBodyScenarios
         Assertions.Check(result.Slides == 0, "a picked spot doesn't slide");
         Assertions.Check(drag.ArmCap == ArmStage.Back, "the drag's whole-arm cap is back to the back");
         var said = BodyPlace.Result(result, spot, null);
-        Assertions.Check(said == $"Out of reach: the hand stops {MathF.Round(result.Miss.Value * 100):0} cm short.", $"the status says how far short ({said})");
-        Assertions.Check(BodyPlace.Result(result with { Miss = 0.001f }, spot, null) == "Out of reach: the hand stops 1 cm short.", "a miss under a centimetre reads 1 cm");
+        Assertions.Check(said == $"The hand stops {MathF.Round(result.Miss.Value * 100):0} cm short.", $"the status says how far short ({said})");
+        Assertions.Check(BodyPlace.Result(result with { Miss = 0.001f }, spot, null) == "The hand stops 1 cm short.", "a miss under a centimetre reads 1 cm");
         Assertions.Check(BodyPlace.Result(null, spot, null) == "Couldn't place the hand there.", "no result says so");
     }
 

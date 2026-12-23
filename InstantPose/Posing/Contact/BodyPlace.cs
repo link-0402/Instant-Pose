@@ -322,8 +322,9 @@ internal static class BodyPlace
     public static string Label(PlaceSpot spot, string? owner) => owner == null ? spot.RegionName : $"{spot.RegionName}\n{owner}";
 
     /// <summary>
-    /// What a place said: where the hand went, or how far short of the spot it stopped (whole centimetres, at least 1); and a finger the
-    /// solve couldn't bring out of a body (<see cref="HandContactResult.InsideFinger"/>: a tip or a knuckle), with how deep it still lies.
+    /// What a place said: where the hand went, or how far short of the spot it stopped, out of reach or kept out of a body there (whole
+    /// centimetres, at least 1); and what the solve couldn't bring out of a body, a finger (<see cref="HandContactResult.InsideFinger"/>: a tip
+    /// or a knuckle) or the palm, with how deep it still lies.
     /// </summary>
     public static string Result(HandContactResult? contact, PlaceSpot spot, string? owner)
     {
@@ -331,9 +332,9 @@ internal static class BodyPlace
             return "Couldn't place the hand there.";
         var still = contact.InsideFinger is { } finger
             ? $"; the {(finger == "thumb" ? finger : finger + " finger")} is still {PoseHints.Centimetres(contact.InsideDepth)} inside."
-            : ".";
+            : contact.PalmInside > 0 ? $"; the palm is still {PoseHints.Centimetres(contact.PalmInside)} inside." : ".";
         if (contact.OutOfReach)
-            return (contact.Miss is { } miss ? $"Out of reach: the hand stops {MathF.Max(1, MathF.Round(miss * 100)):0} cm short" : "Out of reach") + still;
+            return (contact.Miss is { } miss ? $"The hand stops {MathF.Max(1, MathF.Round(miss * 100)):0} cm short" : "The hand stops short") + still;
         var region = spot.RegionName.ToLowerInvariant();
         return (owner == null ? $"Placed on the {region}" : $"Placed on {owner}'s {region}") + still;
     }
