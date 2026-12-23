@@ -66,11 +66,14 @@ internal static partial class ActorScenarios
         Scenarios.Run(LookDroppedByRedrawingSets);
         Scenarios.Run(LookDroppedReverts);
         Scenarios.Run(LookOverAnEdit);
+        Scenarios.Run(LookDroppedSaid);
         Scenarios.Run(ColoursRead);
         Scenarios.Run(ColoursChangedBy);
         Scenarios.Run(ColoursKept);
         Scenarios.Run(ColoursReverted);
         Scenarios.Run(ColoursSwitchedOff);
+        Scenarios.Run(ColoursThroughDesign);
+        Scenarios.Run(ColoursPickedAgain);
         Scenarios.Run(WorldAdded);
         Scenarios.Run(WorldLook);
         Scenarios.Run(WorldRefused);
@@ -492,7 +495,10 @@ internal static partial class ActorScenarios
 
         // The transparency, which Glamourer doesn't hold: changed before the design, over it, or over it and then the design taken off, it goes
         // back alone, and with a later edit.
-        foreach (var (when, over, off) in new[] { ("before a design", false, false), ("over a design", true, false), ("over a design taken off", true, true) })
+        foreach (var (when, over, off) in new[]
+                 {
+                     ("before a design", false, false), ("before a design taken off", false, true), ("over a design", true, false), ("over a design taken off", true, true),
+                 })
             foreach (var later in new[] { false, true })
             {
                 var (spawns, _, _, _) = MakeLooked();
@@ -518,6 +524,7 @@ internal static partial class ActorScenarios
                 if (off)
                     Assertions.Require(spawns.SetDesign(202, null) == null, "transparency: the design comes off");
                 var look = actor.Drawn;
+                var carried = spawns.CarriesLook(202, actor.Address);
                 Assertions.Require(look.Alpha == .5f && alpha != .5f, "transparency: it stays through the design");
                 if (later)
                 {
@@ -527,6 +534,7 @@ internal static partial class ActorScenarios
                 setter.Revert(202);
                 Settled(setter);
                 Assertions.Check(actor.Drawn.Equals(look with { Alpha = alpha }), $"transparency changed {when}: the revert puts it back and leaves the look (a later edit {later})");
+                Assertions.Check(later || spawns.CarriesLook(202, actor.Address) == carried, $"transparency changed {when}: the revert leaves Glamourer's state on");
             }
 
         // The design off again, at once or after more edits and another design: the edits from before it stand, and go back as without it.
@@ -551,6 +559,46 @@ internal static partial class ActorScenarios
             actor.Rebuild();
             Assertions.Check(actor.Drawn.Equals(first), $"design taken off: the revert goes back to before the first edit (edited over it {more})");
         }
+
+        // The design off, then the revert with no edit between: the state from before the design holds the edits, so it goes with them (the game
+        // round of 2026-12-23: a redraw brought the edited look back).
+        foreach (var failing in new[] { false, true })
+        {
+            var (spawns, actor, setter, first, edited, _) = Rig(spawns => spawns.SetDesign(202, DesignLink));
+            Assertions.Require(spawns.SetDesign(202, null) == null && spawns.CarriesLook(202, actor.Address), "design taken off: the look before it is on again");
+            Draw(actor, edited);
+            looks.Calls.Clear();
+            if (failing)
+                looks.ForgetAnswer = new LinkOutcome(LinkStatus.Failed, 9);
+            var (back, _) = setter.Revert(202);
+            Settled(setter);
+            Assertions.Check(looks.Calls.Contains("glamourer forget Pose One") && spawns.CarriesLook(202, actor.Address) == failing && back?.Redrawing == true,
+                $"design taken off, then reverted: Glamourer's state goes too, by a redraw (refused {failing})" + Detail(looks.Calls));
+            actor.Rebuild();
+            Assertions.Check(actor.Drawn.Equals(first), $"design taken off, then reverted: the look from before the first edit, through a redraw (refused {failing})");
+        }
+    }
+
+    /// <summary>
+    /// The toggles sent for the plugins route sit in the state a look edit drops: the drop says so once it went through, for a revert's too, and
+    /// not when nothing was dropped or it failed.
+    /// </summary>
+    static void LookDroppedSaid()
+    {
+        var (spawns, _, _, _) = MakeLooked();
+        var said = new List<int>();
+        spawns.LookDropped = said.Add;
+        var (spawned, _) = spawns.Clone(201, true);
+        Settle(spawns);
+        var address = spawned!.Actor.Address;
+        var edit = new LookEdit(AppearanceScenarios.Look(), AppearanceScenarios.Look(), LookBits.GearSlot(1));
+        looks.ForgetAnswer = new LinkOutcome(LinkStatus.Failed, 9);
+        spawns.DropLook(202, address, edit);
+        Assertions.Check(said.Count == 0, "drop said: not when Glamourer refused it");
+        looks.ForgetAnswer = new LinkOutcome(LinkStatus.Done);
+        spawns.DropLook(202, address, edit);
+        spawns.DropLook(202, address, edit);
+        Assertions.Check(said.SequenceEqual([202]), "drop said: once, for the one that dropped a state");
     }
 
     /// <summary>P7.8: not ours, not drawn yet, tied to another object or a plugin missing: refused with no call.</summary>

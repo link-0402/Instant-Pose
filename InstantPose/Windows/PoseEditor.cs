@@ -933,18 +933,24 @@ internal sealed partial class PoseEditor(PoseSession session, Configuration conf
 
     /// <summary>
     /// Begins a gesture on the actor's body partial <paramref name="partialIndex"/> for an edit that doesn't start from the selection
-    /// (the whole-pose mirror, the hand shapes). False, saying why, when one can't begin now.
+    /// (the whole-pose mirror, the hand shapes, the face's sliders and expressions). False, saying why, when one can't begin now, or when
+    /// <paramref name="refusal"/> says why this one can't. <paramref name="what"/>: what isn't ready before its first copy.
     /// </summary>
-    private bool StartPart(int partialIndex, string name)
+    private bool StartPart(int partialIndex, string name, string? refusal = null, string what = "pose")
     {
         if (FieldEditing)
             FieldEnd();
         ModelEnd();
         if (session.Gestures.Active != null || Actor == null)
             return false;
+        if (refusal != null)
+        {
+            LastGesture = $"{name}: {refusal}";
+            return false;
+        }
         if (!session.Gestures.Begin(new PartialKey(ActorIndex, SkeletonSlot.Body, partialIndex)))
         {
-            LastGesture = $"{name}: the pose isn't ready yet.";
+            LastGesture = $"{name}: the {what} isn't ready yet.";
             return false;
         }
         gesture = session.Gestures.Active!;
@@ -1020,7 +1026,7 @@ internal sealed partial class PoseEditor(PoseSession session, Configuration conf
     public string? NaturalJoints()
     {
         const string name = "Natural joints";
-        if (!CanChange || Drag != null || BallDragging || FieldEditing)
+        if (Actor == null || OtherEdit)
         {
             LastGesture = $"{name}: finish the current edit first.";
             return null;
@@ -1198,7 +1204,7 @@ internal sealed partial class PoseEditor(PoseSession session, Configuration conf
     /// </summary>
     private string? FixHints(IReadOnlyList<PoseHint> hints, string name)
     {
-        if (!CanChange || Drag != null || BallDragging || FieldEditing)
+        if (Actor == null || OtherEdit)
         {
             LastGesture = $"{name}: finish the current edit first.";
             return null;
@@ -1869,9 +1875,7 @@ internal sealed partial class PoseEditor(PoseSession session, Configuration conf
         var live = Live();
         var start = live != null && Drag == null ? GizmoMatrix() : null;
         var place = reader.Bone(target, bone);
-        var facts = new ReachFacts(session.GPose.IsGPosing,
-            session.Gestures.Active != null || session.Gestures.Group is { Yields: false } || ModelEditing || Drag != null || BallDragging || FieldEditing ||
-            ExpressionDragging, PrimaryBone?.Name, PrimaryLocked, start != null,
+        var facts = new ReachFacts(session.GPose.IsGPosing, OtherEdit, PrimaryBone?.Name, PrimaryLocked, start != null,
             target.ObjectIndex == ActorIndex && Actor?.Address == target.Address, Slot == SkeletonSlot.Body, reader.Tracked(target), bone,
             place is { } read && BoneLinkMath.Finite(read));
         if (BoneReach.Refusal(facts) is { } refused)
@@ -1969,6 +1973,10 @@ internal sealed partial class PoseEditor(PoseSession session, Configuration conf
     /// them: it yields to them (<see cref="PoseGestures.Yield"/>).
     /// </summary>
     public bool CanChange => Actor != null && session.Gestures.Active == null && session.Gestures.Group is null or { Yields: true } && !ModelEditing;
+
+    /// <summary>Whether another edit is under way, for one that begins at once and doesn't wait for it: a gesture or group that doesn't yield, or any drag, field or slider.</summary>
+    private bool OtherEdit =>
+        session.Gestures.Active != null || session.Gestures.Group is { Yields: false } || ModelEditing || Drag != null || BallDragging || FieldEditing || ExpressionDragging;
 
     /// <summary>Drops the selected bones' edits, one undo step.</summary>
     public int ResetBones()
@@ -2077,33 +2085,10 @@ internal sealed partial class PoseEditor(PoseSession session, Configuration conf
     /// </summary>
     public bool ExpressionBegin()
     {
-        const string name = "Expression";
-        if (ExpressionDragging)
+        if (ExpressionDragging || !StartPart(FaceIndex ?? -1, "Expression", ExpressionRefusal, "face"))
             return false;
-        if (FieldEditing)
-            FieldEnd();
-        ModelEnd();
-        if (session.Gestures.Active != null || Actor is not { } actor)
-            return false;
-        if (ExpressionRefusal is { } why)
-        {
-            LastGesture = $"{name}: {why}";
-            return false;
-        }
-        var body = actor.Body;
-        var key = new PartialKey(ActorIndex, SkeletonSlot.Body, ExpressionSliders.FacePartial(body.Model)!.Value);
-        if (!session.Gestures.Begin(key))
-        {
-            LastGesture = $"{name}: the face isn't ready yet.";
-            return false;
-        }
-        gesture = session.Gestures.Active!;
-        gestureName = name;
-        gestureBones = [];
-        ikDrag = null;
-        twinDrag = null;
-        twinMode = null;
-        expressionKey = key;
+        var body = Actor!.Body;
+        expressionKey = gesture!.Key;
         expressionSet = session.ExpressionData.Sets[body.RaceSexId];
         expressionFace = body.Face;
         expressionTo = new float?[ExpressionData.Ids.Length];

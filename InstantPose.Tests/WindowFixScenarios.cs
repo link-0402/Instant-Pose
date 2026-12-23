@@ -11,6 +11,7 @@ internal static class WindowFixScenarios
     {
         Scenarios.Run(TabGoesOn);
         Scenarios.Run(FieldsGoneEnd);
+        Scenarios.Run(ClickIntoAnotherBox);
         Scenarios.Run(HelperDotLoses);
     }
 
@@ -62,6 +63,53 @@ internal static class WindowFixScenarios
 
         // One begun elsewhere (the Bridge's) isn't these boxes' to end.
         Assertions.Check(!release.Ends(30) && !release.Ends(31), "a gesture not begun here is left alone");
+    }
+
+    /// <summary>A click from one box into another, as <c>PosingWindow.Field</c> asks about each box in the order they are drawn.</summary>
+    static void ClickIntoAnotherBox()
+    {
+        var release = new FieldRelease();
+        var gesture = false;
+        // Position 0 and scale 2, each frame: the box held, the one just taken and the one the click let go.
+        void Frame(int frame, int held, int activated = -1, int letGo = -1)
+        {
+            for (var box = 0; box < 3; box++)
+            {
+                if (box == letGo)
+                {
+                    gesture = false;
+                    release.Clicked();
+                }
+                if (box != held)
+                    continue;
+                var begins = release.Begins(box == activated);
+                release.Taken();
+                if (begins && !gesture)
+                {
+                    gesture = true;
+                    release.Began();
+                }
+            }
+            if (release.Ends(frame))
+                gesture = false;
+        }
+        Frame(1, held: 2, activated: 2);
+        Assertions.Check(gesture, "a box taken begins the gesture");
+        Frame(2, held: 0, activated: 0, letGo: 2);
+        Assertions.Check(!gesture, "a click into a box above ends it");
+        Frame(3, held: 0);
+        Assertions.Check(gesture, "and that box begins its own in the next frame");
+        gesture = false;
+        Frame(4, held: 0);
+        Assertions.Check(!gesture, "once: a gesture ended elsewhere isn't begun again by a box still held");
+        Frame(5, held: 2, activated: 2, letGo: 0);
+        Assertions.Check(gesture, "a click into a box below begins its own at once");
+        gesture = false;
+        Frame(6, held: 2);
+        Assertions.Check(!gesture, "and only then");
+        Frame(7, held: -1, letGo: 2);
+        Frame(8, held: 0, activated: 0);
+        Assertions.Check(gesture, "let go by a click elsewhere, the next box begins as ever");
     }
 
     static void HelperDotLoses()

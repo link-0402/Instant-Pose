@@ -208,8 +208,7 @@ internal sealed partial class PoseEditor
     /// </summary>
     private bool? PlaceActiveHand(Task<SurfaceBuild> build, PlaceSpot spot, string name)
     {
-        if (session.Gestures.Active != null || session.Gestures.Group is { Yields: false } || ModelEditing || Drag != null || BallDragging || FieldEditing ||
-            ExpressionDragging)
+        if (OtherEdit)
         {
             LastGesture = "Finish the current edit first.";
             return null;

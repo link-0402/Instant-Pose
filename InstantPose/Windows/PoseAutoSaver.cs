@@ -240,8 +240,7 @@ internal sealed class PoseAutoSaver(PoseSession session, ImportPreview import, C
             return;
         }
         Watch();
-        var ready = capturing!.All(index => session.Tracker.Find(index) is not { } actor || ImportPreview.PoseKeys(actor).All(key =>
-            session.Captures.Latest(key) is { } capture && capture.Partial == actor.Slots[(int)key.Slot].Model.Partial(key.Partial))) &&
+        var ready = capturing!.All(index => session.Tracker.Find(index) is not { } actor || ImportPreview.PoseCopied(session, actor)) &&
             (sceneSkipped != null || Scene?.CopiesReady() != false);
         if (!ready && ++captureTicks <= CaptureFrames)
             return;

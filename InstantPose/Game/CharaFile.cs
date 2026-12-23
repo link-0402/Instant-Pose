@@ -634,9 +634,10 @@ internal sealed class CharaApplies(ActorAppearances looks, LookHolds holds, Func
     /// <summary>
     /// Applies the file's <paramref name="parts"/> to the actor at the index now; <paramref name="forceRedraw"/> redraws even when in place would
     /// do, so the changed parts go into the override table. The setter's outcome (null when the file asks only for colours), and why something
-    /// wasn't done: nothing is written when the setter refuses; a colour refusal comes after the look went on.
+    /// wasn't done: nothing is written when the setter refuses; a colour refusal comes after the look went on. <paramref name="worn"/>: as the
+    /// setter's.
     /// </summary>
-    public (LookOutcome? Outcome, string? Problem) Apply(int objectIndex, CharaFile file, NpcParts parts, bool forceRedraw = false)
+    public (LookOutcome? Outcome, string? Problem) Apply(int objectIndex, CharaFile file, NpcParts parts, bool forceRedraw = false, LookGear? worn = null)
     {
         var (resolved, refused) = looks.Resolve(objectIndex);
         if (resolved is not { } actor)
@@ -650,7 +651,7 @@ internal sealed class CharaApplies(ActorAppearances looks, LookHolds holds, Func
         LookOutcome? outcome = null;
         if (asked != LookFields.None || forceRedraw)
         {
-            var (done, problem) = looks.Set(objectIndex, target, asked, forceRedraw);
+            var (done, problem) = looks.Set(objectIndex, target, asked, forceRedraw, worn: worn);
             if (done == null)
                 return Done(actor, null, problem);
             outcome = done;
@@ -669,9 +670,10 @@ internal sealed class CharaApplies(ActorAppearances looks, LookHolds holds, Func
     /// <summary>
     /// Puts a scene's whole look on the actor at the index now. What is held on it and not in the look (<see cref="SceneLooks.Released"/>) is let
     /// go first, as a release puts back the colour of the look the actor has then, and held again when the look is refused.
-    /// <paramref name="routed"/>: the toggles Glamourer took already, left out here, a hidden hat with them. Why something wasn't done, or null.
+    /// <paramref name="routed"/>: the toggles sent to Glamourer already, left out here; a hat it hides goes on under the empty head, one it
+    /// refused to hide is left out. <paramref name="worn"/>: the hat worn before they were sent. Why something wasn't done, or null.
     /// </summary>
-    public string? ApplyScene(int objectIndex, CharaFile look, LookFields routed, bool forceRedraw)
+    public string? ApplyScene(int objectIndex, CharaFile look, LookFields routed, bool forceRedraw, LookGear? worn = null)
     {
         var kept = new Dictionary<HeldField, Vector4>();
         if (looks.Resolve(objectIndex).Actor is { } actor && SceneLooks.Released(look, holds.HeldOn(objectIndex, actor.Address)) is var released and not HeldFields.None)
@@ -680,9 +682,10 @@ internal sealed class CharaApplies(ActorAppearances looks, LookHolds holds, Func
                 kept[field] = holds.Find(objectIndex)!.Fields[field].Value;
             holds.Release(objectIndex, released);
         }
+        var hat = (routed & LookFields.HatHidden) != 0;
         if (routed != LookFields.None)
-            look = look with { Present = look.Present & ~routed, Look = (routed & LookFields.HatHidden) != 0 ? look.Look.AsShown() : look.Look };
-        var (outcome, problem) = Apply(objectIndex, look, NpcParts.All, forceRedraw);
+            look = look with { Present = look.Present & ~routed, Look = hat && !looks.HidesHat(objectIndex) ? look.Look.AsShown() : look.Look };
+        var (outcome, problem) = Apply(objectIndex, look, NpcParts.All, forceRedraw, hat ? worn ?? default(LookGear) : null);
         if (outcome == null && problem != null && kept.Count > 0)
             Hold(objectIndex, kept);
         return problem;

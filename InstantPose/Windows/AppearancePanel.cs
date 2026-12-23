@@ -104,7 +104,7 @@ internal sealed partial class AppearancePanel(ITextureProvider textures, Action 
         // Off on an actor whose look isn't ours to change (a stand-in, another GPose Together member's spawn): nothing is released either.
         var refused = appearances.Resolve(index).Problem;
         if (Ui.IconTextButton(FontAwesomeIcon.Undo, "Revert",
-                refused ?? "Restore this actor's look from before your first change in this GPose (on a spawned actor, since its last Glamourer design or MCDF), and release its held tints, wetness and colours.",
+                refused ?? "Restore this actor's look from before your first change in this GPose, or since its last Glamourer design or MCDF. Also releases its held tints, wetness and colours.",
                 enabled: refused == null && (changed || held != HeldFields.None) && appearances.Redrawing(index) == null))
         {
             // The held values first, on the draw objects as they are before a revert redraws.
@@ -212,12 +212,16 @@ internal sealed partial class AppearancePanel(ITextureProvider textures, Action 
         public CmpPalette Palette(CustomizePalette palette) => Session.CustomizeSheet.Palette(palette, Customize[ActorLook.Tribe], Customize[ActorLook.Sex]);
     }
 
-    /// <summary>Sets the bytes that change through the setter, one set for the change; a refusal becomes the warning.</summary>
-    private void Write(Editing edit, (byte[] Customize, LookFields Asked) change)
+    /// <summary>
+    /// Sets the bytes that change through the setter, one set for the change; a refusal becomes the warning. <paramref name="picked"/>: the
+    /// colours clicked, asked for even when their bytes stay, so a colour set in Glamourer over them goes.
+    /// </summary>
+    private void Write(Editing edit, (byte[] Customize, LookFields Asked) change, LookFields picked = LookFields.None)
     {
-        if (change.Asked == LookFields.None || edit.Drawn is not { } drawn)
+        var asked = change.Asked | picked;
+        if (asked == LookFields.None || edit.Drawn is not { } drawn)
             return;
-        problem = edit.Session.Appearances.Set(edit.Index, drawn with { Customize = change.Customize }, change.Asked).Problem;
+        problem = edit.Session.Appearances.Set(edit.Index, drawn with { Customize = change.Customize }, asked, picked: picked != LookFields.None).Problem;
     }
 
     private void Write(Editing edit, params (int Index, byte Value)[] bytes) => Write(edit, CustomizeMenus.With(edit.Customize, bytes));
@@ -543,12 +547,11 @@ internal sealed partial class AppearancePanel(ITextureProvider textures, Action 
         var (index, kind, left) = colourFor;
         var palette = edit.Palette(kind);
         var now = edit[index];
-        void Pick(byte value)
+        void Pick(byte value, bool clicked = false)
         {
-            if (left is { } eye)
-                Write(edit, CustomizeMenus.With(edit.Customize, CustomizeEyes.Pick(eye, value, !unlinked)));
-            else
-                Write(edit, (index, value));
+            (int Index, byte Value)[] bytes = left is { } eye ? CustomizeEyes.Pick(eye, value, !unlinked) : [(index, value)];
+            Write(edit, CustomizeMenus.With(edit.Customize, bytes),
+                clicked ? bytes.Aggregate(LookFields.None, (asked, set) => asked | LookBits.CustomizeByte(set.Index)) : LookFields.None);
         }
         using (Ui.Disabled(edit.Drawn == null))
         {
@@ -573,7 +576,7 @@ internal sealed partial class AppearancePanel(ITextureProvider textures, Action 
                     ImGui.SameLine();
                 var colour = ImGui.ColorConvertU32ToFloat4(palette.Colours[palette.Light && CustomizeFlags.Has(now) ? i + CustomizeFlags.Bit : i]);
                 if (ImGui.ColorButton($"{i}##appearance-colour-{i}", colour, ImGuiColorEditFlags.AlphaPreview))
-                    Pick(palette.Light ? CustomizeFlags.WithValue(now, (byte)i) : (byte)i);
+                    Pick(palette.Light ? CustomizeFlags.WithValue(now, (byte)i) : (byte)i, clicked: true);
             }
             ImGui.PopStyleVar();
         }

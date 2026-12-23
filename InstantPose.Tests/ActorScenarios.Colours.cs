@@ -62,6 +62,12 @@ internal static partial class ActorScenarios
             ["Parameters"] = parameters,
             ["Materials"] = new JsonObject { ["01020304"] = new JsonObject { ["Enabled"] = true } },
         };
+        return State(json);
+    }
+
+    /// <summary>Glamourer's base64 of a state's JSON.</summary>
+    internal static string State(JsonObject json)
+    {
         using var stream = new MemoryStream();
         stream.WriteByte(6);
         using (var zipped = new GZipStream(stream, CompressionLevel.Fastest, true))
@@ -276,9 +282,10 @@ internal static partial class ActorScenarios
         // As Glamourer draws that state.
         game.Actors[202].DrawnCustomize = ColouredLook().Customize;
         looks.Calls.Clear();
-        Assertions.Check(spawns.PutColoursBack(202, game.Actors[202].Address) == null && !spawns.ChangesColours(202, game.Actors[202].Address, new LookEdit(ColouredLook(), ColouredLook(), LookFields.Customize))
-                         && looks.Calls.Count == 0,
+        Assertions.Check(spawns.PutColoursBack(202, game.Actors[202].Address) == null && looks.Calls.Count == 0,
             "colours reverted: a state applied since has its own, none of the older ones go on over it" + Detail(looks.Calls));
+        bool Over(int index) => spawns.ChangesColours(202, game.Actors[202].Address, new LookEdit(ColouredLook(), ColouredLook(), LookBits.CustomizeByte(index)));
+        Assertions.Check(Over(CustomizeIndex.SkinColor) && !Over(CustomizeIndex.HairColor), "colours reverted: and only its own counts as set over the bytes");
         Edit(game, setter, CustomizeIndex.Eyebrows, 3);
         Assertions.Check(PutOn().SequenceEqual(["SkinDiffuse"]), "colours reverted: the next edit keeps that state's" + Detail(PutOn()));
 
@@ -287,6 +294,88 @@ internal static partial class ActorScenarios
         looks.ApplyAnswer = new LinkOutcome(LinkStatus.Failed, 9);
         setter.Revert(202);
         Assertions.Check(warnings.Count == 1 && warnings[0].Contains("couldn't put back the colours"), "colours reverted: a refusal is warned of" + Detail(warnings));
+    }
+
+    /// <summary>
+    /// A colour an edit dropped before a design went on and came off again: the revert still brings it back, with another edit after the design
+    /// or without. A look that replaces the design for good (a saved state) takes the colours from before with it.
+    /// </summary>
+    static void ColoursThroughDesign()
+    {
+        const string all = "HairDiffuse, LeftEye, RightEye, SkinDiffuse";
+        foreach (var later in new[] { false, true })
+        {
+            var (spawns, game, setter, _) = ColourRig(StateWith(White));
+            spawns.Baselines = setter.Baseline;
+            var first = game.Actors[202].Drawn;
+            Edit(game, setter, CustomizeIndex.HairColor, 60);
+            var edited = game.Actors[202].Drawn;
+            Assertions.Require(spawns.SetDesign(202, DesignLink) == null && spawns.SetDesign(202, null) == null, "colours through a design: on and off again");
+            game.Actors[202].DrawnCustomize = edited.Customize;
+            if (later)
+                Edit(game, setter, CustomizeIndex.Eyebrows, 3);
+            looks.Calls.Clear();
+            setter.Revert(202);
+            Assertions.Check(PutOn().LastOrDefault() == all && spawns.PutColoursBack(202, game.Actors[202].Address) == null && PutOn().Count(names => names == all) == 1,
+                $"colours through a design: the revert brings the hair's back, once (another edit after it {later})" + Detail(PutOn()));
+            for (var i = 0; i < 5; i++)
+                setter.Step();
+            Assertions.Check(game.Actors[202].Drawn.Equals(first), $"colours through a design: and its byte (another edit after it {later})");
+        }
+
+        // The hair colour drawn picked again drops the one set in Glamourer and changes no byte.
+        var (picks, same, picker, _) = ColourRig(StateWith(White));
+        picks.Baselines = picker.Baseline;
+        picker.Set(202, same.Actors[202].Drawn, LookBits.CustomizeByte(CustomizeIndex.HairColor), picked: true);
+        for (var i = 0; i < 5; i++)
+            picker.Step();
+        picks.SetDesign(202, DesignLink);
+        picks.SetDesign(202, null);
+        looks.Calls.Clear();
+        picker.Revert(202);
+        Assertions.Check(PutOn().LastOrDefault() == all, "colours through a design: the revert brings back one dropped with no byte changed" + Detail(PutOn()));
+
+        var (replaced, over, edits, _) = ColourRig(StateWith(White));
+        replaced.Baselines = edits.Baseline;
+        Edit(over, edits, CustomizeIndex.HairColor, 60);
+        replaced.SetDesign(202, DesignLink);
+        replaced.ApplyState(202, StateWith(("SkinDiffuse", Rgb(0.1, 0.2, 0.3))));
+        over.Actors[202].DrawnCustomize = ColouredLook().Customize;
+        Edit(over, edits, CustomizeIndex.SkinColor, 3);
+        looks.Calls.Clear();
+        edits.Revert(202);
+        Assertions.Check(PutOn().SequenceEqual(["SkinDiffuse"]), "colours through a design: a saved state put on since has its own, the older ones stay gone" + Detail(PutOn()));
+    }
+
+    /// <summary>
+    /// The colour drawn now clicked again: a colour set in Glamourer over it goes, by one redraw, from the copied look and from the colours kept
+    /// of it; with none over it, or for a file or NPC that asks for the byte without a click, nothing is written.
+    /// </summary>
+    static void ColoursPickedAgain()
+    {
+        static LookOutcome? Again(AppearanceScenarios.FakeGame game, ActorAppearances setter, int index, bool picked)
+        {
+            var (outcome, _) = setter.Set(202, game.Actors[202].Drawn, LookBits.CustomizeByte(index), picked: picked);
+            for (var i = 0; i < 5; i++)
+                setter.Step();
+            return outcome;
+        }
+        var (spawns, game, setter, _) = ColourRig(StateWith(White));
+        Assertions.Check(Again(game, setter, CustomizeIndex.HairColor, false)?.Path == "nothing changed" && looks.Calls.Count == 0,
+            "picked again: a byte asked for without a click leaves the copied look and its colours" + Detail(looks.Calls));
+        Assertions.Check(Again(game, setter, CustomizeIndex.LipColor, true)?.Path == "nothing changed" && spawns.CarriesLook(202, game.Actors[202].Address) && PutOn().Length == 0,
+            "picked again: a colour that is the game's own changes nothing" + Detail(looks.Calls));
+        looks.Calls.Clear();
+        Assertions.Check(Again(game, setter, CustomizeIndex.HairColor, true)?.Path == "redraw (changes a colour set in Glamourer)" && PutOn().SequenceEqual(["LeftEye, RightEye, SkinDiffuse"])
+                         && game.Actors[202].Drawn.Customize[CustomizeIndex.HairColor] == Hair,
+            "picked again: the hair's colour of the copied look goes, the others stay" + Detail(PutOn()));
+        looks.Calls.Clear();
+        Assertions.Check(Again(game, setter, CustomizeIndex.HairColor, true)?.Path == "nothing changed" && looks.Calls.Count == 0, "picked again: once it is gone nothing is left to do" + Detail(looks.Calls));
+        Assertions.Check(Again(game, setter, CustomizeIndex.SkinColor, true)?.Path == "redraw (changes a colour set in Glamourer)" && PutOn().SequenceEqual(["LeftEye, RightEye"]),
+            "picked again: a colour kept of the look goes too" + Detail(PutOn()));
+        looks.Calls.Clear();
+        setter.Revert(202);
+        Assertions.Check(PutOn().SequenceEqual(["HairDiffuse, LeftEye, RightEye, SkinDiffuse"]), "picked again: the revert brings them back" + Detail(PutOn()));
     }
 
     /// <summary>Glamourer switched off in Settings since the copy: the state is dropped as before, but nothing is read or put on.</summary>

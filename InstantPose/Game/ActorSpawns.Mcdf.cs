@@ -95,6 +95,7 @@ internal sealed partial class ActorSpawns
                     spawn.DesignKept = false;
                     spawn.DesignBefore = null;
                     spawn.BaselineBefore = null;
+                    spawn.FirstColours = spawn.FirstColoursBefore = null;
                     Baselines?.Put(objectIndex, null);
                 }
                 else

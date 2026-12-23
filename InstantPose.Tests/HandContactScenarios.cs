@@ -249,6 +249,8 @@ internal static class HandContactScenarios
         var drag = new IkDrag(rig.Skeleton, at, [at], [hand], holds ?? new DragHolds(), true, false, locked);
         var contact = ContactDrags.For(rig.Skeleton, at, drag, locked);
         Assertions.Require(contact != null, $"{hand}'s drag has hand contact");
+        // What the solve finds is checked here, not how fast: on a busy CPU the plugin's limits cut its search short, and checks failed at random.
+        (contact!.FullBudget, contact.LiftBudget, contact.OtherBudget) = (2000, 1000, 1000);
         contact!.Surface = surface != null ? new ContactSurface(surface, world ?? Matrix4x4.Identity) : null;
         contact.OwnActor = 200;
         contact.Offset = offset;

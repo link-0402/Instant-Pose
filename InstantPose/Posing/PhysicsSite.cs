@@ -66,9 +66,6 @@ internal static class PhysicsSite
         return PhysicsSiteBytes.Unknown;
     }
 
-    /// <summary>Patch only the game's own bytes.</summary>
-    public static bool CanFreeze(PhysicsSiteBytes site) => site == PhysicsSiteBytes.Original;
-
     /// <summary>Restore only NOPs we wrote ourselves.</summary>
     public static bool CanRevert(PhysicsSiteBytes site) => site == PhysicsSiteBytes.Ours;
 

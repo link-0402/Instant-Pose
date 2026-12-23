@@ -103,8 +103,12 @@ internal sealed record LookOutcome(LookActor Actor, LookFields Changed, LookFiel
     /// <summary>The hat and weapon toggles set in place that didn't take: Glamourer answers the game's call with its own state's value.</summary>
     public LookFields Refused { get; init; }
 
-    /// <summary>What to tell the user about <see cref="Refused"/>, or null.</summary>
-    public string? RefusedNote => Refused == LookFields.None ? null
+    /// <summary>Whether a hat was picked under one Glamourer hides for the plugins route, and it couldn't be shown.</summary>
+    public bool HatKept { get; init; }
+
+    /// <summary>What to tell the user about <see cref="HatKept"/> or <see cref="Refused"/>, or null.</summary>
+    public string? RefusedNote => HatKept ? "The hat is on but still hidden: Glamourer couldn't show it."
+        : Refused == LookFields.None ? null
         : $"Another plugin, probably Glamourer, keeps the {(Refused == LookFields.HatHidden ? "hat" : Refused == LookFields.WeaponHidden ? "weapons" : "hat and weapons")} as they were. "
           + "Switch this actor's route to Plugins, or change it in Glamourer.";
 }
@@ -144,9 +148,13 @@ internal sealed record LookRestore(LookActor Actor, string Path, LookFields Draw
 /// </param>
 /// <param name="recolours">Whether the edit changes a colour a drop kept on the actor, our spawn.</param>
 /// <param name="coloursBack">Puts the colours sets on our spawn dropped since its first change back on; why it couldn't, or null.</param>
+/// <param name="hiddenHat">The hat the plugins route had Glamourer hide on the actor at the index, or null (<see cref="ActorLinks.HiddenHat"/>).</param>
+/// <param name="hatUnder">Told the hat a set or a revert leaves under a hidden one, not drawn (<see cref="ActorLinks.HatUnder"/>).</param>
+/// <param name="showHat">Has Glamourer show the hat it hides for the plugins route again; whether it did.</param>
 internal sealed class ActorAppearances(IAppearanceGame game, Action<string>? warn = null, Action<LookOverride[]>? overridesChanged = null,
     Func<LookActor, LookEdit, string?>? dropLook = null, Func<LookActor, bool>? looked = null, Func<int, bool>? standIn = null,
-    Func<LookActor, LookEdit, bool>? recolours = null, Func<LookActor, string?>? coloursBack = null)
+    Func<LookActor, LookEdit, bool>? recolours = null, Func<LookActor, string?>? coloursBack = null, Func<int, LookGear?>? hiddenHat = null,
+    Action<int, LookGear>? hatUnder = null, Func<int, ActorLook, bool>? showHat = null)
 {
     /// <summary>Frames a disabled actor waits before <c>IsReadyToDraw</c> is asked (Brio's <c>dontStartFor: 2</c>).</summary>
     public const int MinDisabledFrames = 2;
@@ -232,6 +240,9 @@ internal sealed class ActorAppearances(IAppearanceGame game, Action<string>? war
         return (actor, null);
     }
 
+    /// <summary>Whether Glamourer hides the actor's hat for the plugins route.</summary>
+    public bool HidesHat(int objectIndex) => hiddenHat?.Invoke(objectIndex) != null;
+
     /// <summary>The look of the tracked actor at the index, read only (no baseline taken), a hidden hat in its head slot, or null.</summary>
     public LookRead? Read(int objectIndex) => game.Tracked(objectIndex) is { } actor ? Read(actor, Baseline.Find(objectIndex)) : null;
 
@@ -239,13 +250,18 @@ internal sealed class ActorAppearances(IAppearanceGame game, Action<string>? war
     /// The actor's look with a hidden hat in its head slot, which the game draws empty: the hat hidden here (<see cref="LookBaseline.Hat"/>), else
     /// <c>DrawData</c>'s, so whatever edits, redraws, saves or shows it again has it. A hat drawn though the game's flag hides it reads as shown
     /// (Glamourer shows one without the flag), but for the <see cref="HatFrames"/> after one was hidden here, when the slot may still name it.
+    /// One Glamourer hides for the plugins route, without the flag too, keeps reading as shown (<see cref="LookRead.HatOff"/>).
     /// </summary>
     private LookRead? Read(LookActor actor, LookBaseline? baseline)
     {
         if (game.Read(actor) is not { } read)
             return null;
-        if (!read.Human || !read.Drawn.HatHidden)
+        if (!read.Human)
             return read;
+        if (!read.Drawn.HatHidden)
+            return read.Drawn.Gear[GearSlot.Head].Id == 0 && hiddenHat?.Invoke(actor.ObjectIndex) is { } hat
+                ? read with { Drawn = read.Drawn.WithHead(hat), HatOff = true }
+                : read;
         var ours = baseline?.Actor == actor ? baseline : null;
         return read with
         {
@@ -257,10 +273,13 @@ internal sealed class ActorAppearances(IAppearanceGame game, Action<string>? war
 
     /// <summary>
     /// Sets the actor's look to <paramref name="target"/> (a whole look: the parts not changed as they are drawn now), after the sanitizer for
-    /// the parts in <paramref name="asked"/>; <paramref name="forceRedraw"/> redraws even when in place would do (p7-map open check 2). The
-    /// outcome, or why it was refused (nothing written then).
+    /// the parts in <paramref name="asked"/>; <paramref name="forceRedraw"/> redraws even when in place would do (p7-map open check 2).
+    /// <paramref name="picked"/>: the user picked the asked colour itself, so one set in Glamourer over it goes even when the byte is the same.
+    /// <paramref name="worn"/>: the hat worn before the plugins route sent the hat toggle just now, as the head slot follows some frames later.
+    /// The outcome, or why it was refused (nothing written then).
     /// </summary>
-    public (LookOutcome? Outcome, string? Problem) Set(int objectIndex, ActorLook target, LookFields asked, bool forceRedraw = false)
+    public (LookOutcome? Outcome, string? Problem) Set(int objectIndex, ActorLook target, LookFields asked, bool forceRedraw = false, bool picked = false,
+        LookGear? worn = null)
     {
         var (resolved, problem) = Resolve(objectIndex);
         if (resolved is not { } actor)
@@ -281,10 +300,16 @@ internal sealed class ActorAppearances(IAppearanceGame game, Action<string>? war
         if (LookFiles.Problem(customize, asked, target.ModelId, game.FileExists) is { } missing)
             return (null, missing);
         var fitted = target with { Customize = customize };
-        // A hat asked for without the toggle is put on to be seen.
         var head = LookBits.GearSlot(GearSlot.Head);
-        if (fitted.HatHidden && (asked & (head | LookFields.HatHidden)) == head && fitted.Gear[GearSlot.Head].Id != 0)
+        var justHidden = worn != null && HidesHat(objectIndex);
+        // Shown just now, its slot is still empty.
+        if (worn is { } hat && !justHidden && now.Drawn.Gear[GearSlot.Head].Id == 0)
+            now = now with { Drawn = now.Drawn.WithHead(hat) };
+        // A hat asked for without the toggle is put on to be seen, whoever hides the one before.
+        var picksHat = (asked & (head | LookFields.HatHidden)) == head && fitted.Gear[GearSlot.Head].Id != 0;
+        if (fitted.HatHidden && !justHidden && picksHat)
             fitted = fitted with { HatHidden = false };
+        var hatOff = justHidden || now.HatOff && !(worn == null && picksHat && showHat?.Invoke(objectIndex, fitted) == true);
         var changed = now.Drawn.Diff(fitted);
         // The toggle asked for sets the game's flag too where a hat was drawn over it.
         if ((asked & LookFields.HatHidden) != 0 && now.Data.HatHidden != fitted.HatHidden)
@@ -293,13 +318,13 @@ internal sealed class ActorAppearances(IAppearanceGame game, Action<string>? war
         var edit = new LookEdit(now.Drawn, fitted, asked);
         var carries = looked?.Invoke(actor) == true;
         var dropping = changed != LookFields.None && carries;
-        var recolouring = !dropping && changed != LookFields.None && recolours?.Invoke(actor, edit) == true;
+        var recolouring = !dropping && (changed != LookFields.None || picked) && recolours?.Invoke(actor, edit) == true;
         var plan = LookPlanner.Plan(changed, now.Human, forceRedraw || dropping || recolouring);
         List<(int, bool)> gear = [];
         // Every part the table holds that this set asks for takes the set's value, changed or not (a full look's 0 or own gear over an NPC's,
         // the 2026-12-05 round's failure 3), so a later redraw never replays an older value than the one asked for. When the redraw drops a
         // Glamourer state, every part held does: a design or MCDF put on since drew over it, and without the state the old value would show again.
-        Overrides.Update(actor, fitted, dropping || forceRedraw && carries ? LookOverrides.Kept : asked);
+        Overrides.Update(actor, fitted, carries && plan.Redraw ? LookOverrides.Kept : asked);
         if (!plan.Redraw && changed == LookFields.None)
             return (Last = new LookOutcome(actor, changed, LookFields.None, LookFields.None, "nothing changed", null, gear, false), null);
         Baseline.Touch(actor, now, changed, LookFields.None).Hat = fitted.HatHidden ? fitted.Gear[GearSlot.Head] : null;
@@ -321,6 +346,13 @@ internal sealed class ActorAppearances(IAppearanceGame game, Action<string>? war
         // The parts this set changed are ours to replay at any later redraw, set in place or not (an in place change is lost to the drawn look
         // as found otherwise, the 2026-12-05 round's failure 4); the rest of what a redraw writes into DrawData is the drawn look as found.
         Overrides.Register(actor, fitted, changed);
+        // A hat Glamourer hides isn't drawn in place, as one the game's flag hides isn't: it is kept for when it shows again.
+        var drawnHere = changed;
+        if ((changed & head) != 0 && hatOff)
+        {
+            drawnHere &= ~head;
+            hatUnder?.Invoke(objectIndex, fitted.Gear[GearSlot.Head]);
+        }
         if (redraw)
         {
             // The whole drawn look with the change goes into DrawData, so a redraw of an actor Glamourer drew, or one changed in place
@@ -341,13 +373,23 @@ internal sealed class ActorAppearances(IAppearanceGame game, Action<string>? war
         }
         else
         {
-            gear = DrawGear(actor, fitted, changed);
+            gear = DrawGear(actor, fitted, drawnHere);
             Apply(actor, fitted, changed & Direct);
             // The game's flag is set by the call itself, unless a plugin's hook on it said otherwise.
             if ((changed & VetoedToggles) != 0 && game.Read(actor) is { } after)
                 refused = after.Data.Diff(fitted) & changed & VetoedToggles;
         }
-        return (Last = new LookOutcome(actor, changed, target.Diff(fitted), plan.RedrawCause, path, updated, gear, redraw) { Refused = refused }, null);
+        return (Last = new LookOutcome(actor, changed, target.Diff(fitted), plan.RedrawCause, path, updated, gear, redraw)
+        {
+            Refused = refused, HatKept = hatOff && worn == null && picksHat,
+        }, null);
+    }
+
+    /// <summary>Draws a hat changed while Glamourer hid it, as it shows the one from before again; a redraw under way draws it already.</summary>
+    public void DrawHat(int objectIndex, LookGear hat)
+    {
+        if (!redraws.ContainsKey(objectIndex) && Resolve(objectIndex).Actor is { } actor)
+            game.SetGear(actor, GearSlot.Head, hat);
     }
 
     /// <summary>
@@ -375,7 +417,8 @@ internal sealed class ActorAppearances(IAppearanceGame game, Action<string>? war
     /// than replaying our values; then the put back's aims (<see cref="LookBaseline.Targets"/>) in place where the plan allows, else
     /// <c>DrawData</c> as first read and a redraw stepped like a set's; on our spawn whose copied Glamourer look a set dropped, <c>DrawData</c>
     /// takes the drawn aim instead (<see cref="LookBaseline.CopiedLookDropped"/>) and the Glamourer colours sets dropped go on again, before the
-    /// enable of a redraw. No sanitizer or file check: the look was the game's. The baseline is
+    /// enable of a redraw. A spawn carrying a Glamourer state again (the one from before a design, back on as the design came off) redraws and
+    /// drops it as a set does: it holds the edits. No sanitizer or file check: the look was the game's. The baseline is
     /// forgotten, so the next change takes a new first touch. The outcome, or why nothing was written.
     /// </summary>
     public (LookOutcome? Outcome, string? Problem) Revert(int objectIndex)
@@ -395,8 +438,10 @@ internal sealed class ActorAppearances(IAppearanceGame game, Action<string>? war
         var changed = now.Drawn.Diff(drawn);
         var dataChanged = now.Data.Diff(data) & LookPlanner.Rebuilt;
         var plan = LookPlanner.Plan(changed, now.Human);
-        var redraw = plan.Redraw;
-        var path = redraw ? "revert by redraw" : "revert in place";
+        // Glamourer holds no transparency: one that goes back alone leaves the state on.
+        var dropping = (changed & ~LookFields.Alpha) != LookFields.None && looked?.Invoke(actor) == true;
+        var redraw = plan.Redraw || dropping;
+        var path = dropping ? "revert by redraw (drops the Glamourer look)" : redraw ? "revert by redraw" : "revert in place";
         bool? updated = null;
         if (!redraw && (changed & LookFields.Customize) != 0)
         {
@@ -407,17 +452,28 @@ internal sealed class ActorAppearances(IAppearanceGame game, Action<string>? war
                 path = "revert by redraw (UpdateDrawData refused the change)";
             }
         }
+        // As in a set: a hat Glamourer hides stays undrawn.
+        var head = LookBits.GearSlot(GearSlot.Head);
+        var under = now.HatOff && (changed & head) != 0;
+        if (under)
+            hatUnder?.Invoke(objectIndex, drawn.Gear[GearSlot.Head]);
         List<(int, bool)> gear = [];
         if (redraw)
         {
             Apply(actor, drawn, changed & LookFields.Alpha);
-            game.WriteData(actor, data);
+            // Without the state only DrawData holds the look: the whole of it, as a set's redraw writes it.
+            game.WriteData(actor, dropping ? now.Data.Merge(drawn, LookPlanner.Rebuilt) : data);
             game.DisableDraw(actor);
             redraws[objectIndex] = new LookRedraw(actor, drawn);
+            if (dropping && dropLook?.Invoke(actor, new LookEdit(now.Drawn, drawn, baseline.Touched)) is { } kept)
+            {
+                warn?.Invoke($"Actor {objectIndex}: {kept}");
+                game.WriteData(actor, data);
+            }
         }
         else
         {
-            gear = DrawGear(actor, drawn, changed);
+            gear = DrawGear(actor, drawn, under ? changed & ~head : changed);
             Apply(actor, drawn, changed & Direct);
             if (dataChanged != LookFields.None)
                 game.WriteData(actor, data);
@@ -427,6 +483,16 @@ internal sealed class ActorAppearances(IAppearanceGame game, Action<string>? war
         if (changed == LookFields.None && dataChanged == LookFields.None)
             path = "nothing to revert";
         return (Last = new LookOutcome(actor, changed, LookFields.None, plan.RedrawCause, path, updated, gear, redraw), null);
+    }
+
+    /// <summary>
+    /// Another look went on the actor at the index through Glamourer, not one of our spawns: the parts edited before it are no longer replayed
+    /// at a redraw, and the next edit goes back to that look (a transparency, which Glamourer holds none of, still to its own).
+    /// </summary>
+    public void LookPut(int objectIndex)
+    {
+        Overrides.Remove(objectIndex);
+        Baseline.Put(objectIndex, null);
     }
 
     /// <summary>

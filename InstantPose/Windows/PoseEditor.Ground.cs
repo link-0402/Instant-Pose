@@ -36,7 +36,7 @@ internal sealed partial class PoseEditor
             LastGesture = "Enter GPose first.";
             return null;
         }
-        if (!CanChange || Drag != null || BallDragging || FieldEditing || ExpressionDragging)
+        if (Actor == null || OtherEdit)
         {
             LastGesture = $"{name}: finish the current edit first.";
             return null;

@@ -319,11 +319,28 @@ public sealed class Plugin : IAsyncDalamudPlugin
     {
         disposed = true;
         stop.Cancel();
+        StopCore();
+        Step(browserWindow.Dispose);
+        Step(keys.Dispose);
+        Step(() => commands.RemoveHandler(Command));
+        pluginInterface.UiBuilder.OpenMainUi -= toggleMain;
+        pluginInterface.UiBuilder.OpenConfigUi -= toggleSettings;
+        host.Draw -= DrawWindows;
+        Step(windowSystem.RemoveAllWindows);
+        // Once nothing draws: the World editor's sky pictures.
+        Step(posingWindow.World.Dispose);
+        Step(host.Dispose);
+    }
+
+    /// <summary>The posing core stopped, on unload and when it couldn't start: whatever of it was made, in the order its parts need each other.</summary>
+    private void StopCore()
+    {
         // GPose Together leaves its lobby before the IPC's game side it applies through goes.
         Step(StopTogether);
         // Our IPC's Disposed goes out first, while the posing core still runs.
         Step(StopIpc);
         Step(() => bridgeTools?.Dispose());
+        bridgeTools = null;
         Step(StopOtherPlugins);
         Step(StopActorRemoved);
         Step(StopImagePose);
@@ -331,44 +348,42 @@ public sealed class Plugin : IAsyncDalamudPlugin
         Step(StopScene);
         if (cutsceneKeys != null)
             framework.Update -= cutsceneKeys.Tick;
+        cutsceneKeys = null;
         if (stillKeys != null)
             framework.Update -= stillKeys.Tick;
+        stillKeys = null;
         if (freeKeys != null)
             framework.Update -= freeKeys.Tick;
+        freeKeys = null;
         if (roster != null)
             framework.Update -= roster.Tick;
         Step(() => roster?.Dispose());
+        roster = null;
         Step(StopThumbnails);
         if (autoSaver != null)
             framework.Update -= autoSaver.Tick;
         Step(() => autoSaver?.Dispose());
+        autoSaver = null;
         if (import != null)
             framework.Update -= import.Tick;
         Step(() => import?.Dispose());
+        import = null;
         Step(() => editor?.Dispose());
-        Step(browserWindow.Dispose);
+        editor = null;
         Step(() => session?.Dispose());
-        Step(keys.Dispose);
-        commands.RemoveHandler(Command);
-        pluginInterface.UiBuilder.OpenMainUi -= toggleMain;
-        pluginInterface.UiBuilder.OpenConfigUi -= toggleSettings;
-        host.Draw -= DrawWindows;
-        windowSystem.RemoveAllWindows();
-        // Once nothing draws: the World editor's sky pictures.
-        Step(posingWindow.World.Dispose);
-        Step(host.Dispose);
+        session = null;
+    }
 
-        // One that fails must not keep the later ones from putting the game back.
-        void Step(Action end)
+    /// <summary>One step of a stop: one that fails is logged and must not keep the later ones from putting the game back.</summary>
+    private void Step(Action end)
+    {
+        try
         {
-            try
-            {
-                end();
-            }
-            catch (Exception error)
-            {
-                log.Error(error, "Part of Instant Pose didn't unload cleanly.");
-            }
+            end();
+        }
+        catch (Exception error)
+        {
+            log.Error(error, "Part of Instant Pose didn't stop cleanly.");
         }
     }
 
@@ -486,7 +501,6 @@ public sealed class Plugin : IAsyncDalamudPlugin
             if (bridgeTools != null)
                 bridgeTools.Ipc = ipc;
             StartSlappyAlign(session, editor, ipc);
-            StartTogether();
         }
         catch (Exception error)
         {
@@ -511,38 +525,18 @@ public sealed class Plugin : IAsyncDalamudPlugin
             posingWindow.FreeKeys = null;
             posingWindow.Cutscene = null;
             posingWindow.Reopen = null;
-            StopTogether();
-            StopIpc();
-            StopOtherPlugins();
-            StopActorRemoved();
-            StopImagePose();
-            StopReferences();
-            StopScene();
-            if (cutsceneKeys != null)
-                framework.Update -= cutsceneKeys.Tick;
-            cutsceneKeys = null;
-            if (stillKeys != null)
-                framework.Update -= stillKeys.Tick;
-            stillKeys = null;
-            if (freeKeys != null)
-                framework.Update -= freeKeys.Tick;
-            freeKeys = null;
-            if (roster != null)
-                framework.Update -= roster.Tick;
-            roster?.Dispose();
-            roster = null;
-            StopThumbnails();
-            if (autoSaver != null)
-                framework.Update -= autoSaver.Tick;
-            autoSaver?.Dispose();
-            autoSaver = null;
-            if (import != null)
-                framework.Update -= import.Tick;
-            import?.Dispose();
-            import = null;
-            editor = null;
-            session?.Dispose();
-            session = null;
+            StopCore();
+            return;
+        }
+        // Apart: posing works without GPose Together.
+        try
+        {
+            StartTogether();
+        }
+        catch (Exception error)
+        {
+            log.Error(error, "GPose Together did not start.");
+            Step(StopTogether);
         }
     }
 
@@ -711,17 +705,10 @@ public sealed class Plugin : IAsyncDalamudPlugin
 
     /// <summary>
     /// GPose Together's tick and actor handler let go, then its lobby left, the ghost gone, the stand-ins deleted, and every overworld character
-    /// they hid shown again, that last whatever went wrong before it.
+    /// they hid shown again, that last whatever went wrong before it. A start that threw part way is taken down the same way.
     /// </summary>
     private void StopTogether()
     {
-        if (together == null)
-        {
-            // A start that threw before the session was made: Penumbra's redraw event let go all the same.
-            standInGame?.Dispose();
-            standInGame = null;
-            return;
-        }
         framework.Update -= TogetherTick;
         if (bridgeTools != null)
             bridgeTools.Together = null;
@@ -739,37 +726,28 @@ public sealed class Plugin : IAsyncDalamudPlugin
             session.StatusesShared = null;
             session.Cameras.HeldBy = null;
             session.LightGroups.HeldBy = null;
-        }
-        try
-        {
-            if (session != null)
+            if (together != null)
                 session.Tracker.ActorRemoved -= together.ActorRemoved;
-            // Off the directory first: it answers knocks from the session.
-            directory?.Dispose();
-            directory = null;
-            together.Dispose();
-            togetherDev?.Dispose();
-            // Not while the game shuts down, like the show below: the session's dispose deletes the spawns, and no adopted copy is put back.
-            if (!framework.IsFrameworkUnloading)
-            {
-                standIns?.Clear();
-                remoteActors?.Clear();
-            }
         }
-        finally
+        // Off the directory first: it answers knocks from the session.
+        Step(() => directory?.Dispose());
+        directory = null;
+        Step(() => together?.Dispose());
+        Step(() => togetherDev?.Dispose());
+        // Not while the game shuts down: the session's dispose deletes the spawns, no adopted copy is put back, and the hidden characters' memory goes.
+        if (!framework.IsFrameworkUnloading)
         {
-            // Not while the game shuts down: the characters' memory goes with it.
-            if (!framework.IsFrameworkUnloading)
-                standInGame?.ShowAll();
-            // Penumbra's redraw event let go.
-            standInGame?.Dispose();
-            together = null;
-            directory = null;
-            togetherDev = null;
-            standIns = null;
-            remoteActors = null;
-            standInGame = null;
+            Step(() => standIns?.Clear());
+            Step(() => remoteActors?.Clear());
+            Step(() => standInGame?.ShowAll());
         }
+        // Penumbra's redraw event let go.
+        Step(() => standInGame?.Dispose());
+        together = null;
+        togetherDev = null;
+        standIns = null;
+        remoteActors = null;
+        standInGame = null;
     }
 
     /// <summary>
@@ -784,7 +762,7 @@ public sealed class Plugin : IAsyncDalamudPlugin
     private string TogetherCommand(string[] words)
     {
         if (together == null || togetherDev == null)
-            return "GPose Together isn't running: the posing core didn't start.";
+            return "GPose Together isn't running: it didn't start. The Dalamud log says why.";
         var dev = togetherDev;
         Together.TogetherIdentity? Identity() => TogetherIdentity();
         int? Member() => int.TryParse(words.ElementAtOrDefault(2), NumberStyles.Integer, CultureInfo.InvariantCulture, out var id) ? id : null;
@@ -975,7 +953,7 @@ public sealed class Plugin : IAsyncDalamudPlugin
         if (groupPoses != null)
         {
             framework.Update -= groupPoses.Tick;
-            groupPoses.Dispose();
+            Step(groupPoses.Dispose);
             groupPoses = null;
         }
         if (autoSaver != null)
@@ -993,7 +971,7 @@ public sealed class Plugin : IAsyncDalamudPlugin
             framework.Update -= sceneLoad.Tick;
             if (session != null)
                 session.Tracker.ActorRemoved -= sceneLoad.ActorRemoved;
-            sceneLoad.Dispose();
+            Step(sceneLoad.Dispose);
             sceneLoad = null;
         }
         if (scene == null)
@@ -1076,46 +1054,34 @@ public sealed class Plugin : IAsyncDalamudPlugin
             case "fps":
                 chat.Print($"[Instant Pose] {FpsCommand(words.ElementAtOrDefault(1))}");
                 break;
-            // GPose Together's window (G5b), drawn with the main window as the Animation window; its sub-commands are a dev entry, in dev builds only.
+            // GPose Together's window (G5b); its sub-commands are a dev entry, in dev builds only.
             case "together" when words.Length == 1:
-                if (togetherWindow.IsOpen && !sceneWindow.IsOpen)
-                    sceneWindow.IsOpen = true;
-                else
-                {
-                    togetherWindow.Toggle();
-                    if (togetherWindow.IsOpen)
-                        sceneWindow.IsOpen = true;
-                }
+                ToggleWithMain(togetherWindow);
                 break;
             case "together" when pluginInterface.IsDev:
                 chat.Print($"[Instant Pose] {TogetherCommand(words)}");
                 break;
             case "anim":
-                // Drawn only with the main window: open but hidden behind a closed main window, it shows by opening that; opened, it opens that too.
-                if (animationWindow.IsOpen && !sceneWindow.IsOpen)
-                    sceneWindow.IsOpen = true;
-                else
-                {
-                    animationWindow.Toggle();
-                    if (animationWindow.IsOpen)
-                        sceneWindow.IsOpen = true;
-                }
+                ToggleWithMain(animationWindow);
                 break;
             case "slappy":
-                // Drawn with the main window, as the Animation window.
-                if (slappyWindow.IsOpen && !sceneWindow.IsOpen)
-                    sceneWindow.IsOpen = true;
-                else
-                {
-                    slappyWindow.Toggle();
-                    if (slappyWindow.IsOpen)
-                        sceneWindow.IsOpen = true;
-                }
+                ToggleWithMain(slappyWindow);
                 break;
             default:
                 chat.Print($"[Instant Pose] Unknown command: {words[0]}. Use /ipose, /ipose anim, /ipose slappy, /ipose together, /ipose size, /ipose setup, /ipose changelog or /ipose fps.");
                 break;
         }
+    }
+
+    /// <summary>
+    /// Toggles a window drawn only with the main window: open but hidden behind a closed main window, it shows by opening that; opened, it opens that too.
+    /// </summary>
+    private void ToggleWithMain(Dalamud.Interface.Windowing.Window window)
+    {
+        if (!window.IsOpen || sceneWindow.IsOpen)
+            window.Toggle();
+        if (window.IsOpen)
+            sceneWindow.IsOpen = true;
     }
 
     /// <summary>

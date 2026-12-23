@@ -106,7 +106,8 @@ internal sealed partial class AppearancePanel
             && npcPicked != null && drawn != null)
         {
             var (target, fields) = NpcApply.Target(drawn, npcPicked.Look, npcParts, npcPicked.Kind);
-            problem = session.Appearances.Set(index, target, fields).Problem;
+            var (outcome, refused) = session.Appearances.Set(index, target, fields);
+            problem = refused ?? outcome?.RefusedNote;
         }
         ImGui.SameLine();
         Ui.Hint(npcPicked == null ? "No NPC picked." : $"{npcPicked.Label} ({NpcCatalog.KindName(npcPicked.Kind)} {npcPicked.Id}, model {npcPicked.Look.ModelId})");

@@ -153,9 +153,10 @@ internal sealed class SceneLoading : ISceneLoadGame, IDisposable
         var index = actor.ObjectIndex;
         // The toggles of an actor on the plugins route are Glamourer's, as the Appearance window's are.
         var routed = session.Links.RouteOf(index) == LookRoute.Plugins ? look.Present & LookFields.Toggles : LookFields.None;
+        var worn = session.Appearances.Read(index)?.Drawn.Gear[GearSlot.Head];
         var refusal = routed != LookFields.None && session.SetLook(index, look.Look, routed).Problem is { } kept
             ? $"Its hat, visor, weapon and ear toggles weren't set: {kept}" : null;
-        var problem = session.Charas.ApplyScene(index, look, routed, redraw);
+        var problem = session.Charas.ApplyScene(index, look, routed, redraw, worn);
         return refusal != null && problem != null ? $"{refusal} {problem}" : refusal ?? problem;
     }
 
@@ -166,8 +167,7 @@ internal sealed class SceneLoading : ISceneLoadGame, IDisposable
         foreach (var key in ImportPreview.PoseKeys(actor))
             if (session.Captures.Watch(key))
                 watched.Add(key);
-        return ImportPreview.PoseKeys(actor).All(key =>
-            session.Captures.Latest(key) is { } capture && capture.Partial == actor.Slots[(int)key.Slot].Model.Partial(key.Partial));
+        return ImportPreview.PoseCopied(session, actor);
     }
 
     public IReadOnlyDictionary<int, string>? Rests(ActorId actor) => Actor(actor)?.Body.Model.Rests();

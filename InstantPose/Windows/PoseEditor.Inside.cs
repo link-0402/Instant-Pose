@@ -147,7 +147,7 @@ internal sealed partial class PoseEditor
     private string? FixInside(PoseHint hint)
     {
         const string name = "Fix";
-        if (!CanChange || Drag != null || BallDragging || FieldEditing)
+        if (Actor == null || OtherEdit)
         {
             LastGesture = $"{name}: finish the current edit first.";
             return null;

@@ -35,6 +35,23 @@ internal sealed class LookColours
     /// <summary>The colours kept, by Glamourer's parameter names; never empty.</summary>
     public IReadOnlySet<string> Names { get; }
 
+    /// <summary>A Glamourer state's JSON, or null when it can't be read.</summary>
+    public static JsonObject? Open(string state)
+    {
+        try
+        {
+            var raw = Convert.FromBase64String(state);
+            if (raw.Length < 2 || raw[0] != Version)
+                return null;
+            using var unzipped = new GZipStream(new MemoryStream(raw, 1, raw.Length - 1), CompressionMode.Decompress);
+            return JsonNode.Parse(unzipped) as JsonObject;
+        }
+        catch (Exception e) when (e is FormatException or InvalidDataException or IOException or JsonException)
+        {
+            return null;
+        }
+    }
+
     /// <summary>
     /// The user's own colours in <paramref name="state"/>, of an actor drawn with <paramref name="customize"/>; null when it has none or can't be
     /// read. <paramref name="drawn"/> answers the colour the game draws for a palette, tribe, sex and customize value, or null when it isn't known
@@ -44,11 +61,7 @@ internal sealed class LookColours
     {
         try
         {
-            var raw = Convert.FromBase64String(state);
-            if (raw.Length < 2 || raw[0] != Version)
-                return null;
-            using var unzipped = new GZipStream(new MemoryStream(raw, 1, raw.Length - 1), CompressionMode.Decompress);
-            if (JsonNode.Parse(unzipped) is not JsonObject json || json["Parameters"] is not JsonObject parameters)
+            if (Open(state) is not { } json || json["Parameters"] is not JsonObject parameters)
                 return null;
             var names = parameters.Where(pair => pair.Value is JsonObject value && (bool?)value["Apply"] == true && !Games(pair.Key, value, customize, drawn))
                 .Select(pair => pair.Key).ToHashSet();
@@ -58,7 +71,7 @@ internal sealed class LookColours
             json.Remove("Materials");
             return new LookColours(json, names);
         }
-        catch (Exception e) when (e is FormatException or InvalidDataException or IOException or JsonException or InvalidOperationException)
+        catch (Exception e) when (e is FormatException or InvalidOperationException)
         {
             return null;
         }

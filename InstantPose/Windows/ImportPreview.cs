@@ -203,6 +203,13 @@ internal sealed class ImportPreview(PoseSession session, PoseEditor editor, Conf
     }
 
     /// <summary>
+    /// Whether every partial an export of <paramref name="actor"/> reads (<see cref="PoseKeys"/>) has its copy from the writer's latest frame,
+    /// of the skeleton the actor has now.
+    /// </summary>
+    public static bool PoseCopied(PoseSession session, ActorPose actor) => PoseKeys(actor).All(key =>
+        session.Captures.Latest(key) is { } capture && capture.Partial == actor.Slots[(int)key.Slot].Model.Partial(key.Partial));
+
+    /// <summary>
     /// The partials an export of <paramref name="actor"/> reads (<see cref="PoseOf"/>), to watch: every body partial with bones and every
     /// partial with bones of a weapon, prop or ornament the actor has out now. The autosave and the Bridge tool watch the same.
     /// </summary>

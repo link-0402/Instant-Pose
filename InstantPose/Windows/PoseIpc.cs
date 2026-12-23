@@ -295,8 +295,7 @@ internal sealed class PoseIpc : IPoseApiGame, IDisposable
             if (session.Captures.Watch(key))
                 keys.Add(key);
         watches[objectIndex] = (keys, session.Frame);
-        return ImportPreview.PoseKeys(actor).All(key =>
-            session.Captures.Latest(key) is { } capture && capture.Partial == actor.Slots[(int)key.Slot].Model.Partial(key.Partial));
+        return ImportPreview.PoseCopied(session, actor);
     }
 
     public string? PoseJson(int objectIndex, out string? problem)

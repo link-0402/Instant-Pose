@@ -179,8 +179,7 @@ internal sealed unsafe class SceneSaver(PoseSession session, ImportPreview impor
 
     /// <summary>Whether every partial of the actors a scene saves has its copy from the writer's latest frame.</summary>
     public bool CopiesReady() =>
-        roster.Rows().Where(row => SceneCapture.Takes(row.Kind)).All(row => session.Tracker.Find(row.Index) is not { } actor || ImportPreview.PoseKeys(actor).All(key =>
-            session.Captures.Latest(key) is { } capture && capture.Partial == actor.Slots[(int)key.Slot].Model.Partial(key.Partial)));
+        roster.Rows().Where(row => SceneCapture.Takes(row.Kind)).All(row => session.Tracker.Find(row.Index) is not { } actor || ImportPreview.PoseCopied(session, actor));
 
     /// <summary>Takes off the watches in <paramref name="keys"/> (the ones a capture put on) and forgets them.</summary>
     public void Unwatch(HashSet<PartialKey> keys)
@@ -421,14 +420,9 @@ internal sealed unsafe class SceneSaver(PoseSession session, ImportPreview impor
             charas.Build(objectIndex, out problem, standIns: true) is { } look
                 ? SceneLooks.With(look with { Look = session.Links.AsSent(objectIndex, look.Look) }, Held(objectIndex), WeaponsHidden(objectIndex), Hat(objectIndex)) : null;
 
-        /// <summary>The actor's hat, hidden or not: one Glamourer hides is drawn as none with the game's flag saying shown, so it is the character data's.</summary>
-        private LookGear? Hat(int objectIndex)
-        {
-            if (session.Appearances.Read(objectIndex) is not { } read)
-                return null;
-            var drawn = read.Drawn.Gear[GearSlot.Head];
-            return drawn.Id == 0 && session.Links.AsSent(objectIndex, read.Drawn).HatHidden ? read.Data.Gear[GearSlot.Head] : drawn;
-        }
+        /// <summary>The actor's hat, hidden or not; <c>DrawData</c>'s where Glamourer hid it before the route did, so the one under it isn't known.</summary>
+        private LookGear? Hat(int objectIndex) => session.Appearances.Read(objectIndex) is not { } read ? null
+            : (read.HatOff && read.Drawn.Gear[GearSlot.Head].Id == 0 ? read.Data : read.Drawn).Gear[GearSlot.Head];
 
         /// <summary>The tints and wetness held on the actor: the values held, as a weapon not drawn now can't be read.</summary>
         private IEnumerable<KeyValuePair<HeldField, Vector4>> Held(int objectIndex) =>

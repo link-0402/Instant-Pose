@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using InstantPose.Game;
 using InstantPose.Tests.Support;
 using static InstantPose.Tests.Support.Assertions;
@@ -37,6 +38,11 @@ internal static class LinkScenarios
         Scenarios.Run(RouteGating);
         Scenarios.Run(RouteToggles);
         Scenarios.Run(TogglesReadAsSent);
+        Scenarios.Run(HatKeptUnder);
+        Scenarios.Run(TogglesThroughDesign);
+        Scenarios.Run(TogglesAfterDesign);
+        Scenarios.Run(TogglesSentAgain);
+        Scenarios.Run(LookPutTold);
         Scenarios.Run(SplitAndMeta);
         Scenarios.Run(StepOutsideGPose);
         Scenarios.Run(McdfRedraw);
@@ -218,6 +224,12 @@ internal static class LinkScenarios
 
         public bool HasMcdf(int objectIndex) => Mcdf && Owned.Contains(objectIndex);
 
+        // Kept from the first pick on, one that fails included, as ActorSpawns does.
+        public readonly HashSet<int> Kept = [];
+        public string? DesignAnswer;
+
+        public bool HasDesign(int objectIndex) => Kept.Contains(objectIndex);
+
         public bool Owns(int objectIndex) => Owned.Contains(objectIndex);
 
         public bool FollowsSource(int objectIndex) => Owned.Contains(objectIndex) && Linked.Contains(objectIndex);
@@ -231,7 +243,11 @@ internal static class LinkScenarios
         public string? SetDesign(int objectIndex, PartnerLink? design)
         {
             order.Add($"spawn design {objectIndex} {design?.Name ?? "none"}");
-            return null;
+            if (design != null)
+                Kept.Add(objectIndex);
+            else if (DesignAnswer == null)
+                Kept.Remove(objectIndex);
+            return DesignAnswer;
         }
 
         public string? SetProfile(int objectIndex, PartnerLink? profile)
@@ -273,17 +289,22 @@ internal static class LinkScenarios
     // What the route's gate and the redraw wait read: Instant Pose's own changes and redraws, by index.
     private static readonly HashSet<int> Changed = [], Redrawing = [];
 
+    // The actors told that a whole Glamourer look went on them.
+    private static readonly List<int> LookPut = [];
+
     private static Rig Make(PluginSwitches? switches = null)
     {
         Changed.Clear();
         Redrawing.Clear();
+        LookPut.Clear();
         var order = new List<string>();
         var warnings = new List<string>();
         var game = new FakeGame(order);
         var looks = new FakeLooks(order);
         var profiles = new FakeProfiles(order);
         var spawns = new FakeSpawns(order);
-        return new Rig(new ActorLinks(game, looks, profiles, spawns, warnings.Add, Changed.Contains, Redrawing.Contains, switches), game, looks, profiles, spawns, order, warnings);
+        return new Rig(new ActorLinks(game, looks, profiles, spawns, warnings.Add, Changed.Contains, Redrawing.Contains, switches, LookPut.Add,
+            (index, hat) => order.Add($"draw hat {index} {hat.Id}")), game, looks, profiles, spawns, order, warnings);
     }
 
     private static ActorLook Look(bool hatHidden = false, bool visor = false, bool weaponHidden = false, bool earsHidden = false) => new()
@@ -654,6 +675,144 @@ internal static class LinkScenarios
         rig.Looks.FailFlag = 2;
         rig.Links.SetToggles(You, Look(hatHidden: true, visor: true), LookFields.HatHidden | LookFields.VisorToggled);
         Check(rig.Links.AsSent(You, read) is { HatHidden: false, VisorToggled: true }, "sent: a toggle Glamourer refused isn't shown as sent");
+    }
+
+    /// <summary>
+    /// The hat under one Glamourer hides: the one worn at the hide, or as changed since, which goes on again as it shows (Glamourer has the one
+    /// from before). Hidden again while hidden, it stays.
+    /// </summary>
+    static void HatKeptUnder()
+    {
+        LookGear worn = new(11, 1, 0, 0), changed = new(22, 1, 0, 0);
+        var rig = Make();
+        rig.Links.SetRoute(You, LookRoute.Plugins);
+        rig.Links.HatUnder(You, changed);
+        Check(rig.Links.HiddenHat(You) == null, "hat under: none hidden, none kept");
+        rig.Links.SetToggles(You, Look(hatHidden: true), LookFields.HatHidden, worn);
+        Check(rig.Links.HiddenHat(You) == worn && rig.Links.HiddenHat(Other) == null, "hat under: the one worn at the hide");
+        rig.Links.SetToggles(You, Look(), LookFields.HatHidden);
+        Check(rig.Links.HiddenHat(You) == null && !rig.Order.Any(call => call.StartsWith("draw hat")), "hat under: shown again, Glamourer draws its own" + Detail(rig.Order));
+        rig.Links.SetToggles(You, Look(hatHidden: true), LookFields.HatHidden, worn);
+        rig.Links.HatUnder(You, changed);
+        rig.Links.SetToggles(You, Look(hatHidden: true), LookFields.HatHidden, worn);
+        Check(rig.Links.HiddenHat(You) == changed, "hat under: changed since, and hidden once more");
+        rig.Links.SetToggles(You, Look(), LookFields.HatHidden);
+        Check(rig.Order[^2..].SequenceEqual(["glamourer meta 201 2 True", "draw hat 201 22"]), "hat under: the changed one drawn as it shows" + Detail(rig.Order));
+    }
+
+    /// <summary>
+    /// Toggles sent for our spawn before a design: the state put back as the design comes off holds them, so they read as sent again and are sent
+    /// again after an edit. Those sent while it was on go with it, a design that fails forgets none, and an MCDF leaves none.
+    /// </summary>
+    static void TogglesThroughDesign()
+    {
+        LookGear worn = new(11, 1, 0, 0);
+        var rig = Make();
+        rig.Links.SetRoute(Spawn, LookRoute.Plugins);
+        rig.Links.SetToggles(Spawn, Look(hatHidden: true), LookFields.HatHidden, worn);
+        rig.Spawns.DesignAnswer = "Glamourer couldn't";
+        rig.Links.SetDesign(Spawn, Dress);
+        Check(rig.Links.HiddenHat(Spawn) == worn, "through a design: one that failed changes nothing");
+        rig.Spawns.DesignAnswer = null;
+        rig.Links.SetDesign(Spawn, Dress);
+        rig.Links.SetToggles(Spawn, Look(weaponHidden: true), LookFields.WeaponHidden);
+        rig.Links.SetDesign(Spawn, Suit);
+        Check(rig.Links.AsSent(Spawn, Look()) is { HatHidden: false, WeaponHidden: false }, "through a design: with it on, none from before it");
+        rig.Links.SetToggles(Spawn, Look(visor: true), LookFields.VisorToggled);
+        rig.Links.SetDesign(Spawn, null);
+        Check(rig.Links.AsSent(Spawn, Look()) is { HatHidden: true, WeaponHidden: false, VisorToggled: false } && rig.Links.HiddenHat(Spawn) == worn,
+            "through a design: taken off, the hat hidden as before it, the rest gone");
+        rig.Order.Clear();
+        rig.Links.SendAgain(Spawn);
+        Check(rig.Order.SequenceEqual(["glamourer meta 220 2 False"]), "through a design: and sent again after an edit" + Detail(rig.Order));
+        rig.Links.SetDesign(Spawn, Dress);
+        rig.Links.ApplyMcdf(Spawn, new McdfLoad("look.mcdf", new McdfHeader("", "", null, "", [], []), "folder", new Dictionary<string, string>()));
+        rig.Links.SetDesign(Spawn, null);
+        Check(!rig.Links.AsSent(Spawn, Look()).HatHidden, "through a design: an MCDF put on since leaves none");
+        var late = Make();
+        late.Links.SetRoute(Spawn, LookRoute.Plugins);
+        late.Links.SetDesign(Spawn, Dress);
+        late.Links.SetToggles(Spawn, Look(hatHidden: true), LookFields.HatHidden);
+        late.Links.SetDesign(Spawn, Suit);
+        late.Links.SetDesign(Spawn, null);
+        Check(!late.Links.AsSent(Spawn, Look()).HatHidden, "through a design: sent first while it was on, gone with it");
+    }
+
+    /// <summary>A design sets only the toggles it applies: those sent before read as Glamourer's state holds them then, the hidden hat still known.</summary>
+    static void TogglesAfterDesign()
+    {
+        LookGear worn = new(11, 1, 0, 0);
+        foreach (var index in new[] { You, Spawn })
+            foreach (var hatShown in new[] { false, true })
+            {
+                var rig = Make();
+                rig.Links.SetRoute(index, LookRoute.Plugins);
+                rig.Links.SetToggles(index, Look(hatHidden: true, visor: true), LookFields.HatHidden | LookFields.VisorToggled, worn);
+                rig.Looks.States[index] = ActorScenarios.State(new JsonObject
+                {
+                    ["Equipment"] = new JsonObject
+                    {
+                        ["Hat"] = new JsonObject { ["Show"] = hatShown }, ["Visor"] = new JsonObject { ["IsToggled"] = true }, ["Weapon"] = new JsonObject { ["Show"] = false },
+                    },
+                });
+                rig.Links.SetDesign(index, Dress);
+                Check(rig.Links.AsSent(index, Look()) is { VisorToggled: true, WeaponHidden: false } after && after.HatHidden == !hatShown && rig.Links.HiddenHat(index) == (hatShown ? null : worn),
+                    $"after a design: the toggles sent, as its state has them (object {index}, the hat shown {hatShown})");
+            }
+    }
+
+    /// <summary>The state the toggles were sent into was dropped for a look edit: they are sent again as they stand, or forgotten with Glamourer switched off since.</summary>
+    static void TogglesSentAgain()
+    {
+        var allowed = true;
+        var rig = Make(new PluginSwitches(_ => allowed));
+        rig.Links.SendAgain(Spawn);
+        rig.Links.SetRoute(Spawn, LookRoute.Plugins);
+        rig.Links.SetToggles(Spawn, Look(hatHidden: true, visor: true, weaponHidden: true), LookFields.HatHidden | LookFields.VisorToggled | LookFields.WeaponHidden);
+        rig.Links.SetToggles(Spawn, Look(), LookFields.WeaponHidden);
+        rig.Order.Clear();
+        rig.Links.SendAgain(Other);
+        Check(rig.Order.Count == 0, "sent again: nothing was sent for that actor");
+        rig.Links.SendAgain(Spawn);
+        Check(rig.Order.SequenceEqual(["glamourer meta 220 2 False", "glamourer meta 220 4 True", "glamourer meta 220 8 True"]) && rig.Links.AsSent(Spawn, Look()).HatHidden,
+            "sent again: each as last sent, the buttons as before" + Detail(rig.Order));
+        rig.Looks.FailFlag = 4;
+        rig.Links.SendAgain(Spawn);
+        Check(rig.Warnings.Count == 1 && rig.Warnings[0].Contains("VisorToggled"), "sent again: one Glamourer refuses is warned of" + Detail(rig.Warnings));
+        allowed = false;
+        rig.Order.Clear();
+        rig.Links.SendAgain(Spawn);
+        Check(rig.Order.Count == 0 && !rig.Links.AsSent(Spawn, Look()).HatHidden, "sent again: switched off since, no call, and the buttons no longer say hidden" + Detail(rig.Order));
+    }
+
+    /// <summary>
+    /// A whole Glamourer look on an actor that isn't our spawn says so, for the parts edited before it: a design, and the user's put back. Not a
+    /// design that failed, toggles, a profile, our spawn (which keeps its own), or an exit, which puts the edits back after this.
+    /// </summary>
+    static void LookPutTold()
+    {
+        var rig = Make();
+        rig.Links.SetToggles(You, Look(true), LookFields.HatHidden);
+        rig.Links.SetProfile(You, Tall);
+        rig.Links.SetDesign(Spawn, Dress);
+        Check(LookPut.Count == 0, "look put: not for toggles, a profile or a design on our spawn");
+        rig.Links.SetDesign(You, Dress);
+        Changed.Add(You);
+        rig.Links.SetDesign(You, Suit);
+        Check(LookPut.SequenceEqual([You, You]), "look put: each design, one over an edit too");
+        rig.Looks.ApplyAnswer = new LinkOutcome(LinkStatus.Failed, 7);
+        rig.Links.SetDesign(You, Dress);
+        Check(LookPut.Count == 2, "look put: not one that failed");
+        rig.Links.Revert(You, LinkPlugin.CustomizePlus);
+        Check(LookPut.Count == 2, "look put: not a profile taken off");
+        rig.Links.SetDesign(You, null);
+        Check(LookPut.SequenceEqual([You, You, You]), "look put: the state from before put back");
+        Changed.Clear();
+        rig.Looks.ApplyAnswer = new LinkOutcome(LinkStatus.Done);
+        rig.Links.SetDesign(You, Dress);
+        LookPut.Clear();
+        rig.Links.Exit(LookExit.Unload);
+        Check(LookPut.Count == 0 && rig.Links.Records.Count == 0, "look put: not at an exit");
     }
 
     static void SplitAndMeta()

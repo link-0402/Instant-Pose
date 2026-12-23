@@ -168,7 +168,7 @@ internal static class PoseLibrary
         }
     }
 
-    /// <summary>The images in <paramref name="folder"/>, and the names of the .pose files and group poses there (without their extension).</summary>
+    /// <summary>The images in <paramref name="folder"/>, and the names of the .pose files, group poses and scenes there (without their extension).</summary>
     private static (List<string> Images, HashSet<string> Poses) Images(string folder)
     {
         try
@@ -176,7 +176,7 @@ internal static class PoseLibrary
             var files = Directory.EnumerateFiles(folder, "*", TopLevel).ToList();
             return ([.. files.Where(IsImage)],
                 new HashSet<string>(files.Where(file => System.IO.Path.GetExtension(file) is var extension && (extension.Equals(Extension, StringComparison.OrdinalIgnoreCase) ||
-                        extension.Equals(GroupExtension, StringComparison.OrdinalIgnoreCase)))
+                        extension.Equals(GroupExtension, StringComparison.OrdinalIgnoreCase) || extension.Equals(Game.SceneRecords.Extension, StringComparison.OrdinalIgnoreCase)))
                     .Select(System.IO.Path.GetFileNameWithoutExtension).OfType<string>(), StringComparer.OrdinalIgnoreCase));
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return ([], []); }
@@ -195,8 +195,8 @@ internal static class PoseLibrary
             .Order(StringComparer.OrdinalIgnoreCase).FirstOrDefault();
 
     /// <summary>
-    /// A folder's own picture: the image named like the folder; else the only image that isn't a pose's own (named like one of its
-    /// <paramref name="poses"/>, a pack's cover beside the thumbnails made for its poses); else, when every image is a pose's, the only image.
+    /// A folder's own picture: the image named like the folder; else the only image that isn't a pose's or scene's own (named like one of its
+    /// <paramref name="poses"/>, a pack's cover beside the thumbnails made for its poses).
     /// </summary>
     public static string? FolderPreview(string folder, IReadOnlyList<string> images, IReadOnlySet<string> poses)
     {
@@ -204,7 +204,7 @@ internal static class PoseLibrary
         if (images.FirstOrDefault(image => string.Equals(System.IO.Path.GetFileNameWithoutExtension(image), name, StringComparison.OrdinalIgnoreCase)) is { } named)
             return named;
         var others = images.Where(image => !poses.Contains(System.IO.Path.GetFileNameWithoutExtension(image))).Take(2).ToList();
-        return others.Count == 1 ? others[0] : others.Count == 0 && images.Count == 1 ? images[0] : null;
+        return others.Count == 1 ? others[0] : null;
     }
 
     /// <summary>A pose's own picture: the image of the same name beside it.</summary>
