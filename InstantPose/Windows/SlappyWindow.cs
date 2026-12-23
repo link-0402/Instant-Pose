@@ -18,6 +18,9 @@ namespace InstantPose.Windows;
 /// </summary>
 internal sealed unsafe class SlappyWindow : ToolWindow
 {
+    /// <summary>Whether the plugin has this window at all; off hides its buttons and <c>/ipose slappy</c>, and the code stays.</summary>
+    public static readonly bool Available = false;
+
     private const string NobodyOffered = "No actor here can be linked. Only adults of a playable race other than Lalafell can.";
 
     private static readonly string[] Tabs = ["Links", "Actors", "Playback", "Presets"];
