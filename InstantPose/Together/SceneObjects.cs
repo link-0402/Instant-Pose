@@ -38,12 +38,13 @@ internal interface ISceneActors
 /// and changed on its saved values; a change to the camera you look through moves your view with it (<see cref="CameraList.TakeRemote"/>),
 /// while on a locked, flown or settling one, a change of kind and a delete wait until you switch away. A delete the list refuses is said (failed). A label, model or camera kind changed makes the object again. A light's or prop's bone
 /// link carries its actor's sync id (<paramref name="linkId"/>); one whose actor this client can't find (<paramref name="linkActor"/>) isn't
-/// followed here, but stays in the record read back, so a change made here doesn't take it off for everyone. Studio set and stage lights and the
+/// followed here, but stays in the record read back, so a change made here doesn't take it off for everyone; put on later, while the scene is
+/// only read, it is said to <paramref name="changing"/> first (<c>SceneHistory.Changing</c>), as it is no undo step of yours. Studio set and stage lights and the
 /// default camera aren't synced. Actors go to <paramref name="actors"/> (none synced without it). No game access: the offline tests compile this
 /// file. Framework thread only.
 /// </summary>
 internal sealed class SceneObjects(LightList lights, PropSpawns props, CameraList cameras, BoneLinkList links, Func<bool> inGPose, Func<bool> busy,
-    Func<ActorId, Guid?> linkId, Func<Guid, ActorId?> linkActor, ISceneActors? actors = null, Func<Guid, bool>? returning = null) : ISceneGame
+    Func<ActorId, Guid?> linkId, Func<Guid, ActorId?> linkActor, ISceneActors? actors = null, Func<Guid, bool>? returning = null, Action? changing = null) : ISceneGame
 {
     private readonly Dictionary<BoneLinkTarget, BoneLinkRecord> carried = [];
     // Each followed link as last read, kept while its actor has no sync id for a moment (another member's spawn made again).
@@ -286,10 +287,14 @@ internal sealed class SceneObjects(LightList lights, PropSpawns props, CameraLis
         if (carried.TryGetValue(target, out var waiting))
         {
             // Not over a link put on here since (to an actor without a sync id): that one stays.
-            if (view == null && linkActor(waiting.Actor) is { } found && links.Restore(target, found, waiting.Bone, waiting.Offset, waiting.Turn) == null)
+            if (view == null && linkActor(waiting.Actor) is { } found)
             {
-                carried.Remove(target);
-                followed[target] = waiting;
+                changing?.Invoke();
+                if (links.Restore(target, found, waiting.Bone, waiting.Offset, waiting.Turn) == null)
+                {
+                    carried.Remove(target);
+                    followed[target] = waiting;
+                }
             }
             return waiting;
         }

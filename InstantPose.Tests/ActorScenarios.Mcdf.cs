@@ -280,9 +280,19 @@ internal static partial class ActorScenarios
             return made;
         }
 
+        // An edit on the design; what it goes back to is of no matter here.
+        static AppearanceBaseline Edited(ActorSpawns spawns)
+        {
+            spawns.Baselines = new AppearanceBaseline();
+            spawns.Baselines.Touch(new LookActor(202, spawns.Views[0].Actor.Address), new LookRead(null!, null!, true, 0, 0), LookFields.ModelId, LookFields.None);
+            return spawns.Baselines;
+        }
+
         var spawns = Picked();
+        var baselines = Edited(spawns);
         spawns.ApplyMcdf(202, McdfLoadOf());
         Settle(spawns);
+        Assertions.Check(baselines.Find(202) == null, "mcdf after picks: a revert no longer goes back past the file's look");
         order.Clear();
         Assertions.Check(spawns.SetDesign(202, null) != null && spawns.SetProfile(202, null) != null && order.Count == 0,
             "mcdf after picks: back to before right after the file has nothing to go back to" + Detail(order));
@@ -299,8 +309,10 @@ internal static partial class ActorScenarios
         McdfCleanUp();
 
         spawns = Picked();
+        baselines = Edited(spawns);
         looks.ApplyAnswer = new LinkOutcome(LinkStatus.Missing);
         spawns.ApplyMcdf(202, McdfLoadOf(profile: null));
+        Assertions.Check(baselines.Find(202) != null, "mcdf look refused: the edits can still be reverted");
         looks.ApplyAnswer = new LinkOutcome(LinkStatus.Done);
         Settle(spawns);
         order.Clear();

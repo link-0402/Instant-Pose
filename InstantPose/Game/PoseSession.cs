@@ -90,6 +90,7 @@ internal sealed class PoseSession : IDisposable
             Appearances = new ActorAppearances(AppearanceGame, message => log.Warning(message), AppearanceHooks.Apply,
                 (actor, edit) => Spawns.DropLook(actor.ObjectIndex, actor.Address, edit), actor => Spawns.CarriesLook(actor.ObjectIndex, actor.Address), Spawns.FollowsSource,
                 (actor, edit) => Spawns.ChangesColours(actor.ObjectIndex, actor.Address, edit), actor => Spawns.PutColoursBack(actor.ObjectIndex, actor.Address));
+            Spawns.Baselines = Appearances.Baseline;
             RedrawHold = new RedrawHold(new RedrawHoldGame(Tracker, Transforms, Animations, fit, () => GPose.IsGPosing), () => Environment.TickCount64,
                 actor => SpawnSettled(actor) == false);
             Holds = new LookHolds(AppearanceGame, message => log.Warning(message));

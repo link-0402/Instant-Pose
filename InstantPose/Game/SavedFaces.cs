@@ -9,7 +9,8 @@ namespace InstantPose.Game;
 /// as <see cref="LightSetupStore"/> keeps your lighting setups: written atomically on every saved change (<see cref="PoseFiles.Save"/>); a change made
 /// without <c>persist</c> (the Bridge tool's) goes to a copy that holds until <see cref="DropUnsaved"/> or the next saved change, so a test never
 /// writes the file; a file that didn't read whole is copied to the first free of <c>.bak</c>, <c>.1.bak</c>... before anything is written over it.
-/// Without a folder they are kept in memory only. Framework thread only. No game access: the offline tests compile this file.
+/// A saved change goes on top of what another game client saved meanwhile (<see cref="SharedFile"/>). Without a folder they are kept in memory
+/// only. Framework thread only. No game access: the offline tests compile this file.
 /// </summary>
 internal sealed class SavedFaceStore
 {
@@ -18,6 +19,7 @@ internal sealed class SavedFaceStore
     public const string NoFace = "That saved expression doesn't exist.";
 
     private readonly string? path;
+    private readonly SharedFile? shared;
     private readonly Action<string>? warn;
     private List<NamedFace> saved = [];
     private List<NamedFace>? unsaved;
@@ -32,8 +34,26 @@ internal sealed class SavedFaceStore
         if (folder == null)
             return;
         path = Path.Combine(folder, FileName);
+        shared = new SharedFile(path);
+        Load();
+    }
+
+    /// <summary><see cref="Load"/> again, and what it had to say.</summary>
+    private string? Reload()
+    {
+        Problem = null;
+        Load();
+        return Problem;
+    }
+
+    /// <summary>Reads the saved expressions from the file; one that can't be read leaves them as they were.</summary>
+    private void Load()
+    {
+        var before = saved;
+        saved = [];
         try
         {
+            shared!.Seen();
             if (!File.Exists(path))
                 return;
             (saved, var skipped) = NamedFaceFiles.Parse(JsonNode.Parse(File.ReadAllBytes(path)));
@@ -42,7 +62,7 @@ internal sealed class SavedFaceStore
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException or InvalidDataException or InvalidOperationException or ArgumentException)
         {
-            saved = [];
+            saved = before;
             Unread($"The saved expressions couldn't be read ({e.Message})");
         }
     }
@@ -70,13 +90,15 @@ internal sealed class SavedFaceStore
         var list = Target(persist);
         var kept = face with { Name = face.Name.Trim() };
         var at = list.FindIndex(item => Same(item.Name, kept.Name));
+        // Another game client renamed the one this was to replace: that one keeps the id.
+        if (list.Where((_, index) => index != at).Any(item => item.Id == kept.Id))
+            kept = kept with { Id = $"own-{Guid.NewGuid():N}" };
         if (at >= 0)
             list[at] = kept;
         else
             list.Add(kept);
-        if (persist)
-            Write();
-        return null;
+        // Not written, it is lost when the next change reads the file again: said now.
+        return persist ? Write() : null;
     }
 
     /// <summary>Renames an expression, refused for an empty, too long or taken name (another's, case ignored). Why not, or null.</summary>
@@ -117,6 +139,8 @@ internal sealed class SavedFaceStore
         if (!persist)
             return unsaved ??= [.. saved];
         unsaved = null;
+        // Another game client saved some since: this change goes on top of them.
+        shared?.Reread(Reload);
         return saved;
     }
 
@@ -124,52 +148,66 @@ internal sealed class SavedFaceStore
     private void Unread(string why)
     {
         backupOwed = true;
-        Problem = Backup() is { } copy
-            ? $"{why}; the file was backed up as {Path.GetFileName(copy)}."
-            : $"{why}, and the file couldn't be backed up, so changes won't be saved this session.";
+        if (Backup() is not { } copy)
+            Problem = $"{why}, and the file couldn't be backed up, so changes won't be saved this session.";
+        else
+            Problem = copy == path ? $"{why}; the file has since been deleted." : $"{why}; the file was backed up as {Path.GetFileName(copy)}.";
         warn?.Invoke(Problem);
     }
 
-    /// <summary>Writes the saved expressions, unless a file that didn't read whole still can't be backed up.</summary>
-    private void Write()
+    /// <summary>Writes the saved expressions, unless a file that didn't read whole still can't be backed up. Why it failed when another try may do, or null.</summary>
+    private string? Write()
     {
         if (path == null)
-            return;
-        if (backupOwed && File.Exists(path) && Backup() == null)
+            return null;
+        if (shared!.Blocked)
+        {
+            Problem = "The expressions weren't saved: another program is using their file. Try again.";
+            warn?.Invoke(Problem);
+            return Problem;
+        }
+        if (backupOwed && Backup() == null)
         {
             Problem = "The saved expressions file couldn't be read or backed up, so changes won't be saved this session.";
             warn?.Invoke(Problem);
-            return;
+            return null;
         }
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
             PoseFiles.Save(path, JsonSerializer.SerializeToUtf8Bytes(NamedFaceFiles.Write(saved)));
-            Problem = null;
+            Problem = shared!.Written();
+            return null;
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
             Problem = $"The expressions couldn't be saved: {e.Message}";
             warn?.Invoke(Problem);
+            return Problem;
         }
     }
 
     /// <summary>
     /// Copies a file that didn't read whole to the first free backup name, never over an older backup; one holding the same bytes already is used
-    /// as it is. The copy's path, or null when it failed.
+    /// as it is. The copy's path, or null when it failed. A file gone since needs none: its own path.
     /// </summary>
     private string? Backup()
     {
         try
         {
-            var bytes = File.ReadAllBytes(path!);
+            if (!File.Exists(path))
+            {
+                backupOwed = false;
+                return path;
+            }
+            var bytes = File.ReadAllBytes(path);
             for (var number = 0; ; number++)
             {
                 var copy = number == 0 ? path + ".bak" : $"{path}.{number}.bak";
                 if (File.Exists(copy) && !File.ReadAllBytes(copy).AsSpan().SequenceEqual(bytes))
                     continue;
                 if (!File.Exists(copy))
-                    File.Copy(path!, copy, false);
+                    File.Copy(path, copy, false);
                 backupOwed = false;
                 return copy;
             }

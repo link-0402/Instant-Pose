@@ -64,6 +64,12 @@ internal interface ISceneParts
     /// </summary>
     void Rebase(Dictionary<SceneKey, object> kept, IReadOnlyDictionary<SceneKey, object> now);
 
+    /// <summary>
+    /// What <paramref name="mine"/>, a kept value, becomes with another member's <paramref name="change"/> where only part of it is theirs, so a
+    /// change of yours to the same thing still makes its step; null when all of it is.
+    /// </summary>
+    object? Absorbed(object mine, SceneChange change) => null;
+
     /// <summary>Why the thing can't be changed now (another GPose Together member holds it), or null. A step refused stays.</summary>
     string? Refusal(SceneKey key);
 
@@ -217,9 +223,9 @@ internal sealed class SceneHistory(IReadOnlyList<ISceneParts> parts, Func<bool> 
             {
                 foreach (var each in Changes(before, Read()))
                 {
-                    Take(kept, each);
+                    Take(kept, Absorbed(kept, each));
                     if (seen != null)
-                        Take(seen, each);
+                        Take(seen, Absorbed(seen, each));
                 }
             }
             absorbing = false;
@@ -233,6 +239,11 @@ internal sealed class SceneHistory(IReadOnlyList<ISceneParts> parts, Func<bool> 
         if (absorbing)
             before ??= Read();
     }
+
+    private SceneChange Absorbed(Dictionary<SceneKey, object> state, SceneChange change) =>
+        state.TryGetValue(change.Key, out var mine) && parts.Select(part => part.Absorbed(mine, change)).FirstOrDefault(value => value != null) is { } value
+            ? change with { To = value }
+            : change;
 
     private static void Take(Dictionary<SceneKey, object> state, SceneChange change)
     {

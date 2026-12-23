@@ -226,7 +226,7 @@ internal sealed class PoseAutoSaver(PoseSession session, ImportPreview import, C
     }
 
     /// <summary>Why this autosave takes no scene now, or null (<see cref="PoseAutoSaves.SceneSkipped"/>).</summary>
-    private string? SceneSkipped() => Scene is not { } scene ? "scene saving hasn't started yet" : PoseAutoSaves.SceneSkipped(SceneLoader?.Running == true, scene.Refusal);
+    private string? SceneSkipped() => Scene is not { } scene ? "scene saving hasn't started yet" : PoseAutoSaves.SceneSkipped(SceneLoader?.Settled == false, scene.Refusal);
 
     /// <summary>Builds the poses once every actor is copied (or after a while, without the ones that aren't), then writes them on a task.</summary>
     private void Capture()

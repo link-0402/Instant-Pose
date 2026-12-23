@@ -58,6 +58,8 @@ internal static class ChangelogCatalog
             Entry("Fixed presets saved in one game client getting lost when a second one saved its own."),
             Entry("Fixed scenes saved while an actor was loading missing that actor. Saving over a scene now warns you first."),
             Entry("Fixed spawned actors losing hair and other colours set in Glamourer's advanced customization when a scene is loaded or their appearance is edited."),
+            Entry("Fixed a spawned actor's old hair or face coming back when you edit its look again after putting a Glamourer design or an MCDF on it."),
+            Entry("Fixed undo and resets staying blocked after you click an empty spot on the bone map while typing a value."),
             Entry("Fixed the hat, visor, weapon and ear buttons not showing them again when looks go through Glamourer."),
             Entry("Fixed hair and cloth staying frozen when Brio's physics freeze was used too."),
             Entry("Fixed thumbnails that stopped loading after scrolling."),

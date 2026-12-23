@@ -227,11 +227,15 @@ internal interface ISceneLoadGame
 
     /// <summary>
     /// Starts putting Slappy &amp; Grabby's links and settings back on the actors loaded for the scene's (<paramref name="live"/>); it goes on
-    /// after the load (<see cref="SlappySetup.Restore"/>). Nothing without Slappy.
+    /// after the load (<see cref="SlappySetup.Restore"/>). Why it can't, or null.
     /// </summary>
-    void RestoreSlappy(SceneSlappy slappy, IReadOnlyDictionary<Guid, ActorId> live)
-    {
-    }
+    string? RestoreSlappy(SceneSlappy slappy, IReadOnlyDictionary<Guid, ActorId> live) => null;
+
+    /// <summary>Whether what <see cref="RestoreSlappy"/> started is still going on.</summary>
+    bool SlappyRestoring => false;
+
+    /// <summary>Whether it ended with something not put back.</summary>
+    bool SlappyLost => false;
 
     /// <summary>Another load starts: the last one's links and settings still going on (<see cref="RestoreSlappy"/>) are dropped.</summary>
     void StopSlappy()
@@ -541,6 +545,9 @@ internal sealed class SceneLoader(ISceneLoadGame game, ActorSpawns spawns)
 
     public bool Running => Stage is >= SceneLoadStage.Replacing and <= SceneLoadStage.Placing;
 
+    /// <summary>Whether no load runs and the last one's Slappy &amp; Grabby links have gone on too: until then a save would miss them.</summary>
+    public bool Settled => !Running && !game.SlappyRestoring;
+
     /// <summary>Frames spent in the stage under way.</summary>
     public int StageFrames => frames;
 
@@ -551,9 +558,9 @@ internal sealed class SceneLoader(ISceneLoadGame game, ActorSpawns spawns)
 
     /// <summary>
     /// Whether the load that ended brought in all of the scene, your look aside (it is left to you): nothing cancelled, unticked or left out but
-    /// what saving the scene again doesn't lose.
+    /// what saving the scene again doesn't lose. Final once <see cref="Settled"/>.
     /// </summary>
-    public bool Whole => Stage == SceneLoadStage.Done && options.Takes(SceneLoadOptions.Default.Parts) && left.Count == harmless;
+    public bool Whole => Stage == SceneLoadStage.Done && options.Takes(SceneLoadOptions.Default.Parts) && left.Count == harmless && !game.SlappyLost;
 
     /// <summary>
     /// Starts loading <paramref name="read"/>'s scene, read from <paramref name="folder"/> (where its MCDF files are looked for), with
@@ -1178,8 +1185,8 @@ internal sealed class SceneLoader(ISceneLoadGame game, ActorSpawns spawns)
         if (next == SceneLoadStage.Done)
         {
             Folders();
-            if (options.Takes(SceneParts.Links) && scene!.Slappy is { } slappy)
-                game.RestoreSlappy(slappy, live);
+            if (options.Takes(SceneParts.Links) && scene!.Slappy is { } slappy && game.RestoreSlappy(slappy, live) is { } why)
+                left.Add($"The scene's Slappy & Grabby links weren't put back: {why}.");
         }
     }
 

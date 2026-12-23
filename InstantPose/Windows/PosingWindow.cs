@@ -1876,8 +1876,8 @@ internal sealed class PosingWindow : ToolWindow
         if (ImGui.IsItemActive())
         {
             fieldRelease.Taken();
-            if (ImGui.IsItemActivated() && !editor.FieldEditing)
-                editor.FieldBegin();
+            if (ImGui.IsItemActivated() && !editor.FieldEditing && editor.FieldBegin())
+                fieldRelease.Began();
         }
         if (changed && editor.FieldEditing)
             editor.FieldSet(fieldPosition, fieldEuler, fieldScale);

@@ -37,6 +37,7 @@ internal static class NamedFaceScenarios
         Scenarios.Run(StrongFaceInScene);
         Scenarios.Run(SavedFromTheFace);
         Scenarios.Run(StoreKeepsYours);
+        Scenarios.Run(StoreSharedByClients);
     }
 
     const ushort MiqoF = 801;
@@ -847,6 +848,65 @@ internal static class NamedFaceScenarios
             File.WriteAllText(file, "{ not json");
             broken = new SavedFaceStore(temp);
             Assertions.Check(broken.Save(mine) == null && broken.Problem == null && new SavedFaceStore(temp).Faces.Count == 1 && File.ReadAllText(file + ".bak") == "{ not json", "and only then written over");
+        }
+        finally
+        {
+            if (Directory.Exists(temp))
+                Directory.Delete(temp, true);
+        }
+    }
+
+    /// <summary>Two game clients, each with the expressions in memory: a save, rename or delete in one keeps what the other saved.</summary>
+    static void StoreSharedByClients()
+    {
+        var temp = Path.Combine(Path.GetTempPath(), "ip-faces-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var file = Path.Combine(temp, SavedFaceStore.FileName);
+            static NamedFace Named(string name) => Face("Smile") with { Id = "own-" + name, Name = name };
+            string[] Saved() => [.. new SavedFaceStore(temp).Faces.Select(face => face.Name)];
+            var warnings = new List<string>();
+            var mine = new SavedFaceStore(temp, warnings.Add);
+            var other = new SavedFaceStore(temp, warnings.Add);
+            Assertions.Check(mine.Save(Named("Mine")) == null && other.Save(Named("Theirs")) == null && Saved().SequenceEqual(["Mine", "Theirs"]) &&
+                             other.Faces.Count == 2, "two clients: each saves one, both are kept");
+            Assertions.Check(mine.Rename("own-Theirs", "Shared") == null && other.Delete("own-Mine") == null && Saved().SequenceEqual(["Shared"]) &&
+                             mine.Delete("own-Mine") == SavedFaceStore.NoFace && mine.Problem == null && other.Problem == null && warnings.Count == 0,
+                "two clients: a rename and a delete go on top of the other's changes");
+            Assertions.Check(mine.Save(Named("Test"), persist: false) == null && mine.Faces.Count == 2 && Saved().SequenceEqual(["Shared"]), "two clients: a test's change is still not written");
+
+            other.Save(Named("Later"));
+            string? told;
+            using (File.Open(file, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+                told = mine.Save(Named("Tight"));
+            Assertions.Check(told is { } busy && busy.Contains("Try again", StringComparison.Ordinal) && mine.Problem == told && !File.Exists(file + ".bak") && Saved().SequenceEqual(["Shared", "Later"]),
+                $"two clients: a changed file that can't be opened isn't written over, and the save says so ({told})");
+            Assertions.Check(mine.Save(Named("Tight")) == null && mine.Problem == null && Saved().SequenceEqual(["Shared", "Later", "Tight"]), "two clients: tried again, both are in it");
+
+            // The other renamed the expression this one replaces by its name: both stay, each with its own id.
+            other.Rename("own-Later", "Renamed");
+            Assertions.Check(mine.Save(Named("Later")) == null && mine.Named("Later") is { } again && again.Id != "own-Later" && mine.Named("Renamed")?.Id == "own-Later" &&
+                             Saved().SequenceEqual(["Shared", "Renamed", "Tight", "Later"]), "two clients: one renamed meanwhile and the one saved under its old name are both kept");
+            Assertions.Check(mine.Delete("own-Later") == null && Saved().SequenceEqual(["Shared", "Tight", "Later"]), "two clients: and each is deleted alone");
+
+            // Held by a program that reads it, unchanged since: it can't be replaced, and the save says that too.
+            using (File.Open(file, FileMode.Open, FileAccess.Read, FileShare.Read))
+                told = mine.Save(Named("Held"));
+            Assertions.Check(told != null && mine.Problem == told && Saved().SequenceEqual(["Shared", "Tight", "Later"]), $"two clients: a file that can't be replaced is said by the save ({told})");
+            Assertions.Check(mine.Save(Named("Held")) == null && mine.Delete("own-Held") == null && Saved().SequenceEqual(["Shared", "Tight", "Later"]), "two clients: tried again, it is saved");
+
+            // In use, then gone: nothing holds it any more.
+            other.Save(Named("Gone"));
+            using (File.Open(file, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+                told = mine.Save(Named("Gone"));
+            File.Delete(file);
+            Assertions.Check(told != null && mine.Save(Named("Gone")) == null && mine.Delete("own-Gone") == null && Saved().SequenceEqual(["Shared", "Tight", "Later"]),
+                "two clients: a file in use and then deleted is written again");
+
+            // A file broken since: this client's own stay, and it is backed up before they are written over it.
+            File.WriteAllText(file, "{ not json");
+            Assertions.Check(mine.Save(Named("Last")) == null && mine.Problem != null && File.ReadAllText(file + ".bak") == "{ not json" &&
+                             Saved().SequenceEqual(["Shared", "Tight", "Later", "Last"]), $"two clients: a file broken meanwhile loses none of this client's, and is backed up ({mine.Problem})");
         }
         finally
         {

@@ -291,13 +291,15 @@ internal sealed class ActorAppearances(IAppearanceGame game, Action<string>? war
             changed |= LookFields.HatHidden;
         // A change on our spawn still carrying its copied Glamourer state redraws, so the redraw drops the state before the change is drawn.
         var edit = new LookEdit(now.Drawn, fitted, asked);
-        var dropping = changed != LookFields.None && looked?.Invoke(actor) == true;
+        var carries = looked?.Invoke(actor) == true;
+        var dropping = changed != LookFields.None && carries;
         var recolouring = !dropping && changed != LookFields.None && recolours?.Invoke(actor, edit) == true;
         var plan = LookPlanner.Plan(changed, now.Human, forceRedraw || dropping || recolouring);
         List<(int, bool)> gear = [];
         // Every part the table holds that this set asks for takes the set's value, changed or not (a full look's 0 or own gear over an NPC's,
-        // the 2026-12-05 round's failure 3), so a later redraw never replays an older value than the one asked for.
-        Overrides.Update(actor, fitted, asked);
+        // the 2026-12-05 round's failure 3), so a later redraw never replays an older value than the one asked for. When the redraw drops a
+        // Glamourer state, every part held does: a design or MCDF put on since drew over it, and without the state the old value would show again.
+        Overrides.Update(actor, fitted, dropping || forceRedraw && carries ? LookOverrides.Kept : asked);
         if (!plan.Redraw && changed == LookFields.None)
             return (Last = new LookOutcome(actor, changed, LookFields.None, LookFields.None, "nothing changed", null, gear, false), null);
         Baseline.Touch(actor, now, changed, LookFields.None).Hat = fitted.HatHidden ? fitted.Gear[GearSlot.Head] : null;

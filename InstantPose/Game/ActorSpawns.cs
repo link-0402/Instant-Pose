@@ -231,6 +231,12 @@ internal sealed partial class ActorSpawns(ISpawnGame game, ISpawnCollections col
     public const string AlreadySpawned = "This preset is spawned already.";
     public const string NoFreeName = "No free actor names left. Delete a spawned actor first.";
 
+    /// <summary>
+    /// What the spawns' look edits go back to. A whole look put on a spawn (a design, a saved state, an MCDF's) has its own from the next edit on,
+    /// and the look from before a design comes back with the one it had.
+    /// </summary>
+    public AppearanceBaseline? Baselines { get; set; }
+
     // The spawn names, "Pose One" to "Pose Ninetynine": player-shaped, which Penumbra needs to tell the actor apart.
     private static readonly string[] Ones =
         ["", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten", "Eleven", "Twelve", "Thirteen", "Fourteen", "Fifteen",
@@ -286,6 +292,8 @@ internal sealed partial class ActorSpawns(ISpawnGame game, ISpawnCollections col
         public PartnerLink? PickedDesign, PickedProfile;
         public bool DesignKept, ProfileKept;
         public string? DesignBefore, ProfileBefore;
+        // What the look edits on DesignBefore go back to.
+        public LookBaseline? BaselineBefore;
         // The MCDF file on it (P7.9): its temporary collection, removed by id, and its extraction folder.
         public McdfOnSpawn? Mcdf;
         // The draw object the state was applied on, whose redraw the heels clear waits for, and whether it went since.
@@ -591,6 +599,7 @@ internal sealed partial class ActorSpawns(ISpawnGame game, ISpawnCollections col
             if (read.Status is not (LinkStatus.Done or LinkStatus.Nothing))
                 return $"Glamourer couldn't read the actor's state ({Describe(read, "Glamourer")}), so the design wasn't applied.";
             spawn.DesignBefore = state;
+            spawn.BaselineBefore = Baselines?.Find(objectIndex);
             spawn.DesignKept = true;
         }
         var drawObject = game.DrawObjectOf(spawn.Actor);
@@ -608,6 +617,7 @@ internal sealed partial class ActorSpawns(ISpawnGame game, ISpawnCollections col
         spawn.Frames = 0;
         spawn.Looked = true;
         spawn.PickedDesign = design;
+        Baselines?.Put(objectIndex, design == null ? spawn.BaselineBefore : null);
         if (design == null)
             spawn.DesignKept = false;
         return null;
@@ -634,6 +644,7 @@ internal sealed partial class ActorSpawns(ISpawnGame game, ISpawnCollections col
         spawn.Frames = 0;
         spawn.Looked = true;
         spawn.PickedDesign = null;
+        Baselines?.Put(objectIndex, null);
         return null;
     }
 

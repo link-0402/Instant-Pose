@@ -453,7 +453,7 @@ public sealed class Plugin : IAsyncDalamudPlugin
             autoSaver.Scene = scene;
             autoSaver.SceneLoader = sceneLoad.Loader;
             var loader = sceneLoad.Loader;
-            scene.Loading = () => loader.Running;
+            scene.Loading = () => !loader.Settled;
             browserWindow.Scenes = scene;
             browserWindow.SceneLoad = sceneLoadPanel;
             groupPoses = new GroupPoseActions(session, editor, import, sceneLoad);
@@ -602,7 +602,8 @@ public sealed class Plugin : IAsyncDalamudPlugin
         var objects = new Together.SceneObjects(session.Lights, session.Props, session.Cameras, session.BoneLinks, () => session.GPose.IsGPosing,
             () => sceneLoad?.Loader.Running == true || session.Tracker.Find(session.YourCopy.Index) == null,
             actor => ids.LinkId(actor.ObjectIndex, game.Owned(actor.ObjectIndex)),
-            id => ids.LinkActor(id) is { } index && session.Tracker.Find(index) is { } actor ? new ActorId(index, actor.Address) : null, remote, standIns.Keeps);
+            id => ids.LinkActor(id) is { } index && session.Tracker.Find(index) is { } actor ? new ActorId(index, actor.Address) : null, remote, standIns.Keeps,
+            session.SceneHistory.Changing);
         var scene = new Together.SceneSync(objects, new Together.TogetherStates(session), log: message => log.Warning("{Message}", message),
             changing: session.SceneHistory.Changing);
         var dev = togetherDev = new Together.TogetherDev(standIns, standInGame, this.objects, TogetherIdentity, posingWindow.Charas!) { Actors = remote };

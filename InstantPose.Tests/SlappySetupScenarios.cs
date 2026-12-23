@@ -345,9 +345,13 @@ internal static class SlappySetupScenarios
         Assertions.Require(slappy.Current.SequenceEqual([new SlappyPair(201, 202, 0)]) && slappy.Asked.Count == 0, "slappy v1: a pair goes through the pair calls");
         var setup = new SlappySetup(slappy, () => true, () => 1, _ => null);
         Assertions.Require(setup.Capture([You.Id, One.Id], _ => null) == null && slappy.LinkReads == 0, "slappy v1: a scene keeps nothing of it");
-        setup.Restore(Scene().Slappy!, Live, _ => true);
+        var why = setup.Restore(Scene().Slappy!, Live, _ => true);
         setup.Step();
-        Assertions.Require(!setup.Restoring && setup.SceneNote == null && slappy.Asked.Count == 0, "slappy v1: a scene's links are skipped without a word");
+        Assertions.Require(why == "it needs an update" && !setup.Restoring && setup.SceneNote == null && slappy.Asked.Count == 0,
+            "slappy v1: a scene's links are skipped, the load told why and the window nothing");
+        slappy.Availability = SlappyAvailability.NotInstalled;
+        Assertions.Require(setup.Restore(Scene().Slappy!, Live, _ => true) == "it isn't installed or turned on" && !setup.Restoring, "slappy gone: the load is told why its links are skipped");
+        slappy.Availability = SlappyAvailability.Ready;
         foreach (var (availability, stage) in new[] { (SlappyAvailability.NotInstalled, SlappyStage.Hidden), (SlappyAvailability.NoIpc, SlappyStage.Greyed), (SlappyAvailability.Setup, SlappyStage.Form) })
         {
             slappy.Availability = availability;
@@ -414,12 +418,12 @@ internal static class SlappySetupScenarios
         to.Slappy.ActionNames.Insert(0, "Hug");
         to.Slappy.KindNames.Clear();
         to.Slappy.KindNames[3] = ["Front", "Back"];
-        to.Setup.Restore(slappy, Live, _ => true);
+        Assertions.Require(to.Setup.Restore(slappy, Live, _ => true) == null, "slappy scene: the restore starts");
         to.Tick();
         Assertions.Require(to.Slappy.On.SequenceEqual([new SlappyLink(207, 201, 3, 1)]) && to.Slappy.Options[(207, 201, 3)] == """{"depth":0.5}""",
             "slappy scene: the link goes on the actors loaded for it, its action found by name, with its options");
         Assertions.Require(to.Slappy.Settings[207] == """{"size":2}""" && to.Slappy.Crouches[207] == 1.25f, "slappy scene: the actor's settings and crouch go back");
-        Assertions.Require(!to.Setup.Restoring && to.Setup.SceneNote == null && to.Slappy.Timing.SequenceEqual([true]), "slappy scene: done with no note, and the timing is taken");
+        Assertions.Require(!to.Setup.Restoring && to.Setup is { SceneNote: null, RestoreLost: false } && to.Slappy.Timing.SequenceEqual([true]), "slappy scene: done with no note, and the timing is taken");
 
         var root = JsonNode.Parse(bytes)!.AsObject();
         root.Remove("Slappy");
@@ -533,8 +537,12 @@ internal static class SlappySetupScenarios
         var rig = new Rig();
         rig.Setup.Restore(Scene().Slappy!, Live, actor => actor == Live[YouScene]);
         rig.Tick(SlappyRestore.MaxTicks + 1);
-        Assertions.Require(!rig.Setup.Restoring && rig.Setup.SceneNote != null && rig.Slappy.Asked.Count == 0 && rig.Slappy.Settings.Count == 0,
+        Assertions.Require(!rig.Setup.Restoring && rig.Setup is { SceneNote: not null, RestoreLost: true } && rig.Slappy.Asked.Count == 0 && rig.Slappy.Settings.Count == 0,
             "slappy restore: an actor that is never an adult's body gets nothing, noted at the end");
+        rig.Setup.DeletePreset("None");
+        Assertions.Require(rig.Setup is { SceneNote: null, RestoreLost: true }, "slappy restore: a change made here clears the note, not that something is missing");
+        rig.Setup.StopRestore();
+        Assertions.Require(!rig.Setup.RestoreLost, "slappy restore: another load starts afresh");
 
         var refused = new Rig();
         refused.Slappy.Answers.Enqueue(SlappyAdded.RuleRefused);
@@ -551,6 +559,6 @@ internal static class SlappySetupScenarios
         ended.Setup.Restore(Scene().Slappy!, Live, _ => false);
         ended.GPose = false;
         ended.Tick();
-        Assertions.Require(!ended.Setup.Restoring && ended.Setup.SceneNote == null, "slappy restore: GPose's end stops it");
+        Assertions.Require(!ended.Setup.Restoring && ended.Setup is { SceneNote: null, RestoreLost: true }, "slappy restore: GPose's end stops it, what it still had to put back missing");
     }
 }

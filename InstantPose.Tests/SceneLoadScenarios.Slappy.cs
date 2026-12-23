@@ -61,4 +61,40 @@ internal static partial class SceneLoadScenarios
         cancelled.Loader.Cancel();
         Assertions.Check(cancelled.Game.Slappy == null && Has(cancelled.Loader.Report.LeftOut, "Slappy"), "slappy load: a cancel leaves the links out and lists them");
     }
+
+    /// <summary>Links that didn't come back make the load less than whole, so Save warns before it writes a scene without them over the file.</summary>
+    static void SlappyNotPutBack()
+    {
+        // Nothing else of it is left out.
+        var scene = Linked();
+        scene = scene with { Cameras = [.. scene.Cameras.Where(camera => camera.Camera.Name != "Lost")], Environment = null };
+        Rig Loaded(Action<LoadGame>? before = null)
+        {
+            var made = new Rig();
+            before?.Invoke(made.Game);
+            made.Start(scene);
+            made.RunUntil(() => !made.Loader.Running);
+            return made;
+        }
+
+        var rig = Loaded();
+        Assertions.Check(rig.Loader is { Whole: true, Settled: true }, $"slappy kept: a load whose links went on is whole ({string.Join(" / ", rig.Loader.Report.LeftOut)})");
+
+        var missing = Loaded(game => game.SlappyRefused = "it isn't installed or turned on");
+        Assertions.Check(missing.Loader is { Stage: SceneLoadStage.Done, Whole: false, Settled: true } &&
+                         missing.Loader.Report.LeftOut.Contains("The scene's Slappy & Grabby links weren't put back: it isn't installed or turned on."),
+            $"slappy kept: without Slappy the load lists the links and isn't whole ({string.Join(" / ", missing.Loader.Report.LeftOut)})");
+
+        var slow = Loaded(game => game.SlappyRestoring = true);
+        Assertions.Check(slow.Loader is { Running: false, Settled: false }, "slappy kept: done but not settled while the links are still going on");
+        slow.Game.SlappyRestoring = false;
+        slow.Game.SlappyLost = true;
+        Assertions.Check(slow.Loader is { Settled: true, Whole: false }, "slappy kept: links given up on after the load leave it less than whole");
+
+        var unlinked = new Rig();
+        unlinked.Game.SlappyRefused = "it isn't installed or turned on";
+        unlinked.Start(scene with { Slappy = null });
+        unlinked.RunUntil(() => !unlinked.Loader.Running);
+        Assertions.Check(unlinked.Loader is { Whole: true, Settled: true }, "slappy kept: a scene without any is whole without Slappy");
+    }
 }

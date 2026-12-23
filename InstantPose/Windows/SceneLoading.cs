@@ -268,7 +268,11 @@ internal sealed class SceneLoading : ISceneLoadGame, IDisposable
     public bool Animate(ActorId id, SceneAnimation animation) =>
         session.Slappy.Availability != SlappyAvailability.Setup || editor.Theirs(id.ObjectIndex) || !Adult(id) || Actor(id) is not { } actor || animating.Step(actor, animation);
 
-    public void RestoreSlappy(SceneSlappy slappy, IReadOnlyDictionary<Guid, ActorId> live) => session.SlappySetup.Restore(slappy, live, Adult);
+    public string? RestoreSlappy(SceneSlappy slappy, IReadOnlyDictionary<Guid, ActorId> live) => session.SlappySetup.Restore(slappy, live, Adult);
+
+    public bool SlappyRestoring => session.SlappySetup.Restoring;
+
+    public bool SlappyLost => session.SlappySetup.RestoreLost;
 
     public void StopSlappy() => session.SlappySetup.StopRestore();
 

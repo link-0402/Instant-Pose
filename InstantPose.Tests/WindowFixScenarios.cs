@@ -10,6 +10,7 @@ internal static class WindowFixScenarios
     public static void Run()
     {
         Scenarios.Run(TabGoesOn);
+        Scenarios.Run(FieldsGoneEnd);
         Scenarios.Run(HelperDotLoses);
     }
 
@@ -35,6 +36,32 @@ internal static class WindowFixScenarios
         // Let go for good.
         release.LetGo(40);
         Assertions.Check(!release.Ends(40) && release.Ends(41) && !release.Ends(42), "nothing taken for a frame: ends, once");
+    }
+
+    /// <summary>The fields not drawn while a box is held (the map's click cleared the selection, or the window collapsed): no let-go is ever heard.</summary>
+    static void FieldsGoneEnd()
+    {
+        var release = new FieldRelease();
+        release.Taken();
+        release.Began();
+        Assertions.Check(!release.Ends(10), "a box taken begins the gesture");
+        release.Taken();
+        Assertions.Check(!release.Ends(11), "still held: goes on");
+        Assertions.Check(release.Ends(12) && !release.Ends(13), "no box held and no let-go heard: ends, once");
+
+        // A Tab, with a frame between the boxes, in a gesture begun here.
+        release.Taken();
+        release.Began();
+        Assertions.Check(!release.Ends(20), "begun again");
+        release.LetGo(21);
+        Assertions.Check(!release.Ends(21), "let go: waits for the next box");
+        release.Taken();
+        Assertions.Check(!release.Ends(22), "taken in the next frame: the Tab goes on with the gesture");
+        release.LetGo(23);
+        Assertions.Check(!release.Ends(23) && release.Ends(24) && !release.Ends(25), "let go for good: ends, once");
+
+        // One begun elsewhere (the Bridge's) isn't these boxes' to end.
+        Assertions.Check(!release.Ends(30) && !release.Ends(31), "a gesture not begun here is left alone");
     }
 
     static void HelperDotLoses()

@@ -97,6 +97,8 @@ internal sealed partial class PoseEditor
             Forget();
             return why;
         }
+        // As it was kept, maybe under another id.
+        worn = worn! with { Eyes = session.SavedFaces.Named(name) };
         session.Expressions.Restore(ActorIndex, Posing.ExpressionWeights.With(null, worn, Actor!.Body.RaceSexId, Actor.Body.Face));
         Finish();
         return null;

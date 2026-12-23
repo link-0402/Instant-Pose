@@ -104,7 +104,7 @@ internal sealed partial class AppearancePanel(ITextureProvider textures, Action 
         // Off on an actor whose look isn't ours to change (a stand-in, another GPose Together member's spawn): nothing is released either.
         var refused = appearances.Resolve(index).Problem;
         if (Ui.IconTextButton(FontAwesomeIcon.Undo, "Revert",
-                refused ?? "Restore this actor's look from before your first change in this GPose, and release its held tints, wetness and colours.",
+                refused ?? "Restore this actor's look from before your first change in this GPose (on a spawned actor, since its last Glamourer design or MCDF), and release its held tints, wetness and colours.",
                 enabled: refused == null && (changed || held != HeldFields.None) && appearances.Redrawing(index) == null))
         {
             // The held values first, on the draw objects as they are before a revert redraws.

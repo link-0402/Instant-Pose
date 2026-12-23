@@ -45,6 +45,7 @@ internal static partial class SceneLoadScenarios
         Scenarios.Run(FolderRemap);
         Scenarios.Run(LightSetupsRestored);
         Scenarios.Run(SlappyLinks);
+        Scenarios.Run(SlappyNotPutBack);
         RunRoundTrips();
     }
 
@@ -1496,10 +1497,18 @@ internal static partial class SceneLoadScenarios
 
         public void StopSlappy() => SlappyStops++;
 
-        public void RestoreSlappy(SceneSlappy slappy, IReadOnlyDictionary<Guid, ActorId> live)
+        /// <summary>Why Slappy takes nothing, and where what it took stands.</summary>
+        public string? SlappyRefused;
+
+        public bool SlappyRestoring { get; set; }
+
+        public bool SlappyLost { get; set; }
+
+        public string? RestoreSlappy(SceneSlappy slappy, IReadOnlyDictionary<Guid, ActorId> live)
         {
             calls.Add("slappy");
             Slappy = (slappy, new Dictionary<Guid, ActorId>(live));
+            return SlappyRefused;
         }
 
         public (int? Prop, string? Problem) AddProp(PropRecord prop)

@@ -237,6 +237,8 @@ internal static partial class TogetherScenarios
         public readonly SceneObjects Objects;
         public readonly SceneSync Sync;
         public bool Busy;
+        /// <summary>Hears of each change from the lobby right before it, as the scene's undo does.</summary>
+        public Action? Changing;
 
         public SceneRig(SyncIds ids, Func<long> clock, Action<string> log, ISceneActors? actors = null, Func<int, bool>? owned = null, Func<Guid, bool>? returning = null)
         {
@@ -248,8 +250,8 @@ internal static partial class TogetherScenarios
             Cameras = new CameraList(new CameraControl(CameraGame, baseline, new NoSwitches()));
             Objects = new SceneObjects(Lights, Props, Cameras, Links, () => InGPose, () => Busy,
                 actor => ids.LinkId(actor.ObjectIndex, actor.ObjectIndex == You || owned?.Invoke(actor.ObjectIndex) == true),
-                id => ids.LinkActor(id) is { } index && BoneGame.Tracked(Actor(index)) ? Actor(index) : null, actors, returning);
-            Sync = new SceneSync(Objects, States, clock, log);
+                id => ids.LinkActor(id) is { } index && BoneGame.Tracked(Actor(index)) ? Actor(index) : null, actors, returning, () => Changing?.Invoke());
+            Sync = new SceneSync(Objects, States, clock, log, () => Changing?.Invoke());
         }
 
         public static ActorId Actor(int objectIndex) => new(objectIndex, 0x10000 + objectIndex);
