@@ -1,4 +1,3 @@
-using System.Runtime.InteropServices;
 using InstantPose.Game;
 
 namespace InstantPose.Graphics;
@@ -10,9 +9,8 @@ namespace InstantPose.Graphics;
 /// </summary>
 internal sealed unsafe class DropShadowPass : IPostFxPass
 {
-    private nint device;
+    private readonly PassObjects gpu = new(DropShadowShaderSource.Hlsl, "InstantPoseDropShadow.hlsl");
     private bool disposed;
-    private bool compiled;
     private nint psMatte;
     private nint psDownsample;
     private nint psBlurH;
@@ -24,9 +22,9 @@ internal sealed unsafe class DropShadowPass : IPostFxPass
 
     private uint targetWidth;
     private uint targetHeight;
-    private nint matteTex, matteRtv, matteSrv;
-    private nint halfATex, halfARtv, halfASrv;
-    private nint halfBTex, halfBRtv, halfBSrv;
+    private RenderTarget matte;
+    private RenderTarget halfA;
+    private RenderTarget halfB;
 
     public string Id => "dropShadow";
     public int Order => 350;
@@ -84,7 +82,7 @@ internal sealed unsafe class DropShadowPass : IPostFxPass
 
         // Pass 1: subject matte (full-res)
         D3D11Interop.ContextRSSetViewports(context, 1, &fullVp);
-        rt[0] = matteRtv;
+        rt[0] = matte.Rtv;
         D3D11Interop.ContextOMSetRenderTargets(context, 1, rt, 0);
         srvs[0] = 0;
         srvs[1] = ctx.DepthSrv;
@@ -98,10 +96,10 @@ internal sealed unsafe class DropShadowPass : IPostFxPass
         D3D11Interop.ContextOMSetRenderTargets(context, 0, null, 0);
         D3D11Interop.ContextPSSetShaderResources(context, 0, 4, nullSrvs);
         D3D11Interop.ContextRSSetViewports(context, 1, &halfVp);
-        rt[0] = halfARtv;
+        rt[0] = halfA.Rtv;
         D3D11Interop.ContextOMSetRenderTargets(context, 1, rt, 0);
         srvs[1] = 0;
-        srvs[2] = matteSrv;
+        srvs[2] = matte.Srv;
         D3D11Interop.ContextPSSetShaderResources(context, 0, 4, srvs);
         D3D11Interop.ContextPSSetShader(context, psDownsample, null, 0);
         D3D11Interop.ContextDraw(context, 3, 0);
@@ -112,14 +110,14 @@ internal sealed unsafe class DropShadowPass : IPostFxPass
         var crisp = (cb.Flags & (uint)DropShadowFlags.OutlineRemapComposite) != 0;
         if (outline)
         {
-            DrawHalf(context, psDilateH, halfASrv, halfBRtv);
-            DrawHalf(context, psDilateV, halfBSrv, halfARtv);
+            DrawHalf(context, psDilateH, halfA.Srv, halfB.Rtv);
+            DrawHalf(context, psDilateV, halfB.Srv, halfA.Rtv);
         }
         if (!outline || !crisp)
         {
             // Soft blur H (per-tap outline threshold when the outline is on) and V.
-            DrawHalf(context, psBlurH, halfASrv, halfBRtv);
-            DrawHalf(context, psBlurV, halfBSrv, halfARtv);
+            DrawHalf(context, psBlurH, halfA.Srv, halfB.Rtv);
+            DrawHalf(context, psBlurV, halfB.Srv, halfA.Rtv);
         }
 
         // Last pass: full-res composite onto the linear output
@@ -130,8 +128,8 @@ internal sealed unsafe class DropShadowPass : IPostFxPass
         D3D11Interop.ContextOMSetRenderTargets(context, 1, rt, 0);
         srvs[0] = ctx.InputSrv;
         srvs[1] = ctx.DepthSrv;
-        srvs[2] = matteSrv;
-        srvs[3] = halfASrv;
+        srvs[2] = matte.Srv;
+        srvs[3] = halfA.Srv;
         D3D11Interop.ContextPSSetShaderResources(context, 0, 4, srvs);
         D3D11Interop.ContextPSSetShader(context, psComposite, null, 0);
         D3D11Interop.ContextDraw(context, 3, 0);
@@ -162,15 +160,9 @@ internal sealed unsafe class DropShadowPass : IPostFxPass
 
     public void ReleaseTargets()
     {
-        D3D11Interop.SafeRelease(ref matteSrv);
-        D3D11Interop.SafeRelease(ref matteRtv);
-        D3D11Interop.SafeRelease(ref matteTex);
-        D3D11Interop.SafeRelease(ref halfASrv);
-        D3D11Interop.SafeRelease(ref halfARtv);
-        D3D11Interop.SafeRelease(ref halfATex);
-        D3D11Interop.SafeRelease(ref halfBSrv);
-        D3D11Interop.SafeRelease(ref halfBRtv);
-        D3D11Interop.SafeRelease(ref halfBTex);
+        matte.Release();
+        halfA.Release();
+        halfB.Release();
         targetWidth = 0;
         targetHeight = 0;
     }
@@ -181,134 +173,44 @@ internal sealed unsafe class DropShadowPass : IPostFxPass
             return;
         disposed = true;
         ReleaseTargets();
-        ReleaseShaders();
-        D3D11Interop.SafeRelease(ref cbuffer);
-        D3D11Interop.SafeRelease(ref device);
-        compiled = false;
-    }
-
-    private void ReleaseShaders()
-    {
-        D3D11Interop.SafeRelease(ref psMatte);
-        D3D11Interop.SafeRelease(ref psDownsample);
-        D3D11Interop.SafeRelease(ref psBlurH);
-        D3D11Interop.SafeRelease(ref psBlurV);
-        D3D11Interop.SafeRelease(ref psDilateH);
-        D3D11Interop.SafeRelease(ref psDilateV);
-        D3D11Interop.SafeRelease(ref psComposite);
+        gpu.Dispose();
     }
 
     private bool EnsureCompiled(in PostFxExecContext ctx)
     {
-        if (compiled)
-            return true;
-        if (device == 0)
+        if (gpu.Start(ctx.Device))
         {
-            D3D11Interop.AddRef(ctx.Device);
-            device = ctx.Device;
+            psMatte = gpu.PixelShader("PS_Matte");
+            psDownsample = gpu.PixelShader("PS_Downsample");
+            psBlurH = gpu.PixelShader("PS_BlurH");
+            psBlurV = gpu.PixelShader("PS_BlurV");
+            psDilateH = gpu.PixelShader("PS_DilateH");
+            psDilateV = gpu.PixelShader("PS_DilateV");
+            psComposite = gpu.PixelShader("PS_Composite");
+            cbuffer = gpu.ConstantBuffer<DropShadowFrameParams>("DropShadow cb");
+            Problem = gpu.Finish();
         }
-
-        Problem = null;
-        if (!ctx.CompilePixelShader(DropShadowShaderSource.Hlsl, "InstantPoseDropShadow.hlsl", "PS_Matte", out psMatte, out var err) ||
-            !ctx.CompilePixelShader(DropShadowShaderSource.Hlsl, "InstantPoseDropShadow.hlsl", "PS_Downsample", out psDownsample, out err) ||
-            !ctx.CompilePixelShader(DropShadowShaderSource.Hlsl, "InstantPoseDropShadow.hlsl", "PS_BlurH", out psBlurH, out err) ||
-            !ctx.CompilePixelShader(DropShadowShaderSource.Hlsl, "InstantPoseDropShadow.hlsl", "PS_BlurV", out psBlurV, out err) ||
-            !ctx.CompilePixelShader(DropShadowShaderSource.Hlsl, "InstantPoseDropShadow.hlsl", "PS_DilateH", out psDilateH, out err) ||
-            !ctx.CompilePixelShader(DropShadowShaderSource.Hlsl, "InstantPoseDropShadow.hlsl", "PS_DilateV", out psDilateV, out err) ||
-            !ctx.CompilePixelShader(DropShadowShaderSource.Hlsl, "InstantPoseDropShadow.hlsl", "PS_Composite", out psComposite, out err))
-        {
-            // The shaders made before the one that failed are released, so the next frame's retry doesn't leak them.
-            ReleaseShaders();
-            Problem = err;
-            return false;
-        }
-
-        var cbDesc = new D3D11Interop.D3D11BufferDesc
-        {
-            ByteWidth = (uint)Marshal.SizeOf<DropShadowFrameParams>(),
-            Usage = D3D11Interop.D3D11UsageDefault,
-            BindFlags = D3D11Interop.D3D11BindConstantBuffer,
-        };
-        var hr = D3D11Interop.DeviceCreateBuffer(device, cbDesc, null, out cbuffer);
-        if (hr < 0)
-        {
-            ReleaseShaders();
-            Problem = $"CreateBuffer (DropShadow cb) failed: 0x{hr:X8}";
-            return false;
-        }
-
-        compiled = true;
-        return true;
+        return gpu.Ready;
     }
 
     private bool EnsureTargets(uint width, uint height)
     {
-        if (targetWidth == width && targetHeight == height && matteTex != 0 && halfBSrv != 0)
+        if (targetWidth == width && targetHeight == height && matte.Tex != 0 && halfB.Srv != 0)
             return true;
 
         ReleaseTargets();
         var halfW = Math.Max(1u, width / 2u);
         var halfH = Math.Max(1u, height / 2u);
-        if (!CreateTarget(width, height, out matteTex, out matteRtv, out matteSrv) ||
-            !CreateTarget(halfW, halfH, out halfATex, out halfARtv, out halfASrv) ||
-            !CreateTarget(halfW, halfH, out halfBTex, out halfBRtv, out halfBSrv))
+        string? Make(ref RenderTarget target, uint w, uint h) =>
+            target.Create(gpu.Device, w, h, D3D11Interop.DxgiFormatR16G16Float, $"DropShadow {w}x{h}", viewLabel: "DropShadow");
+        if ((Make(ref matte, width, height) ?? Make(ref halfA, halfW, halfH) ?? Make(ref halfB, halfW, halfH)) is { } problem)
+        {
+            Problem = problem;
             return false;
+        }
 
         targetWidth = width;
         targetHeight = height;
-        return true;
-    }
-
-    private bool CreateTarget(uint width, uint height, out nint tex, out nint rtv, out nint srv)
-    {
-        const uint format = D3D11Interop.DxgiFormatR16G16Float;
-        tex = 0;
-        rtv = 0;
-        srv = 0;
-        var desc = new D3D11Interop.D3D11Texture2DDesc
-        {
-            Width = width,
-            Height = height,
-            MipLevels = 1,
-            ArraySize = 1,
-            Format = format,
-            SampleDesc = new D3D11Interop.DxgiSampleDesc { Count = 1, Quality = 0 },
-            Usage = D3D11Interop.D3D11UsageDefault,
-            BindFlags = D3D11Interop.D3D11BindRenderTarget | D3D11Interop.D3D11BindShaderResource,
-        };
-        var hr = D3D11Interop.DeviceCreateTexture2D(device, desc, null, out tex);
-        if (hr < 0)
-        {
-            Problem = $"CreateTexture2D (DropShadow {width}x{height}) failed: 0x{hr:X8}";
-            return false;
-        }
-
-        var rtvDesc = new D3D11Interop.D3D11RenderTargetViewDesc
-        {
-            Format = format,
-            ViewDimension = D3D11Interop.D3D11RtvDimensionTexture2D,
-        };
-        hr = D3D11Interop.DeviceCreateRenderTargetView(device, tex, &rtvDesc, out rtv);
-        if (hr < 0)
-        {
-            Problem = $"CreateRenderTargetView (DropShadow) failed: 0x{hr:X8}";
-            return false;
-        }
-
-        var srvDesc = new D3D11Interop.D3D11ShaderResourceViewDesc
-        {
-            Format = format,
-            ViewDimension = D3D11Interop.D3D11SrvDimensionTexture2D,
-            MostDetailedMip = 0,
-            MipLevels = 1,
-        };
-        hr = D3D11Interop.DeviceCreateShaderResourceView(device, tex, &srvDesc, out srv);
-        if (hr < 0)
-        {
-            Problem = $"CreateShaderResourceView (DropShadow) failed: 0x{hr:X8}";
-            return false;
-        }
-
         return true;
     }
 }

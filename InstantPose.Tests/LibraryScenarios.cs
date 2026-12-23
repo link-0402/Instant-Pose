@@ -140,9 +140,20 @@ internal static class LibraryScenarios
         Assertions.Check(PoseLibrary.FolderPreview(folder, [Image("a.png"), Image("cover.png"), Image("b.png")], poses) == Image("cover.png") &&
                          PoseLibrary.FolderPreview(folder, [Image("a.png"), Image("cover.png"), Image("back.png")], poses) == null,
             "folder thumbnail: else the only image that isn't a pose's own, so a pack keeps its cover beside its poses' thumbnails; two such images give none");
-        Assertions.Check(PoseLibrary.FolderPreview(folder, [Image("a.png")], poses) == Image("a.png") &&
-                         PoseLibrary.FolderPreview(folder, [Image("a.png"), Image("b.png")], poses) == null,
-            "folder thumbnail: else, when every image is a pose's, the only one; two poses' images give none");
+        Assertions.Check(PoseLibrary.FolderPreview(folder, [Image("a.png")], poses) == null && PoseLibrary.FolderTile(folder, [Image("a.png")], poses) == Image("a.png"),
+            "folder thumbnail: a pose's own image is never its neighbours', the only one too; the folder's tile still shows it");
+
+        // A scene's picture is its own as a pose's is: not the other scenes', nor the poses' beside them.
+        Make(root, "Scenes/Night.ipscene");
+        Make(root, "Scenes/Night.png");
+        Make(root, "Scenes/Plain.ipscene");
+        Make(root, "Scenes/Wave.pose");
+        var scenes = Path.Combine(root, "Scenes");
+        Assertions.Check(PoseLibrary.List(scenes, CancellationToken.None, Game.SceneRecords.Extension) is [{ Name: "Night", Own: { } own }, { Name: "Plain", Own: null, Shared: null }] &&
+                         own.EndsWith("Night.png") && PoseLibrary.List(scenes, CancellationToken.None) is [{ Name: "Wave", Own: null, Shared: null }] &&
+                         PoseLibrary.List(root, CancellationToken.None) is [{ Name: "Scenes", Own: { } sceneTile }] && sceneTile.EndsWith("Night.png"),
+            "folder thumbnail: a scene's picture isn't its neighbours'; the folder's tile shows it");
+        Directory.Delete(scenes, true);
 
         // As listed: a cover not named like its folder, kept once thumbnails are made beside its poses.
         Make(root, "Pack/cover.jpg");

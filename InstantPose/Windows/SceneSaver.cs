@@ -179,8 +179,7 @@ internal sealed unsafe class SceneSaver(PoseSession session, ImportPreview impor
 
     /// <summary>Whether every partial of the actors a scene saves has its copy from the writer's latest frame.</summary>
     public bool CopiesReady() =>
-        roster.Rows().Where(row => SceneCapture.Takes(row.Kind)).All(row => session.Tracker.Find(row.Index) is not { } actor || ImportPreview.PoseKeys(actor).All(key =>
-            session.Captures.Latest(key) is { } capture && capture.Partial == actor.Slots[(int)key.Slot].Model.Partial(key.Partial)));
+        roster.Rows().Where(row => SceneCapture.Takes(row.Kind)).All(row => session.Tracker.Find(row.Index) is not { } actor || ImportPreview.PoseCopied(session, actor));
 
     /// <summary>Takes off the watches in <paramref name="keys"/> (the ones a capture put on) and forgets them.</summary>
     public void Unwatch(HashSet<PartialKey> keys)
@@ -394,22 +393,9 @@ internal sealed unsafe class SceneSaver(PoseSession session, ImportPreview impor
     /// <summary>Reads the picked picture; refused when it isn't a PNG or JPEG or is too large.</summary>
     private void Pick(string path)
     {
-        try
-        {
-            if (new FileInfo(path).Length > PoseFiles.MaximumImageBytes)
-            {
-                Problem = $"The image is larger than {PoseFiles.MaximumImageBytes / (1024 * 1024)} MB.";
-                return;
-            }
-            var bytes = File.ReadAllBytes(path);
-            Problem = PoseFiles.ImageProblem(bytes);
-            if (Problem == null)
-                (image, imageName) = (Convert.ToBase64String(bytes), Path.GetFileName(path));
-        }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-        {
-            Problem = $"Couldn't read the image: {e.Message}";
-        }
+        if (UiHelpers.ReadThumbnail(path, out var refused) is { } read)
+            (image, imageName) = (read, Path.GetFileName(path));
+        Problem = refused;
     }
 
     public void Dispose() => Stop();
@@ -434,14 +420,9 @@ internal sealed unsafe class SceneSaver(PoseSession session, ImportPreview impor
             charas.Build(objectIndex, out problem, standIns: true) is { } look
                 ? SceneLooks.With(look with { Look = session.Links.AsSent(objectIndex, look.Look) }, Held(objectIndex), WeaponsHidden(objectIndex), Hat(objectIndex)) : null;
 
-        /// <summary>The actor's hat, hidden or not: one Glamourer hides is drawn as none with the game's flag saying shown, so it is the character data's.</summary>
-        private LookGear? Hat(int objectIndex)
-        {
-            if (session.Appearances.Read(objectIndex) is not { } read)
-                return null;
-            var drawn = read.Drawn.Gear[GearSlot.Head];
-            return drawn.Id == 0 && session.Links.AsSent(objectIndex, read.Drawn).HatHidden ? read.Data.Gear[GearSlot.Head] : drawn;
-        }
+        /// <summary>The actor's hat, hidden or not; <c>DrawData</c>'s where Glamourer hid it before the route did, so the one under it isn't known.</summary>
+        private LookGear? Hat(int objectIndex) => session.Appearances.Read(objectIndex) is not { } read ? null
+            : (read.HatOff && read.Drawn.Gear[GearSlot.Head].Id == 0 ? read.Data : read.Drawn).Gear[GearSlot.Head];
 
         /// <summary>The tints and wetness held on the actor: the values held, as a weapon not drawn now can't be read.</summary>
         private IEnumerable<KeyValuePair<HeldField, Vector4>> Held(int objectIndex) =>
@@ -473,17 +454,6 @@ internal sealed unsafe class SceneSaver(PoseSession session, ImportPreview impor
             return session.Looks.Read(objectIndex);
         }
 
-        public long? FileSize(string path)
-        {
-            try
-            {
-                var file = new FileInfo(path);
-                return file.Exists ? file.Length : null;
-            }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
-            {
-                return null;
-            }
-        }
+        public long? FileSize(string path) => SceneLoading.SizeOf(path);
     }
 }

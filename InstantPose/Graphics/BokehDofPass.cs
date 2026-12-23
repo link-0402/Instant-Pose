@@ -1,4 +1,3 @@
-using System.Runtime.InteropServices;
 using InstantPose.Game;
 
 namespace InstantPose.Graphics;
@@ -8,9 +7,8 @@ namespace InstantPose.Graphics;
 /// </summary>
 internal sealed unsafe class BokehDofPass : IPostFxPass
 {
-    private nint device;
+    private readonly PassObjects gpu = new(BokehDofShaderSource.Hlsl, "InstantPoseBokehDof.hlsl");
     private bool disposed;
-    private bool compiled;
     private nint psCoc;
     private nint psDownsample;
     private nint psDilateH;
@@ -21,12 +19,12 @@ internal sealed unsafe class BokehDofPass : IPostFxPass
 
     private uint targetWidth;
     private uint targetHeight;
-    private nint cocTex, cocRtv, cocSrv;
-    private nint halfColTex, halfColRtv, halfColSrv;
-    private nint nearTex, nearRtv, nearSrv;
-    private nint nearTempTex, nearTempRtv, nearTempSrv;
-    private nint nearDilTex, nearDilRtv, nearDilSrv;
-    private nint bokehTex, bokehRtv, bokehSrv;
+    private RenderTarget coc;
+    private RenderTarget halfCol;
+    private RenderTarget near;
+    private RenderTarget nearTemp;
+    private RenderTarget nearDil;
+    private RenderTarget bokeh;
 
     public string Id => "dof";
     public int Order => 800;
@@ -87,7 +85,7 @@ internal sealed unsafe class BokehDofPass : IPostFxPass
 
         // Pass 1: Signed CoC (full-res)
         D3D11Interop.ContextRSSetViewports(context, 1, &fullVp);
-        rts[0] = cocRtv;
+        rts[0] = coc.Rtv;
         rts[1] = 0;
         D3D11Interop.ContextOMSetRenderTargets(context, 1, rts, 0);
         srvs[0] = ctx.InputSrv;
@@ -103,12 +101,12 @@ internal sealed unsafe class BokehDofPass : IPostFxPass
         D3D11Interop.ContextOMSetRenderTargets(context, 0, null, 0);
         D3D11Interop.ContextPSSetShaderResources(context, 0, 5, nullSrvs);
         D3D11Interop.ContextRSSetViewports(context, 1, &halfVp);
-        rts[0] = halfColRtv;
-        rts[1] = nearRtv;
+        rts[0] = halfCol.Rtv;
+        rts[1] = near.Rtv;
         D3D11Interop.ContextOMSetRenderTargets(context, 2, rts, 0);
         srvs[0] = ctx.InputSrv;
         srvs[1] = ctx.DepthSrv;
-        srvs[2] = cocSrv;
+        srvs[2] = coc.Srv;
         D3D11Interop.ContextPSSetShaderResources(context, 0, 5, srvs);
         D3D11Interop.ContextPSSetShader(context, psDownsample, null, 0);
         D3D11Interop.ContextDraw(context, 3, 0);
@@ -116,12 +114,12 @@ internal sealed unsafe class BokehDofPass : IPostFxPass
         // Pass 3a: Near CoC dilate H
         D3D11Interop.ContextOMSetRenderTargets(context, 0, null, 0);
         D3D11Interop.ContextPSSetShaderResources(context, 0, 5, nullSrvs);
-        rts[0] = nearTempRtv;
+        rts[0] = nearTemp.Rtv;
         D3D11Interop.ContextOMSetRenderTargets(context, 1, rts, 0);
         srvs[0] = 0;
         srvs[1] = 0;
         srvs[2] = 0;
-        srvs[3] = nearSrv;
+        srvs[3] = near.Srv;
         D3D11Interop.ContextPSSetShaderResources(context, 0, 5, srvs);
         D3D11Interop.ContextPSSetShader(context, psDilateH, null, 0);
         D3D11Interop.ContextDraw(context, 3, 0);
@@ -129,9 +127,9 @@ internal sealed unsafe class BokehDofPass : IPostFxPass
         // Pass 3b: Near CoC dilate V
         D3D11Interop.ContextOMSetRenderTargets(context, 0, null, 0);
         D3D11Interop.ContextPSSetShaderResources(context, 0, 5, nullSrvs);
-        rts[0] = nearDilRtv;
+        rts[0] = nearDil.Rtv;
         D3D11Interop.ContextOMSetRenderTargets(context, 1, rts, 0);
-        srvs[3] = nearTempSrv;
+        srvs[3] = nearTemp.Srv;
         D3D11Interop.ContextPSSetShaderResources(context, 0, 5, srvs);
         D3D11Interop.ContextPSSetShader(context, psDilateV, null, 0);
         D3D11Interop.ContextDraw(context, 3, 0);
@@ -139,10 +137,10 @@ internal sealed unsafe class BokehDofPass : IPostFxPass
         // Pass 4: Bokeh gather (half-res)
         D3D11Interop.ContextOMSetRenderTargets(context, 0, null, 0);
         D3D11Interop.ContextPSSetShaderResources(context, 0, 5, nullSrvs);
-        rts[0] = bokehRtv;
+        rts[0] = bokeh.Rtv;
         D3D11Interop.ContextOMSetRenderTargets(context, 1, rts, 0);
-        srvs[0] = halfColSrv;
-        srvs[3] = nearDilSrv;
+        srvs[0] = halfCol.Srv;
+        srvs[3] = nearDil.Srv;
         D3D11Interop.ContextPSSetShaderResources(context, 0, 5, srvs);
         D3D11Interop.ContextPSSetShader(context, psGather, null, 0);
         D3D11Interop.ContextDraw(context, 3, 0);
@@ -155,9 +153,9 @@ internal sealed unsafe class BokehDofPass : IPostFxPass
         D3D11Interop.ContextOMSetRenderTargets(context, 1, rts, 0);
         srvs[0] = ctx.InputSrv;
         srvs[1] = ctx.DepthSrv;
-        srvs[2] = cocSrv;
+        srvs[2] = coc.Srv;
         srvs[3] = 0;
-        srvs[4] = bokehSrv;
+        srvs[4] = bokeh.Srv;
         D3D11Interop.ContextPSSetShaderResources(context, 0, 5, srvs);
         D3D11Interop.ContextPSSetShader(context, psComposite, null, 0);
         D3D11Interop.ContextDraw(context, 3, 0);
@@ -168,24 +166,12 @@ internal sealed unsafe class BokehDofPass : IPostFxPass
 
     public void ReleaseTargets()
     {
-        D3D11Interop.SafeRelease(ref cocSrv);
-        D3D11Interop.SafeRelease(ref cocRtv);
-        D3D11Interop.SafeRelease(ref cocTex);
-        D3D11Interop.SafeRelease(ref halfColSrv);
-        D3D11Interop.SafeRelease(ref halfColRtv);
-        D3D11Interop.SafeRelease(ref halfColTex);
-        D3D11Interop.SafeRelease(ref nearSrv);
-        D3D11Interop.SafeRelease(ref nearRtv);
-        D3D11Interop.SafeRelease(ref nearTex);
-        D3D11Interop.SafeRelease(ref nearTempSrv);
-        D3D11Interop.SafeRelease(ref nearTempRtv);
-        D3D11Interop.SafeRelease(ref nearTempTex);
-        D3D11Interop.SafeRelease(ref nearDilSrv);
-        D3D11Interop.SafeRelease(ref nearDilRtv);
-        D3D11Interop.SafeRelease(ref nearDilTex);
-        D3D11Interop.SafeRelease(ref bokehSrv);
-        D3D11Interop.SafeRelease(ref bokehRtv);
-        D3D11Interop.SafeRelease(ref bokehTex);
+        coc.Release();
+        halfCol.Release();
+        near.Release();
+        nearTemp.Release();
+        nearDil.Release();
+        bokeh.Release();
         targetWidth = 0;
         targetHeight = 0;
     }
@@ -196,126 +182,45 @@ internal sealed unsafe class BokehDofPass : IPostFxPass
             return;
         disposed = true;
         ReleaseTargets();
-        D3D11Interop.SafeRelease(ref psCoc);
-        D3D11Interop.SafeRelease(ref psDownsample);
-        D3D11Interop.SafeRelease(ref psDilateH);
-        D3D11Interop.SafeRelease(ref psDilateV);
-        D3D11Interop.SafeRelease(ref psGather);
-        D3D11Interop.SafeRelease(ref psComposite);
-        D3D11Interop.SafeRelease(ref cbuffer);
-        D3D11Interop.SafeRelease(ref device);
-        compiled = false;
+        gpu.Dispose();
     }
 
     private bool EnsureCompiled(in PostFxExecContext ctx)
     {
-        if (compiled)
-            return true;
-        if (device == 0)
+        if (gpu.Start(ctx.Device))
         {
-            D3D11Interop.AddRef(ctx.Device);
-            device = ctx.Device;
+            psCoc = gpu.PixelShader("PS_CoC");
+            psDownsample = gpu.PixelShader("PS_HalfDownsample");
+            psDilateH = gpu.PixelShader("PS_NearDilateH");
+            psDilateV = gpu.PixelShader("PS_NearDilateV");
+            psGather = gpu.PixelShader("PS_BokehGather");
+            psComposite = gpu.PixelShader("PS_DofComposite");
+            cbuffer = gpu.ConstantBuffer<DofFrameParams>("BokehDof cb");
+            Problem = gpu.Finish();
         }
-
-        Problem = null;
-        if (!ctx.CompilePixelShader(BokehDofShaderSource.Hlsl, "InstantPoseBokehDof.hlsl", "PS_CoC", out psCoc, out var err) ||
-            !ctx.CompilePixelShader(BokehDofShaderSource.Hlsl, "InstantPoseBokehDof.hlsl", "PS_HalfDownsample", out psDownsample, out err) ||
-            !ctx.CompilePixelShader(BokehDofShaderSource.Hlsl, "InstantPoseBokehDof.hlsl", "PS_NearDilateH", out psDilateH, out err) ||
-            !ctx.CompilePixelShader(BokehDofShaderSource.Hlsl, "InstantPoseBokehDof.hlsl", "PS_NearDilateV", out psDilateV, out err) ||
-            !ctx.CompilePixelShader(BokehDofShaderSource.Hlsl, "InstantPoseBokehDof.hlsl", "PS_BokehGather", out psGather, out err) ||
-            !ctx.CompilePixelShader(BokehDofShaderSource.Hlsl, "InstantPoseBokehDof.hlsl", "PS_DofComposite", out psComposite, out err))
-        {
-            Problem = err;
-            return false;
-        }
-
-        var cbDesc = new D3D11Interop.D3D11BufferDesc
-        {
-            ByteWidth = (uint)Marshal.SizeOf<DofFrameParams>(),
-            Usage = D3D11Interop.D3D11UsageDefault,
-            BindFlags = D3D11Interop.D3D11BindConstantBuffer,
-        };
-        var hr = D3D11Interop.DeviceCreateBuffer(device, cbDesc, null, out cbuffer);
-        if (hr < 0)
-        {
-            Problem = $"CreateBuffer (BokehDof cb) failed: 0x{hr:X8}";
-            return false;
-        }
-
-        compiled = true;
-        return true;
+        return gpu.Ready;
     }
 
     private bool EnsureTargets(uint width, uint height)
     {
-        if (targetWidth == width && targetHeight == height && cocTex != 0 && bokehSrv != 0)
+        if (targetWidth == width && targetHeight == height && coc.Tex != 0 && bokeh.Srv != 0)
             return true;
 
         ReleaseTargets();
         var halfW = Math.Max(1u, width / 2u);
         var halfH = Math.Max(1u, height / 2u);
-        if (!CreateTarget(width, height, D3D11Interop.DxgiFormatR16Float, out cocTex, out cocRtv, out cocSrv) ||
-            !CreateTarget(halfW, halfH, D3D11Interop.DxgiFormatR16G16B16A16Float, out halfColTex, out halfColRtv, out halfColSrv) ||
-            !CreateTarget(halfW, halfH, D3D11Interop.DxgiFormatR16Float, out nearTex, out nearRtv, out nearSrv) ||
-            !CreateTarget(halfW, halfH, D3D11Interop.DxgiFormatR16Float, out nearTempTex, out nearTempRtv, out nearTempSrv) ||
-            !CreateTarget(halfW, halfH, D3D11Interop.DxgiFormatR16Float, out nearDilTex, out nearDilRtv, out nearDilSrv) ||
-            !CreateTarget(halfW, halfH, D3D11Interop.DxgiFormatR16G16B16A16Float, out bokehTex, out bokehRtv, out bokehSrv))
+        const uint Radius = D3D11Interop.DxgiFormatR16Float;
+        const uint Colour = D3D11Interop.DxgiFormatR16G16B16A16Float;
+        string? Make(ref RenderTarget target, uint w, uint h, uint format) => target.Create(gpu.Device, w, h, format, $"BokehDof fmt={format}");
+        if ((Make(ref coc, width, height, Radius) ?? Make(ref halfCol, halfW, halfH, Colour) ?? Make(ref near, halfW, halfH, Radius) ??
+             Make(ref nearTemp, halfW, halfH, Radius) ?? Make(ref nearDil, halfW, halfH, Radius) ?? Make(ref bokeh, halfW, halfH, Colour)) is { } problem)
+        {
+            Problem = problem;
             return false;
+        }
 
         targetWidth = width;
         targetHeight = height;
-        return true;
-    }
-
-    private bool CreateTarget(uint width, uint height, uint format, out nint tex, out nint rtv, out nint srv)
-    {
-        tex = 0;
-        rtv = 0;
-        srv = 0;
-        var desc = new D3D11Interop.D3D11Texture2DDesc
-        {
-            Width = width,
-            Height = height,
-            MipLevels = 1,
-            ArraySize = 1,
-            Format = format,
-            SampleDesc = new D3D11Interop.DxgiSampleDesc { Count = 1, Quality = 0 },
-            Usage = D3D11Interop.D3D11UsageDefault,
-            BindFlags = D3D11Interop.D3D11BindRenderTarget | D3D11Interop.D3D11BindShaderResource,
-        };
-        var hr = D3D11Interop.DeviceCreateTexture2D(device, desc, null, out tex);
-        if (hr < 0)
-        {
-            Problem = $"CreateTexture2D (BokehDof fmt={format}) failed: 0x{hr:X8}";
-            return false;
-        }
-
-        var rtvDesc = new D3D11Interop.D3D11RenderTargetViewDesc
-        {
-            Format = format,
-            ViewDimension = D3D11Interop.D3D11RtvDimensionTexture2D,
-        };
-        hr = D3D11Interop.DeviceCreateRenderTargetView(device, tex, &rtvDesc, out rtv);
-        if (hr < 0)
-        {
-            Problem = $"CreateRenderTargetView (BokehDof fmt={format}) failed: 0x{hr:X8}";
-            return false;
-        }
-
-        var srvDesc = new D3D11Interop.D3D11ShaderResourceViewDesc
-        {
-            Format = format,
-            ViewDimension = D3D11Interop.D3D11SrvDimensionTexture2D,
-            MostDetailedMip = 0,
-            MipLevels = 1,
-        };
-        hr = D3D11Interop.DeviceCreateShaderResourceView(device, tex, &srvDesc, out srv);
-        if (hr < 0)
-        {
-            Problem = $"CreateShaderResourceView (BokehDof fmt={format}) failed: 0x{hr:X8}";
-            return false;
-        }
-
         return true;
     }
 }

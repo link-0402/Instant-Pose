@@ -94,6 +94,9 @@ internal sealed partial class ActorSpawns
                     // The next pick keeps the file's look for its "back to before".
                     spawn.DesignKept = false;
                     spawn.DesignBefore = null;
+                    spawn.BaselineBefore = null;
+                    spawn.FirstColours = spawn.FirstColoursBefore = null;
+                    Baselines?.Put(objectIndex, null);
                 }
                 else
                     left.Add($"Glamourer couldn't apply the file's look ({Describe(outcome, "Glamourer")}).");

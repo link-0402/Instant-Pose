@@ -203,6 +203,13 @@ internal sealed class ImportPreview(PoseSession session, PoseEditor editor, Conf
     }
 
     /// <summary>
+    /// Whether every partial an export of <paramref name="actor"/> reads (<see cref="PoseKeys"/>) has its copy from the writer's latest frame,
+    /// of the skeleton the actor has now.
+    /// </summary>
+    public static bool PoseCopied(PoseSession session, ActorPose actor) => PoseKeys(actor).All(key =>
+        session.Captures.Latest(key) is { } capture && capture.Partial == actor.Slots[(int)key.Slot].Model.Partial(key.Partial));
+
+    /// <summary>
     /// The partials an export of <paramref name="actor"/> reads (<see cref="PoseOf"/>), to watch: every body partial with bones and every
     /// partial with bones of a weapon, prop or ornament the actor has out now. The autosave and the Bridge tool watch the same.
     /// </summary>
@@ -930,9 +937,10 @@ internal sealed class ImportPreview(PoseSession session, PoseEditor editor, Conf
     }
 
     /// <summary>
-    /// The partials of <paramref name="slot"/> the import works on: every one with bones, a rest pose and parents before their children.
+    /// The partials of <paramref name="slot"/> a pose goes on (the import's, the scene loader's, the IPC's): every one with bones, a rest
+    /// pose and parents before their children.
     /// </summary>
-    private static List<PartialKey> Keys(ActorPose actor, SkeletonSlot slot)
+    internal static List<PartialKey> Keys(ActorPose actor, SkeletonSlot slot)
     {
         var keys = new List<PartialKey>();
         foreach (var partial in actor.Slots[(int)slot].Model.Partials)
@@ -944,7 +952,7 @@ internal sealed class ImportPreview(PoseSession session, PoseEditor editor, Conf
     private string[] Selected() => editor.Slot == SkeletonSlot.Body ? [.. editor.Selection.Bones] : [];
 
     /// <summary>The slot's skeleton when the actor has something out there with bones (a weapon drawn or sheathed, a prop), else null.</summary>
-    private static Skeleton? LiveSlot(ActorPose actor, SkeletonSlot slot) =>
+    internal static Skeleton? LiveSlot(ActorPose actor, SkeletonSlot slot) =>
         actor.Slots[(int)slot] is { DrawObject: not 0 } live && live.Model.Partials.Any(partial => partial is { Bones.Length: > 0 }) ? live.Model : null;
 
     /// <summary>The import worked out for <paramref name="actor"/>: its body, its weapons and props out, and whether its transform can be set.</summary>

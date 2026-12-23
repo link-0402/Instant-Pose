@@ -22,6 +22,9 @@ internal sealed class LookBaseline(LookActor actor, LookRead first)
     /// </summary>
     public bool CopiedLookDropped { get; set; }
 
+    /// <summary>Another look went on since: only the transparency still goes back, and the next touch reads the rest afresh (<see cref="AppearanceBaseline.Put"/>).</summary>
+    public bool OnlyAlpha { get; init; }
+
     /// <summary>The hat the last set left hidden, which the game draws as an empty head slot; null while none is hidden here.</summary>
     public LookGear? Hat { get; set; }
 
@@ -71,9 +74,26 @@ internal sealed class AppearanceBaseline
     {
         if (!entries.TryGetValue(actor.ObjectIndex, out var entry) || entry.Actor != actor)
             entries[actor.ObjectIndex] = entry = new LookBaseline(actor, now);
+        else if (entry.OnlyAlpha)
+            entries[actor.ObjectIndex] = entry = new LookBaseline(actor, now with { Drawn = now.Drawn with { Alpha = entry.First.Drawn.Alpha } }) { Touched = LookFields.Alpha };
         entry.Touched |= touched & LookFields.All;
         entry.DataWritten |= dataWritten & LookFields.All;
         return entry;
+    }
+
+    /// <summary>
+    /// Another look went on the actor at the index: <paramref name="entry"/> is the baseline from now on, null for none until the next touch. A
+    /// transparency changed before stays on the actor, as Glamourer holds none, so it can still go back.
+    /// </summary>
+    public void Put(int objectIndex, LookBaseline? entry)
+    {
+        if (entries.Remove(objectIndex, out var last) && (last.Touched & LookFields.Alpha) != 0)
+        {
+            entry ??= new LookBaseline(last.Actor, last.First) { OnlyAlpha = true };
+            entry.Touched |= LookFields.Alpha;
+        }
+        if (entry != null)
+            entries[objectIndex] = entry;
     }
 
     /// <summary>The actor at the index went: its baseline is forgotten, nothing written.</summary>

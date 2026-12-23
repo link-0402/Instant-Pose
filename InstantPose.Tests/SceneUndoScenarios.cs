@@ -22,6 +22,7 @@ internal static class SceneUndoScenarios
         Scenarios.Run(LimitCaps);
         Scenarios.Run(HeldRefuses);
         Scenarios.Run(MembersChangesAreNoStep);
+        Scenarios.Run(MembersLinkLeavesYourChange);
         Scenarios.Run(QuietLobbyReadsNothing);
         Scenarios.Run(OnlyChangedFields);
         Scenarios.Run(DeletedLightComesBack);
@@ -278,6 +279,44 @@ internal static class SceneUndoScenarios
         Assertions.Check(f.History is { UndoCount: 1, RedoCount: 1 }, "members: what they changed before a failure is no step");
         f.Member(() => f.Brightness(mine, 4));
         Assertions.Check(f.History is { UndoCount: 1, RedoCount: 1 }, "members: their change to your light keeps your redo");
+    }
+
+    /// <summary>A member's link goes on a light and a prop while you change them: your change is a step still, and undone without the link.</summary>
+    static void MembersLinkLeavesYourChange()
+    {
+        var f = new Objects();
+        var light = f.Light();
+        var prop = f.Props.Add(Meol, 3, 7, "Gigantic Meol").Prop!.Id;
+        f.Rest();
+        var steps = f.History.UndoCount;
+        var before = f.Values(light).Intensity;
+        void Link() => f.Member(() =>
+        {
+            f.Links.Attach(BoneLinkTarget.Light(light), One, Hand);
+            f.Links.Attach(BoneLinkTarget.Prop(prop), One, Hand);
+        });
+        // Dragged on after it, then once let go but not a step yet.
+        foreach (var dragging in new[] { true, false })
+        {
+            f.Brightness(light, 5);
+            f.Props.SetHidden(prop, true);
+            f.Frame(busy: dragging, milliseconds: 120);
+            Link();
+            Assertions.Require(f.Links.Links.Count == 2, "a member's link: on both");
+            if (dragging)
+                f.Brightness(light, 7);
+            f.Rest();
+            Assertions.Check(f.History.UndoCount == steps + 1, $"a member's link: your change is a step ({f.History.UndoCount - steps}, dragging {dragging})");
+            Assertions.Check(f.History.Undo().Done && f.Values(light).Intensity == before && !f.Props.Find(prop)!.Hidden && f.Links.Links.Count == 2,
+                $"a member's link: undone from its start, the links left on ({f.Values(light).Intensity}, dragging {dragging})");
+            f.Member(() =>
+            {
+                f.Links.Detach(BoneLinkTarget.Light(light));
+                f.Links.Detach(BoneLinkTarget.Prop(prop));
+            });
+            f.Rest();
+            Assertions.Require(f.Links.Links.Count == 0 && f.History.UndoCount == steps, "a member's link: off again, no step");
+        }
     }
 
     static void QuietLobbyReadsNothing()

@@ -72,6 +72,14 @@ internal sealed class SceneObjectParts(LightList lights, PropSpawns props, Scene
         _ => value,
     };
 
+    /// <summary>A member's link going on once its actor is here, maybe while you change the light or prop: only the link is theirs.</summary>
+    public object? Absorbed(object mine, SceneChange change) => (mine, change.From, change.To) switch
+    {
+        (SceneLightState light, SceneLightState was, SceneLightState { Link: { } link } to) when was with { Link = link } == to => light with { Link = link },
+        (ScenePropState prop, ScenePropState was, ScenePropState { Link: { } link } to) when was with { Link = link } == to => prop with { Link = link },
+        _ => null,
+    };
+
     public void Read(Dictionary<SceneKey, object> state)
     {
         var linked = links.Links;

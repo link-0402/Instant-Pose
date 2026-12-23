@@ -77,8 +77,6 @@ internal static class DarkenScenarios
         public uint? ReadFestivalStatus() => null;
         public void SetFestivals(WorldFestival[] slots) => log.Add("festivals");
         public void QueueFestivals(WorldFestival[] slots) => log.Add("festivals queued");
-        public WorldWeatherPick? ReadWeatherPick() => null;
-        public void WriteWeatherPick(WorldWeatherPick pick) => log.Add("pick");
         public EnvLayout? ReadSections() => State;
 
         public void WriteSections(in EnvLayout values, WorldParts sections)

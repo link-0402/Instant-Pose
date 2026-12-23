@@ -120,7 +120,7 @@ internal sealed class SceneLoadPanel(PoseSession session, SceneLoading loading, 
             }
         }
         // Save writes over the loaded scene from now on, unless it is an autosave's; when some of it isn't here, only once that was said.
-        if (opened is { } path && !Loader.Running)
+        if (opened is { } path && Loader.Settled)
         {
             opened = null;
             target.Set(path, Loader.Whole ? null

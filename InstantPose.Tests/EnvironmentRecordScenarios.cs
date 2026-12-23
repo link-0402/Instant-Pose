@@ -66,10 +66,6 @@ internal static class EnvironmentRecordScenarios
 
         public byte[] ReadZoneWeathers() => Zone;
 
-        public WorldWeatherPick? ReadWeatherPick() => new WorldWeatherPick(0, 0, 0);
-
-        public void WriteWeatherPick(WorldWeatherPick pick) => log.Add("pick");
-
         public EnvLayout? ReadSections() => State;
 
         public void WriteSections(in EnvLayout values, WorldParts sections)

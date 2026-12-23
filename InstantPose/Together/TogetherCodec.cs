@@ -148,12 +148,6 @@ internal static class TogetherCodec
     /// <summary>The kinds only the scene controller may send; a receiver drops them from anyone else.</summary>
     public static readonly ImmutableHashSet<string> ControllerOnly = ["env", "fog", "studio", "stage", "void", "fxlights", "snap"];
 
-    /// <summary>
-    /// The scene kinds G1b brings (<c>light</c>, <c>prop</c>, <c>camera</c>, the controller's) and G4b's <c>actor</c>: a session without a scene
-    /// sync ignores them.
-    /// </summary>
-    public static readonly ImmutableHashSet<string> Reserved = ["light", "prop", "camera", "actor", "env", "fog", "studio", "stage", "void", "fxlights", "snap", "snapreq"];
-
     /// <summary>The most chunks a snapshot is read in: 60 actors make 5. With the relay's frame limit it bounds what one snapshot holds.</summary>
     public const int MaxSnapChunks = 256;
 
@@ -570,13 +564,8 @@ internal static class TogetherCodec
             return bones;
         foreach (var bone in list.EnumerateObject())
         {
-            if (!TryBone(bone.Name, out _, out _, out _) || Floats(bone.Value, 10) is not { } f || !Sane(f[0], f[1], f[2], MaxBonePosition) ||
-                !Sane(f[7], f[8], f[9], MaxScale))
-                continue;
-            var rotation = new Quaternion(f[3], f[4], f[5], f[6]);
-            // A rotation of no length counts as none, as a pose file's does.
-            rotation = rotation.LengthSquared() < 1e-12f ? Quaternion.Identity : Quaternion.Normalize(rotation);
-            bones[bone.Name] = new MotionTransform(new Vector3(f[0], f[1], f[2]), rotation, new Vector3(f[7], f[8], f[9]));
+            if (TryBone(bone.Name, out _, out _, out _) && BoneValues(bone.Value) is var (position, rotation, scale))
+                bones[bone.Name] = new MotionTransform(position, rotation, scale);
         }
         return bones;
     }
@@ -589,14 +578,21 @@ internal static class TogetherCodec
             return bones;
         foreach (var bone in list.EnumerateObject())
         {
-            if (!TryBone(bone.Name, out _, out _, out _) || Floats(bone.Value, 10) is not { } f || !Sane(f[0], f[1], f[2], MaxBonePosition) ||
-                !Sane(f[7], f[8], f[9], MaxScale))
-                continue;
-            var rotation = new Quaternion(f[3], f[4], f[5], f[6]);
-            rotation = rotation.LengthSquared() < 1e-12f ? Quaternion.Identity : Quaternion.Normalize(rotation);
-            bones[bone.Name] = new BoneOffset(new Vector3(f[0], f[1], f[2]), rotation, new Vector3(f[7], f[8], f[9]));
+            if (TryBone(bone.Name, out _, out _, out _) && BoneValues(bone.Value) is var (position, rotation, scale))
+                bones[bone.Name] = new BoneOffset(position, rotation, scale);
         }
         return bones;
+    }
+
+    /// <summary>A pose's or offset's <c>[px,py,pz, rx,ry,rz,rw, sx,sy,sz]</c>, or null when it isn't one or is past what a bone can be.</summary>
+    private static (Vector3 Position, Quaternion Rotation, Vector3 Scale)? BoneValues(JsonElement value)
+    {
+        if (Floats(value, 10) is not { } f || !Sane(f[0], f[1], f[2], MaxBonePosition) || !Sane(f[7], f[8], f[9], MaxScale))
+            return null;
+        var rotation = new Quaternion(f[3], f[4], f[5], f[6]);
+        // A rotation of no length counts as none, as a pose file's does.
+        rotation = rotation.LengthSquared() < 1e-12f ? Quaternion.Identity : Quaternion.Normalize(rotation);
+        return (new Vector3(f[0], f[1], f[2]), rotation, new Vector3(f[7], f[8], f[9]));
     }
 
     /// <summary>A finite number under the key, or null.</summary>

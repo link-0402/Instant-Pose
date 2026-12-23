@@ -45,6 +45,12 @@ internal interface IRemoteSpawns
 /// </summary>
 internal sealed class SyncIds(IActorResolver resolver, Func<int>? yourCopy = null)
 {
+    /// <summary>
+    /// The most ids one member holds by being the first to send them: an actor at every GPose index made anew ten times over, as the id of a spawn
+    /// since deleted stays theirs until they leave. Their character and their spawns made here are theirs past it too.
+    /// </summary>
+    public const int MaxClaims = 10 * GPoseIndices.Count;
+
     /// <summary>Other members' spawns made here, or null while none are synced.</summary>
     public IRemoteSpawns? Remote { get; set; }
 
@@ -184,7 +190,7 @@ internal sealed class SyncIds(IActorResolver resolver, Func<int>? yourCopy = nul
 
     /// <summary>
     /// Whether <paramref name="member"/> may send changes of the id: theirs already, or claimed now as the first to send it. False for yours or
-    /// another member's.
+    /// another member's, and for a new one past <see cref="MaxClaims"/>.
     /// </summary>
     public bool Claim(Guid id, int member)
     {
@@ -203,6 +209,8 @@ internal sealed class SyncIds(IActorResolver resolver, Func<int>? yourCopy = nul
         }
         if (owners.TryGetValue(id, out var owner))
             return owner == member;
+        if (owners.Values.Count(holder => holder == member) >= MaxClaims)
+            return false;
         owners[id] = member;
         return true;
     }

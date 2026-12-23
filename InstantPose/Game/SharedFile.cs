@@ -24,9 +24,9 @@ internal sealed class SharedFile(string path)
     /// <summary>Reads the file again with <paramref name="load"/>, which gives what there is to say about it, when it <see cref="Changed"/>.</summary>
     public void Reread(Func<string?> load)
     {
+        Blocked = false;
         if (!Changed)
             return;
-        Blocked = false;
         try
         {
             // Opened first: a file another client is writing right now is no broken one.

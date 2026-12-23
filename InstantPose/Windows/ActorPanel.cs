@@ -446,25 +446,14 @@ internal sealed class ActorPanel
         if (ImGui.BeginChild("##status-list", new Vector2(260 * scale, 300 * scale)))
         {
             // The sheet has thousands of rows: only the ones in view are drawn.
-            var clipper = ImGui.ImGuiListClipper();
-            try
+            foreach (var i in UiHelpers.RowsInView(statusFound.Length))
             {
-                clipper.Begin(statusFound.Length, -1);
-                while (clipper.Step())
-                    for (var i = clipper.DisplayStart; i < clipper.DisplayEnd; i++)
-                    {
-                        var entry = statusFound[i];
-                        if (ImGui.Selectable($"{entry.Name} ({entry.Id})##status-{entry.Id}"))
-                        {
-                            statusProblem = session.Statuses.Add(id, entry.Id);
-                            ImGui.CloseCurrentPopup();
-                        }
-                    }
-                clipper.End();
-            }
-            finally
-            {
-                clipper.Destroy();
+                var entry = statusFound[i];
+                if (ImGui.Selectable($"{entry.Name} ({entry.Id})##status-{entry.Id}"))
+                {
+                    statusProblem = session.Statuses.Add(id, entry.Id);
+                    ImGui.CloseCurrentPopup();
+                }
             }
         }
         ImGui.EndChild();

@@ -236,7 +236,4 @@ internal sealed record WorldPlan(WorldParts Sections, EnvLayout Values, byte? We
 
     /// <summary>The water update hook: while the water is frozen.</summary>
     public bool NeedsWater => WaterFrozen || Probe;
-
-    /// <summary>The time hook (the fallback of p6-map open check 2): while the time is held and <see cref="WorldLocks.TimeByHook"/> is on; never for the probe.</summary>
-    public bool NeedsTime => Time != null && WorldLocks.TimeByHook;
 }

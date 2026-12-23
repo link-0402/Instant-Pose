@@ -58,7 +58,7 @@ internal static unsafe class DepthLightingGpuScenarios
                 // 1. NormalsOnly: flat top wall normal (+Z -> G~128) vs tilted bottom floor normal (+Y -> G>170), clean across edge
                 var normParams = DepthLightingMath.Build(
                     DepthLightingSettings.Default with { Enabled = true, DebugView = DepthLightDebugView.NormalsOnly },
-                    W, H, 0.1f, 1000f, Vector2.One, true, true, false, (view, proj));
+                    new EffectView(W, H, 0.1f, 1000f, Vector2.One, true, true, false, (view, proj)));
                 var baseFrame = new PostFxFrameData
                 {
                     Width = W, Height = H, NearPlane = 0.1f, FarPlane = 1000f,
@@ -83,7 +83,7 @@ internal static unsafe class DepthLightingGpuScenarios
                         Enabled = true, RimEnabled = true, RimIntensity = 2.5f, RimPower = 2.2f,
                         RimAngleDegrees = 90f, RimColor = new Vector3(1f, 1f, 1f), DebugView = DepthLightDebugView.RimOnly,
                     },
-                    W, H, 0.1f, 1000f, Vector2.One, true, true, false, (view, proj));
+                    new EffectView(W, H, 0.1f, 1000f, Vector2.One, true, true, false, (view, proj)));
                 Assertions.Check(pipeline.Render(context, colorTex, depthTex, baseFrame with { DepthLighting = rimParams }),
                     "DepthLighting WARP RimOnly renders");
                 var outRim = ReadBack(context, colorTex, staging, W, H);
@@ -818,7 +818,7 @@ internal static unsafe class DepthLightingGpuScenarios
                 RimPower = 2.5f, RimAngleDegrees = 90f, RimColor = Vector3.One,
                 DebugView = DepthLightDebugView.RimOnly,
             };
-            var built = DepthLightingMath.Build(rimSettings, W, H, 0.1f, 1000f, dlScale, true, true, false, (view, proj));
+            var built = DepthLightingMath.Build(rimSettings, new EffectView(W, H, 0.1f, 1000f, dlScale, true, true, false, (view, proj)));
             var frame = new PostFxFrameData
             {
                 Width = W, Height = H, NearPlane = 0.1f, FarPlane = 1000f, DepthScale = dlScale,
@@ -892,7 +892,7 @@ internal static unsafe class DepthLightingGpuScenarios
 
         public ShaderLightsFrameParams Lights(params ShaderLightItem[] lights) => ShaderLightsMath.Build(
             ShaderLightsSettings.Default with { Enabled = true, Lights = [.. lights] },
-            (uint)W, (uint)H, 0.1f, 1000f, Vector2.One, Vector2.One, true, true, true, false, (Matrix4x4.Identity, proj));
+            new EffectView((uint)W, (uint)H, 0.1f, 1000f, Vector2.One, true, true, false, (Matrix4x4.Identity, proj)), Vector2.One, true);
 
         public void Dispose()
         {
@@ -933,10 +933,10 @@ internal static unsafe class DepthLightingGpuScenarios
                 HasDepth = true, ReversedZ = true, View = v, Projection = pr, Bypass = bypass,
                 CaptureGBuffer = captures.GBufferNormalSrv != 0,
                 AmbientOcclusionActive = true,
-                AmbientOcclusion = DepthLightingMath.BuildAo(s with { Enabled = true }, (uint)W, (uint)H, 0.1f, 1000f, sc, true, true, false, (v, pr)),
+                AmbientOcclusion = DepthLightingMath.BuildAo(s with { Enabled = true }, new EffectView((uint)W, (uint)H, 0.1f, 1000f, sc, true, true, false, (v, pr))),
                 HeightFogActive = fog,
                 HeightFog = HeightFogMath.Build(HeightFogSettings.Default with { Enabled = true, Density = 0.5f, StartDistance = 0f, NoiseAmount = 0f },
-                    0.1f, 1000f, sc, true, true, false, (v, proj), 0f),
+                    new EffectView((uint)W, (uint)H, 0.1f, 1000f, sc, true, true, false, (v, proj)), 0f),
                 ShaderLightsActive = lights != null,
                 ShaderLights = lights ?? default,
             };

@@ -46,7 +46,7 @@ internal static class ShaderLightsScenarios
         Assertions.Check(dirty.Lights[0].SpotOuterDeg > dirty.Lights[0].SpotInnerDeg, "Spot outer angle stays > inner angle");
         Assertions.Check(MathF.Abs(dirty.Lights[0].Intensity - 3.0f) < 1e-4f, "NaN light intensity resets to fallback");
 
-        var built = ShaderLightsMath.Build(dirty, 1920, 1080, 0.1f, 1000f, Vector2.One, Vector2.One, true, true, true, false, null);
+        var built = ShaderLightsMath.Build(dirty, new EffectView(1920, 1080, 0.1f, 1000f, Vector2.One, true, true, false, null), Vector2.One, true);
         Assertions.Check(built.LightCount == 24, "ShaderLightsMath packs up to 24 enabled lights");
 
         var ssgi = new SsgiSettings { Intensity = 99f, Directions = 50, Steps = 1, DebugView = (SsgiDebugView)7 }.Sanitize();

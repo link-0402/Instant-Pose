@@ -45,6 +45,7 @@ internal static partial class SceneLoadScenarios
         Scenarios.Run(FolderRemap);
         Scenarios.Run(LightSetupsRestored);
         Scenarios.Run(SlappyLinks);
+        Scenarios.Run(SlappyNotPutBack);
         RunRoundTrips();
     }
 
@@ -1114,7 +1115,8 @@ internal static partial class SceneLoadScenarios
             Glamourer = new Looks(Calls);
             Spawns = new ActorSpawns(Spawner, new Collections(Calls), Glamourer, new Profiles(Calls), new SpawnAssignments(null));
             // As the session wires it: a look's redraw drops the Glamourer state put on our spawn.
-            Game.LookRedraws = actor => Spawns.DropLook(actor.ObjectIndex, actor.Address);
+            var whole = new LookEdit(AppearanceScenarios.Look(), AppearanceScenarios.Look(), LookFields.All);
+            Game.LookRedraws = actor => Spawns.DropLook(actor.ObjectIndex, actor.Address, whole);
             Loader = new SceneLoader(Game, Spawns);
             Game.Sizes[Path.Combine(Folder, "one.mcdf")] = 4096;
         }
@@ -1495,10 +1497,18 @@ internal static partial class SceneLoadScenarios
 
         public void StopSlappy() => SlappyStops++;
 
-        public void RestoreSlappy(SceneSlappy slappy, IReadOnlyDictionary<Guid, ActorId> live)
+        /// <summary>Why Slappy takes nothing, and where what it took stands.</summary>
+        public string? SlappyRefused;
+
+        public bool SlappyRestoring { get; set; }
+
+        public bool SlappyLost { get; set; }
+
+        public string? RestoreSlappy(SceneSlappy slappy, IReadOnlyDictionary<Guid, ActorId> live)
         {
             calls.Add("slappy");
             Slappy = (slappy, new Dictionary<Guid, ActorId>(live));
+            return SlappyRefused;
         }
 
         public (int? Prop, string? Problem) AddProp(PropRecord prop)

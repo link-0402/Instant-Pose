@@ -137,7 +137,7 @@ internal static class PlaceOnBodyScenarios
             ("j_kao", false, "Head"), ("j_f_hana", false, "Head"), ("j_kami_a", false, "Head"), ("j_mimi_l", false, "Head"), ("j_kubi", true, "Neck"),
             ("j_sebo_c", false, "Chest"), ("j_sebo_b", false, "Chest"), ("j_mune_l", false, "Chest"), ("j_mune_r", true, "Chest"),
             ("j_sebo_c", true, "Back"), ("j_sebo_a", false, "Stomach"), ("j_sebo_a", true, "Back"), ("j_kosi", false, "Hips"), ("j_kosi", true, "Hips"),
-            ("j_sippo_a", false, "Tail"),
+            ("j_sippo_a", false, "Tail"), ("n_sippo_a", false, "Tail"),
             ("j_sako_l", false, "Left shoulder"), ("n_hkata_r", false, "Right shoulder"),
             ("j_ude_a_l", false, "Left upper arm"), ("j_ude_a_r", false, "Right upper arm"),
             ("j_ude_b_l", false, "Left forearm"), ("n_hte_r", false, "Right forearm"),

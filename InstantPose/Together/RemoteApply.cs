@@ -95,6 +95,20 @@ internal sealed class RemoteApply(IRemoteApplyTarget target, SyncIds ids, Change
     /// </summary>
     public static long RetryWait(int refusals) => Math.Min(30_000, 1000L << Math.Clamp(refusals - Attempts, 0, 5));
 
+    /// <summary>
+    /// The most bones kept for one actor over all its slots, as <see cref="GroupPoses.MaxBones"/> has it for a person: a whole actor has some
+    /// hundreds (a modded body 172), and nothing else bounds how many names a member can send over many payloads.
+    /// </summary>
+    public const int MaxBones = 4096;
+
+    /// <summary>The bones put over those held: a held one is always changed, a new one past <see cref="MaxBones"/> left out.</summary>
+    public static void Merge<T>(Dictionary<string, T> held, IReadOnlyDictionary<string, T> bones)
+    {
+        foreach (var (key, value) in bones)
+            if (held.Count < MaxBones || held.ContainsKey(key))
+                held[key] = value;
+    }
+
     private readonly Func<long> clock = clockMilliseconds ?? (() => Environment.TickCount64);
 
     private readonly Dictionary<Guid, Dictionary<string, MotionTransform>> poses = [];
@@ -136,17 +150,14 @@ internal sealed class RemoteApply(IRemoteApplyTarget target, SyncIds ids, Change
         {
             if (!parts.TryGetValue(pose.Actor, out var held))
                 parts[pose.Actor] = held = new Dictionary<string, MotionTransform>(StringComparer.Ordinal);
-            foreach (var (key, value) in pose.Bones)
-                held[key] = value;
+            Merge(held, pose.Bones);
             return;
         }
         if (!poses.TryGetValue(pose.Actor, out var bones))
             poses[pose.Actor] = bones = new Dictionary<string, MotionTransform>(StringComparer.Ordinal);
         if (parts.Remove(pose.Actor, out var earlier))
-            foreach (var (key, value) in earlier)
-                bones[key] = value;
-        foreach (var (key, value) in pose.Bones)
-            bones[key] = value;
+            Merge(bones, earlier);
+        Merge(bones, pose.Bones);
         Newer(pose.Actor, false);
     }
 
@@ -235,13 +246,11 @@ internal sealed class RemoteApply(IRemoteApplyTarget target, SyncIds ids, Change
     {
         if (!keptPoses.TryGetValue(id, out var kept))
             keptPoses[id] = kept = new Dictionary<string, MotionTransform>(StringComparer.Ordinal);
+        Merge(kept, bones);
         HashSet<SkeletonSlot>? first = null, later = null;
-        foreach (var (key, value) in bones)
-        {
-            kept[key] = value;
+        foreach (var key in bones.Keys)
             if (TogetherCodec.TryBone(key, out var slot, out var partial, out _))
                 (partial == 0 ? first ??= [] : later ??= []).Add(slot);
-        }
         if (first == null)
             return;
         foreach (var key in kept.Keys.ToArray())
@@ -263,7 +272,8 @@ internal sealed class RemoteApply(IRemoteApplyTarget target, SyncIds ids, Change
                 if (!poses.TryGetValue(id, out var bones))
                     poses[id] = bones = new Dictionary<string, MotionTransform>(StringComparer.Ordinal);
                 foreach (var (key, value) in kept)
-                    bones.TryAdd(key, value);
+                    if (bones.Count < MaxBones)
+                        bones.TryAdd(key, value);
             }
             if (keptModels.TryGetValue(id, out var model) && Moved(id, true, objectIndex))
                 models.TryAdd(id, model);

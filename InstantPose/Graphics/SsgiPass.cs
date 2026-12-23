@@ -1,4 +1,3 @@
-using System.Runtime.InteropServices;
 using InstantPose.Game;
 
 namespace InstantPose.Graphics;
@@ -9,9 +8,8 @@ namespace InstantPose.Graphics;
 /// </summary>
 internal sealed unsafe class SsgiPass : IPostFxPass
 {
-    private nint device;
+    private readonly PassObjects gpu = new(SsgiShaderSource.Hlsl, "InstantPoseSsgi.hlsl");
     private bool disposed;
-    private bool compiled;
     private nint psTrace;
     private nint psBlurH;
     private nint psBlurV;
@@ -20,9 +18,9 @@ internal sealed unsafe class SsgiPass : IPostFxPass
 
     private uint targetWidth;
     private uint targetHeight;
-    private nint giTex, giRtv, giSrv;
-    private nint blurTempTex, blurTempRtv, blurTempSrv;
-    private nint giBlurTex, giBlurRtv, giBlurSrv;
+    private RenderTarget gi;
+    private RenderTarget blurTemp;
+    private RenderTarget giBlur;
 
     public string Id => "ssgi";
     public int Order => 150;
@@ -82,7 +80,7 @@ internal sealed unsafe class SsgiPass : IPostFxPass
 
         // Pass 1: Half-res SSGI horizon trace
         D3D11Interop.ContextRSSetViewports(context, 1, &halfVp);
-        var rt = giRtv;
+        var rt = gi.Rtv;
         D3D11Interop.ContextOMSetRenderTargets(context, 1, &rt, 0);
         srvs[0] = ctx.InputSrv;
         srvs[1] = ctx.DepthSrv;
@@ -96,9 +94,9 @@ internal sealed unsafe class SsgiPass : IPostFxPass
         // Pass 2a: Bilateral H
         D3D11Interop.ContextOMSetRenderTargets(context, 0, null, 0);
         D3D11Interop.ContextPSSetShaderResources(context, 0, 5, nullSrvs);
-        rt = blurTempRtv;
+        rt = blurTemp.Rtv;
         D3D11Interop.ContextOMSetRenderTargets(context, 1, &rt, 0);
-        srvs[4] = giSrv;
+        srvs[4] = gi.Srv;
         D3D11Interop.ContextPSSetShaderResources(context, 0, 5, srvs);
         D3D11Interop.ContextPSSetShader(context, psBlurH, null, 0);
         D3D11Interop.ContextDraw(context, 3, 0);
@@ -106,9 +104,9 @@ internal sealed unsafe class SsgiPass : IPostFxPass
         // Pass 2b: Bilateral V
         D3D11Interop.ContextOMSetRenderTargets(context, 0, null, 0);
         D3D11Interop.ContextPSSetShaderResources(context, 0, 5, nullSrvs);
-        rt = giBlurRtv;
+        rt = giBlur.Rtv;
         D3D11Interop.ContextOMSetRenderTargets(context, 1, &rt, 0);
-        srvs[4] = blurTempSrv;
+        srvs[4] = blurTemp.Srv;
         D3D11Interop.ContextPSSetShaderResources(context, 0, 5, srvs);
         D3D11Interop.ContextPSSetShader(context, psBlurV, null, 0);
         D3D11Interop.ContextDraw(context, 3, 0);
@@ -119,7 +117,7 @@ internal sealed unsafe class SsgiPass : IPostFxPass
         D3D11Interop.ContextRSSetViewports(context, 1, &fullVp);
         rt = ctx.OutputRtv;
         D3D11Interop.ContextOMSetRenderTargets(context, 1, &rt, 0);
-        srvs[4] = giBlurSrv;
+        srvs[4] = giBlur.Srv;
         D3D11Interop.ContextPSSetShaderResources(context, 0, 5, srvs);
         D3D11Interop.ContextPSSetShader(context, psCombine, null, 0);
         D3D11Interop.ContextDraw(context, 3, 0);
@@ -130,15 +128,9 @@ internal sealed unsafe class SsgiPass : IPostFxPass
 
     public void ReleaseTargets()
     {
-        D3D11Interop.SafeRelease(ref giSrv);
-        D3D11Interop.SafeRelease(ref giRtv);
-        D3D11Interop.SafeRelease(ref giTex);
-        D3D11Interop.SafeRelease(ref blurTempSrv);
-        D3D11Interop.SafeRelease(ref blurTempRtv);
-        D3D11Interop.SafeRelease(ref blurTempTex);
-        D3D11Interop.SafeRelease(ref giBlurSrv);
-        D3D11Interop.SafeRelease(ref giBlurRtv);
-        D3D11Interop.SafeRelease(ref giBlurTex);
+        gi.Release();
+        blurTemp.Release();
+        giBlur.Release();
         targetWidth = 0;
         targetHeight = 0;
     }
@@ -149,104 +141,41 @@ internal sealed unsafe class SsgiPass : IPostFxPass
             return;
         disposed = true;
         ReleaseTargets();
-        D3D11Interop.SafeRelease(ref psTrace);
-        D3D11Interop.SafeRelease(ref psBlurH);
-        D3D11Interop.SafeRelease(ref psBlurV);
-        D3D11Interop.SafeRelease(ref psCombine);
-        D3D11Interop.SafeRelease(ref cbuffer);
-        D3D11Interop.SafeRelease(ref device);
-        compiled = false;
+        gpu.Dispose();
     }
 
     private bool EnsureCompiled(in PostFxExecContext ctx)
     {
-        if (compiled)
-            return true;
-        if (device == 0)
+        if (gpu.Start(ctx.Device))
         {
-            D3D11Interop.AddRef(ctx.Device);
-            device = ctx.Device;
+            psTrace = gpu.PixelShader("PS_SsgiTrace");
+            psBlurH = gpu.PixelShader("PS_SsgiBlurH");
+            psBlurV = gpu.PixelShader("PS_SsgiBlurV");
+            psCombine = gpu.PixelShader("PS_SsgiCombine");
+            cbuffer = gpu.ConstantBuffer<SsgiFrameParams>("Ssgi cb");
+            Problem = gpu.Finish();
         }
-
-        Problem = null;
-        if (!ctx.CompilePixelShader(SsgiShaderSource.Hlsl, "InstantPoseSsgi.hlsl", "PS_SsgiTrace", out psTrace, out var err) ||
-            !ctx.CompilePixelShader(SsgiShaderSource.Hlsl, "InstantPoseSsgi.hlsl", "PS_SsgiBlurH", out psBlurH, out err) ||
-            !ctx.CompilePixelShader(SsgiShaderSource.Hlsl, "InstantPoseSsgi.hlsl", "PS_SsgiBlurV", out psBlurV, out err) ||
-            !ctx.CompilePixelShader(SsgiShaderSource.Hlsl, "InstantPoseSsgi.hlsl", "PS_SsgiCombine", out psCombine, out err))
-        {
-            Problem = err;
-            return false;
-        }
-
-        var cbDesc = new D3D11Interop.D3D11BufferDesc
-        {
-            ByteWidth = (uint)sizeof(SsgiFrameParams),
-            Usage = D3D11Interop.D3D11UsageDefault,
-            BindFlags = D3D11Interop.D3D11BindConstantBuffer,
-        };
-        var hr = D3D11Interop.DeviceCreateBuffer(device, cbDesc, null, out cbuffer);
-        if (hr < 0)
-        {
-            Problem = $"CreateBuffer (Ssgi cb) failed: 0x{hr:X8}";
-            return false;
-        }
-
-        compiled = true;
-        return true;
+        return gpu.Ready;
     }
 
     private bool EnsureTargets(uint width, uint height)
     {
-        if (targetWidth == width && targetHeight == height && giBlurSrv != 0)
+        if (targetWidth == width && targetHeight == height && giBlur.Srv != 0)
             return true;
 
         ReleaseTargets();
         var hw = Math.Max(1u, width / 2u);
         var hh = Math.Max(1u, height / 2u);
-        if (!CreateHalfTarget(hw, hh, out giTex, out giRtv, out giSrv) ||
-            !CreateHalfTarget(hw, hh, out blurTempTex, out blurTempRtv, out blurTempSrv) ||
-            !CreateHalfTarget(hw, hh, out giBlurTex, out giBlurRtv, out giBlurSrv))
+        string? Make(ref RenderTarget target) => target.Create(gpu.Device, hw, hh, D3D11Interop.DxgiFormatR16G16B16A16Float, "SSGI RGBA16F");
+        if ((Make(ref gi) ?? Make(ref blurTemp) ?? Make(ref giBlur)) is { } problem)
         {
             ReleaseTargets();
+            Problem = problem;
             return false;
         }
 
         targetWidth = width;
         targetHeight = height;
-        return true;
-    }
-
-    private bool CreateHalfTarget(uint width, uint height, out nint tex, out nint rtv, out nint srv)
-    {
-        tex = 0; rtv = 0; srv = 0;
-        var desc = new D3D11Interop.D3D11Texture2DDesc
-        {
-            Width = width, Height = height, MipLevels = 1, ArraySize = 1,
-            Format = D3D11Interop.DxgiFormatR16G16B16A16Float,
-            SampleDesc = new D3D11Interop.DxgiSampleDesc { Count = 1, Quality = 0 },
-            Usage = D3D11Interop.D3D11UsageDefault,
-            BindFlags = D3D11Interop.D3D11BindRenderTarget | D3D11Interop.D3D11BindShaderResource,
-        };
-        var hr = D3D11Interop.DeviceCreateTexture2D(device, desc, null, out tex);
-        if (hr < 0) { Problem = $"CreateTexture2D (SSGI RGBA16F) failed: 0x{hr:X8}"; return false; }
-
-        var rtvDesc = new D3D11Interop.D3D11RenderTargetViewDesc
-        {
-            Format = D3D11Interop.DxgiFormatR16G16B16A16Float,
-            ViewDimension = D3D11Interop.D3D11RtvDimensionTexture2D,
-        };
-        hr = D3D11Interop.DeviceCreateRenderTargetView(device, tex, &rtvDesc, out rtv);
-        if (hr < 0) { Problem = $"CreateRTV (SSGI RGBA16F) failed: 0x{hr:X8}"; return false; }
-
-        var srvDesc = new D3D11Interop.D3D11ShaderResourceViewDesc
-        {
-            Format = D3D11Interop.DxgiFormatR16G16B16A16Float,
-            ViewDimension = D3D11Interop.D3D11SrvDimensionTexture2D,
-            MostDetailedMip = 0, MipLevels = 1,
-        };
-        hr = D3D11Interop.DeviceCreateShaderResourceView(device, tex, &srvDesc, out srv);
-        if (hr < 0) { Problem = $"CreateSRV (SSGI RGBA16F) failed: 0x{hr:X8}"; return false; }
-
         return true;
     }
 }

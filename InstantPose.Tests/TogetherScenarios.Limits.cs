@@ -2,6 +2,7 @@ using System.Numerics;
 using System.Text;
 using System.Text.Json.Nodes;
 using InstantPose.Game;
+using InstantPose.Posing;
 using InstantPose.Tests.Support;
 using InstantPose.Together;
 
@@ -11,7 +12,7 @@ namespace InstantPose.Tests;
 /// What the scene sync takes from a member who sends too much or what no game holds: snapshot chunks nobody asked for or of ever new snapshots,
 /// lights without end (each naming you as its owner, deleted and brought back, or in a snapshot), deletes of what was never there, and a stage or
 /// studio place past a float's range, whose state can't be written back; payloads, records and snapshots that are JSON yet can't be read or
-/// handed on; and seqs in a snapshot past any the relay gave.
+/// handed on; seqs in a snapshot past any the relay gave; and bones and ids without end.
 /// </summary>
 internal static partial class TogetherScenarios
 {
@@ -47,6 +48,140 @@ internal static partial class TogetherScenarios
         newcomer.Receive(Part(two, 0), SnapSeq, [1, 2]);
         newcomer.Receive(Part(two, 1), SnapSeq, [1, 2]);
         Assertions.Check(newcomer.Snapshots == 1, "and a second answer after it isn't");
+    }
+
+    static Dictionary<string, MotionTransform> Bones(int from, int count, float x, SkeletonSlot slot = SkeletonSlot.Body, int partial = 0) =>
+        Enumerable.Range(from, count).ToDictionary(i => TogetherCodec.BoneKey(slot, partial, $"j_{i}"), _ => MotionTransform.Identity with { Position = new Vector3(x, 0, 0) });
+
+    /// <summary>Another member's actor takes <see cref="RemoteApply.MaxBones"/> bones: waiting, in a split's parts and kept; a whole actor is far below it.</summary>
+    static void BonesBounded()
+    {
+        const int Most = RemoteApply.MaxBones, Over = Most + 1000;
+        (RemoteApply Apply, Recorder Target, Guid Id) Fresh()
+        {
+            var ids = new SyncIds(new Resolver { Map = { [("Bea", 40)] = Other } });
+            ids.Start("Ada", 40);
+            ids.AddMember(2, "Bea", 40);
+            var recorder = new Recorder();
+            return (new RemoteApply(recorder, ids), recorder, SyncIds.CharacterId("Bea", 40));
+        }
+
+        // More than a real actor has: a body in four partials and four more skeletons, each part full as the feed sends them.
+        var (apply, target, id) = Fresh();
+        var whole = new Dictionary<string, MotionTransform>();
+        for (var part = 0; part < 4; part++)
+            foreach (var (key, value) in Bones(1000 * part, 300, 1, partial: part))
+                whole[key] = value;
+        foreach (var slot in new[] { SkeletonSlot.MainHand, SkeletonSlot.OffHand, SkeletonSlot.Prop, SkeletonSlot.Ornament })
+            foreach (var (key, value) in Bones(0, 100, 1, slot))
+                whole[key] = value;
+        var chunks = whole.Chunk(ChangeFeed.MaxBones).ToArray();
+        for (var i = 0; i < chunks.Length; i++)
+            apply.Enqueue(new PosePayload(id, i == 0, chunks[i].ToDictionary(), i == chunks.Length - 1, i < chunks.Length - 1));
+        apply.Tick();
+        apply.Reapply(id);
+        apply.Tick();
+        Assertions.Check(target.Poses.Count == 2 && target.Poses.All(pose => SceneRecords.BoneCount(pose.Pose) == whole.Count) && whole.Count == 1600,
+            $"a whole actor of 1,600 bones lands whole, and again from what is kept ({string.Join(", ", target.Poses.Select(pose => SceneRecords.BoneCount(pose.Pose)))})");
+
+        // Waiting for the actor, in one payload after another.
+        (apply, target, id) = Fresh();
+        target.Result = ApplyResult.Deferred;
+        for (var from = 0; from < Over; from += 100)
+            apply.Enqueue(new PosePayload(id, false, Bones(from, 100, 1), false));
+        apply.Enqueue(new PosePayload(id, false, Bones(0, 1, 2), false));
+        target.Result = ApplyResult.Applied;
+        apply.Tick();
+        Assertions.Check(target.Poses.Single().Pose.Bones is { Count: Most } waited && waited["j_0"].Position.X == 2 && waited.ContainsKey($"j_{Most - 1}"),
+            $"bones without end while they wait: the first {Most} kept, one of them still changed ({target.Poses.Single().Pose.Bones.Count})");
+
+        // Applied each time, with ever new names, then put on again from what is kept.
+        for (var from = Over; from < Over + 500; from += 100)
+        {
+            apply.Enqueue(new PosePayload(id, false, Bones(from, 100, 3), false));
+            apply.Tick();
+        }
+        apply.Enqueue(new PosePayload(id, false, Bones(1, 1, 4), false));
+        apply.Tick();
+        apply.Reapply(id);
+        apply.Tick();
+        var again = target.Poses[^1].Pose.Bones;
+        Assertions.Check(again.Count == Most && again["j_0"].Position.X == 2 && again["j_1"].Position.X == 4 && again["j_2"].Position.X == 1 && apply.Failed == 0,
+            $"new names applied one after another: what is kept stays as it was, a later change of it lands and is kept ({again.Count})");
+
+        // The parts of a split that takes no end.
+        (apply, target, id) = Fresh();
+        for (var from = 0; from < Over; from += 100)
+            apply.Enqueue(new PosePayload(id, from == 0, Bones(from, 100, 1), false, true));
+        apply.Enqueue(new PosePayload(id, false, Bones(0, 1, 2), true));
+        apply.Tick();
+        Assertions.Check(target.Poses.Single().Pose.Bones is { Count: Most } split && split["j_0"].Position.X == 2,
+            $"a split's parts without end: the first {Most}, its last part still taken ({target.Poses.Single().Pose.Bones.Count})");
+        apply.Enqueue(new PosePayload(id, true, Bones(0, 50, 5), true));
+        apply.Tick();
+        Assertions.Check(target.Poses[^1].Pose.Bones["j_49"].Position.X == 5 && apply.Pending == 0, "and the next pose lands as ever");
+    }
+
+    /// <summary>The same for the edits of an actor that animates.</summary>
+    static void OffsetsBounded()
+    {
+        const int Most = RemoteApply.MaxBones;
+        var ids = new SyncIds(new Resolver { Map = { [("Bea", 40)] = Other } });
+        ids.Start("Ada", 40);
+        ids.AddMember(2, "Bea", 40);
+        var id = SyncIds.CharacterId("Bea", 40);
+        var target = new AnimTarget();
+        var anims = new RemoteAnims(target, ids, new RemoteApply(new Recorder(), ids), () => 0);
+        Dictionary<string, BoneOffset> Nods(int from, int count) =>
+            Enumerable.Range(from, count).ToDictionary(i => TogetherCodec.BoneKey(SkeletonSlot.Body, 0, $"j_{i}"), _ => Nod);
+        anims.Enqueue(new AnimPayload(id, 1, Dance, 0, 1, false, 1, 0, 0, 0), 5_000_000);
+        for (var from = 0; from < Most + 1000; from += 100)
+            anims.Enqueue(new OffsetsPayload(id, Nods(from, 100), false));
+        var turned = Nod with { Position = new Vector3(0.5f, 0, 0) };
+        anims.Enqueue(new OffsetsPayload(id, new Dictionary<string, BoneOffset> { [TogetherCodec.BoneKey(SkeletonSlot.Body, 0, "j_0")] = turned }, true));
+        for (var i = 0; i < 3; i++)
+            anims.Tick(5000);
+        Assertions.Check(target.Offsets.GetValueOrDefault(Other) is { Count: Most } set && set[TogetherCodec.BoneKey(SkeletonSlot.Body, 0, "j_0")] == turned,
+            $"edits without end: the first {Most} go on, one of them still changed ({target.Offsets.GetValueOrDefault(Other)?.Count})");
+        anims.Enqueue(new OffsetsPayload(id, Nods(9000, 3), true));
+        for (var i = 0; i < 3; i++)
+            anims.Tick(5000);
+        Assertions.Check(target.Offsets[Other].Count == 3, "and the next whole set takes their place");
+    }
+
+    /// <summary>One spawn of a member's made here.</summary>
+    sealed class OneSpawn(Guid spawn, int maker) : IRemoteSpawns
+    {
+        public int? Resolve(Guid id) => null;
+
+        public int? Creator(Guid id) => id == spawn ? maker : null;
+
+        public Guid? Maker(Guid id) => null;
+
+        public Guid? IdAt(int objectIndex) => null;
+    }
+
+    static void ClaimsBounded()
+    {
+        var ids = new SyncIds(new Resolver());
+        ids.Start("Ada", 40);
+        ids.AddMember(2, "Bea", 40);
+        ids.AddMember(3, "Cid", 40);
+        var bea = SyncIds.CharacterId("Bea", 40);
+        var sent = Enumerable.Range(0, SyncIds.MaxClaims + 500).Select(_ => Guid.NewGuid()).ToArray();
+        var taken = sent.Where(id => ids.Claim(id, 2)).ToArray();
+        // Bea's character counts as one of them.
+        Assertions.Check(taken.Length == SyncIds.MaxClaims - 1 && taken.SequenceEqual(sent[..taken.Length]) && taken.Length > 5 * GPoseIndices.Count,
+            $"ids without end from a member: the first {SyncIds.MaxClaims - 1} are hers, over five times what GPose has actors ({taken.Length})");
+        Assertions.Check(ids.Owner(sent[^1]) == null && taken.All(id => ids.Claim(id, 2) && ids.Owner(id) == 2) && ids.Claim(bea, 2),
+            "past it a new id is no one's; hers stay hers, her character's too");
+        Assertions.Check(ids.Claim(sent[^1], 3) && ids.Owner(sent[^1]) == 3, "another member has room of their own");
+        var spawn = Guid.NewGuid();
+        ids.Remote = new OneSpawn(spawn, 2);
+        Assertions.Check(ids.Claim(spawn, 2) && !ids.Claim(spawn, 3), "a spawn of hers made here is hers past it too");
+        ids.RemoveMember(2);
+        ids.AddMember(4, "Bea", 40);
+        Assertions.Check(ids.Claim(Guid.NewGuid(), 4), "left and back, she has room again");
     }
 
     static void SceneTheirsBounded()

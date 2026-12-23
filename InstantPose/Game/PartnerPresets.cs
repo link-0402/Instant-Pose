@@ -66,17 +66,14 @@ internal static class PartnerNames
 }
 
 /// <summary>
-/// The partner presets, after Instant Edit's <c>PartnerPresetStore</c>: their own file in the plugin's config folder, written atomically on
-/// every saved change (<see cref="PoseFiles.Save"/>), never in <c>Configuration</c>, whose saves a Bridge test holds back. The presets are
+/// The partner presets, after Instant Edit's <c>PartnerPresetStore</c>: their own file, kept as <see cref="PresetFile{T}"/> says. The presets are
 /// written in Instant Edit's shape (<c>Id</c>, <c>Name</c>, <c>Collection</c>, <c>Design</c>, <c>Profile</c>, each link <c>Id</c> and
-/// <c>Name</c>); the assignments a spawn made are kept in <see cref="SpawnAssignments"/>, not here. A change made without
-/// <c>persist</c> (the Bridge tool's) goes to a copy that holds until <see cref="DropUnsaved"/> or the next saved change, as the importer
-/// presets do (<c>ImportPreview.ChangePresets</c>); a saved change never takes a preset only that copy has. A file that didn't read whole
-/// is copied to the first free backup name before anything is written over it, and nothing is written until a copy succeeds
-/// (<see cref="Problem"/>). Instant Edit's own presets file can be imported (<see cref="Import"/>), read only. Without a folder they are kept
-/// in memory only. Framework thread only.
+/// <c>Name</c>); the assignments a spawn made are kept in <see cref="SpawnAssignments"/>, not here. A saved change never takes a preset only a
+/// test's unsaved copy has. Instant Edit's own presets file can be imported (<see cref="Import"/>), read only.
 /// </summary>
-internal sealed class PartnerPresetStore
+/// <param name="folder">The plugin's config folder; null keeps the presets in memory only.</param>
+/// <param name="warn">Gets a file that couldn't be read whole (kept as a backup) or written.</param>
+internal sealed class PartnerPresetStore(string? folder, Action<string>? warn = null) : PresetFile<PartnerPreset>(folder, FileName, "presets", warn)
 {
     public const string FileName = "PartnerPresets.json";
 
@@ -89,90 +86,28 @@ internal sealed class PartnerPresetStore
 
     private sealed record WrittenFile(int Version, List<PartnerPreset> Presets);
 
-    private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
-
-    private readonly string? path;
-    private readonly SharedFile? shared;
-    private readonly Action<string>? warn;
-    private List<PartnerPreset> saved = [];
-    private List<PartnerPreset>? unsaved;
-    // The file didn't read whole and isn't backed up yet: nothing is written over it until it is.
-    private bool backupOwed;
-
-    /// <param name="folder">The plugin's config folder; null keeps the presets in memory only.</param>
-    /// <param name="warn">Gets a file that couldn't be read whole (kept as a backup) or written.</param>
-    public PartnerPresetStore(string? folder, Action<string>? warn = null)
+    protected override (List<PartnerPreset> Read, int Skipped) Parse(byte[] file)
     {
-        this.warn = warn;
-        if (folder == null)
-            return;
-        path = Path.Combine(folder, FileName);
-        shared = new SharedFile(path);
-        Load();
-    }
-
-    /// <summary><see cref="Load"/> again, and what it had to say.</summary>
-    private string? Reload()
-    {
-        Problem = null;
-        Load();
-        return Problem;
-    }
-
-    /// <summary>Reads the saved presets from the file; one that can't be read leaves them as they were.</summary>
-    private void Load()
-    {
-        var before = saved;
-        saved = [];
-        try
+        var (all, skipped) = ReadFile(file);
+        var read = new List<PartnerPreset>();
+        foreach (var preset in all)
         {
-            shared!.Seen();
-            if (!File.Exists(path))
-                return;
-            var (read, skipped) = ReadFile(path);
-            foreach (var preset in read)
-            {
-                if (saved.All(item => item.Id != preset.Id) && PartnerNames.Problem(preset.Name, saved, preset.Id, null) == null)
-                    saved.Add(preset);
-                else
-                    skipped++;
-            }
-            if (skipped > 0)
-                Unread($"Some presets couldn't be read and were skipped ({skipped})");
+            if (read.All(item => item.Id != preset.Id) && PartnerNames.Problem(preset.Name, read, preset.Id, null) == null)
+                read.Add(preset);
+            else
+                skipped++;
         }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException or NotSupportedException)
-        {
-            saved = before;
-            Unread($"The presets couldn't be read ({e.Message})");
-        }
+        return (read, skipped);
     }
 
-    /// <summary>
-    /// For the panel: the file that didn't read whole and where its copy is, until the next save writes it; or why the presets aren't being
-    /// saved to the file. Null when all is well.
-    /// </summary>
-    public string? Problem { get; private set; }
+    protected override byte[] Bytes(List<PartnerPreset> presets) => JsonSerializer.SerializeToUtf8Bytes(new WrittenFile(1, presets), Indented);
 
     /// <summary>Instant Edit's presets file, beside this plugin's config folder; null without a folder.</summary>
     public string? InstantEditPath =>
-        path == null ? null : Path.Combine(Path.GetDirectoryName(Path.GetDirectoryName(path)!)!, InstantEditFolder, InstantEditFile);
-
-    /// <summary>A file that didn't read whole: backed up now, or else nothing is written over it until a backup succeeds.</summary>
-    private void Unread(string why)
-    {
-        backupOwed = true;
-        if (Backup() is not { } copy)
-            Problem = $"{why}, and the file couldn't be backed up, so changes won't be saved this session.";
-        else
-            Problem = copy == path ? $"{why}; the file has since been deleted." : $"{why}; it was backed up as {Path.GetFileName(copy)}.";
-        warn?.Invoke(Problem);
-    }
+        FilePath == null ? null : Path.Combine(Path.GetDirectoryName(Path.GetDirectoryName(FilePath)!)!, InstantEditFolder, InstantEditFile);
 
     /// <summary>The presets in the order they were first saved: the saved ones, or the Bridge tool's changes to them until <see cref="DropUnsaved"/>.</summary>
-    public IReadOnlyList<PartnerPreset> Presets => unsaved ?? saved;
-
-    /// <summary>Whether the presets shown are the Bridge tool's unsaved copy.</summary>
-    public bool Unsaved => unsaved != null;
+    public IReadOnlyList<PartnerPreset> Presets => Shown;
 
     public PartnerPreset? Find(Guid id) => Presets.FirstOrDefault(preset => preset.Id == id);
 
@@ -180,11 +115,11 @@ internal sealed class PartnerPresetStore
     public PartnerPreset? Find(string name) => Presets.FirstOrDefault(preset => string.Equals(preset.Name, name.Trim(), StringComparison.OrdinalIgnoreCase));
 
     /// <summary>The saved preset with this Id, whatever a test's unsaved copy holds; null when only that copy has it.</summary>
-    public PartnerPreset? SavedPreset(Guid id) => saved.FirstOrDefault(preset => preset.Id == id);
+    public PartnerPreset? SavedPreset(Guid id) => Saved.FirstOrDefault(preset => preset.Id == id);
 
     /// <summary>Whether a saved preset or one of a test's unsaved copy has this name, case ignored.</summary>
     public bool Uses(string name) =>
-        saved.Concat(unsaved ?? []).Any(preset => string.Equals(preset.Name, name.Trim(), StringComparison.OrdinalIgnoreCase));
+        Saved.Concat(Presets).Any(preset => string.Equals(preset.Name, name.Trim(), StringComparison.OrdinalIgnoreCase));
 
     /// <summary>
     /// Keeps <paramref name="preset"/> with its name trimmed, replacing the preset of the same Id. False, with a message for the user, when
@@ -193,7 +128,7 @@ internal sealed class PartnerPresetStore
     /// </summary>
     public bool Save(PartnerPreset preset, string? playerName, out string? error, bool persist = true)
     {
-        if (persist && unsaved != null && SavedPreset(preset.Id) == null && unsaved.Any(item => item.Id == preset.Id))
+        if (persist && Unsaved && SavedPreset(preset.Id) == null && Presets.Any(item => item.Id == preset.Id))
         {
             error = TestPreset;
             return false;
@@ -238,7 +173,7 @@ internal sealed class PartnerPresetStore
         {
             if (!File.Exists(file))
                 return (0, [], "No Instant Edit presets file found.");
-            (read, unreadable) = ReadFile(file);
+            (read, unreadable) = ReadFile(File.ReadAllBytes(file));
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException or NotSupportedException)
         {
@@ -246,12 +181,12 @@ internal sealed class PartnerPresetStore
         }
         var skipped = Enumerable.Repeat("A preset couldn't be read", unreadable).ToList();
         var added = new List<PartnerPreset>();
-        shared?.Reread(Reload);
+        Reread();
         foreach (var preset in read)
         {
-            if (saved.Concat(added).Any(item => item.Id == preset.Id))
+            if (Saved.Concat(added).Any(item => item.Id == preset.Id))
                 skipped.Add($"{preset.Name}: already exists");
-            else if (PartnerNames.Problem(preset.Name, saved.Concat(added), preset.Id, playerName) is { } why)
+            else if (PartnerNames.Problem(preset.Name, Saved.Concat(added), preset.Id, playerName) is { } why)
                 skipped.Add($"{preset.Name}: {why}");
             else
                 added.Add(preset);
@@ -264,93 +199,15 @@ internal sealed class PartnerPresetStore
         return (added.Count, skipped, null);
     }
 
-    /// <summary>Back to the saved presets, dropping the changes made without saving.</summary>
-    public void DropUnsaved() => unsaved = null;
-
-    /// <summary>The list a change goes to: the saved one with <paramref name="persist"/> (the unsaved copy dropped), else the unsaved copy.</summary>
-    private List<PartnerPreset> Target(bool persist)
-    {
-        if (!persist)
-            return unsaved ??= [.. saved];
-        unsaved = null;
-        // Another game client saved some since: this change goes on top of them.
-        shared?.Reread(Reload);
-        return saved;
-    }
-
-    /// <summary>Writes the saved presets, unless a file that didn't read whole still can't be backed up.</summary>
-    private void Write()
-    {
-        if (path == null)
-            return;
-        if (shared!.Blocked)
-        {
-            Problem = "The presets weren't saved: another program is using their file. Try again.";
-            warn?.Invoke(Problem);
-            return;
-        }
-        if (backupOwed && Backup() == null)
-        {
-            Problem = "The presets file couldn't be read or backed up, so changes won't be saved this session.";
-            warn?.Invoke(Problem);
-            return;
-        }
-        try
-        {
-            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-            PoseFiles.Save(path, JsonSerializer.SerializeToUtf8Bytes(new WrittenFile(1, saved), JsonOptions));
-            Problem = shared!.Written();
-        }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-        {
-            Problem = $"The presets couldn't be saved: {e.Message}";
-            warn?.Invoke(Problem);
-        }
-    }
-
-    /// <summary>
-    /// Copies a file that didn't read whole to the first free name of <c>PartnerPresets.json.bak</c>, <c>.1.bak</c>, <c>.2.bak</c>...,
-    /// never over an older backup, so the next save, which writes only what was read, loses nothing; a backup holding the same bytes
-    /// already (the same file read again at the next load) is used as it is. The copy's path, or null when it failed. A file gone since needs
-    /// none: its own path.
-    /// </summary>
-    private string? Backup()
-    {
-        try
-        {
-            if (!File.Exists(path))
-            {
-                backupOwed = false;
-                return path;
-            }
-            var bytes = File.ReadAllBytes(path);
-            for (var number = 0; ; number++)
-            {
-                var copy = number == 0 ? path + ".bak" : $"{path}.{number}.bak";
-                if (File.Exists(copy) && !File.ReadAllBytes(copy).AsSpan().SequenceEqual(bytes))
-                    continue;
-                if (!File.Exists(copy))
-                    File.Copy(path!, copy, false);
-                backupOwed = false;
-                return copy;
-            }
-        }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-        {
-            warn?.Invoke($"The saved presets couldn't be backed up: {e.Message}");
-            return null;
-        }
-    }
-
     /// <summary>
     /// A presets file in Instant Edit's shape (Instant Pose's own, or Instant Edit's <c>partner-presets.json</c>, whose owned assignments are
-    /// ignored): the presets that read whole, names trimmed, and how many didn't. Throws when the file can't be read or isn't JSON.
+    /// ignored): the presets that read whole, names trimmed, and how many didn't. Throws when it isn't JSON or has no list of presets.
     /// </summary>
-    private static (List<PartnerPreset> Read, int Unreadable) ReadFile(string file)
+    private static (List<PartnerPreset> Read, int Unreadable) ReadFile(byte[] file)
     {
         var read = new List<PartnerPreset>();
         var unreadable = 0;
-        foreach (var value in JsonSerializer.Deserialize<SavedFile>(File.ReadAllBytes(file))?.Presets ?? [])
+        foreach (var value in JsonSerializer.Deserialize<SavedFile>(file)?.Presets ?? throw new JsonException("it has no Presets list"))
         {
             if (Read(value) is { } preset)
                 read.Add(preset with { Name = preset.Name.Trim() });

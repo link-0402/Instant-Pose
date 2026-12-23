@@ -65,6 +65,15 @@ internal static partial class ActorScenarios
         Scenarios.Run(LookDroppedForFile);
         Scenarios.Run(LookDroppedByRedrawingSets);
         Scenarios.Run(LookDroppedReverts);
+        Scenarios.Run(LookOverAnEdit);
+        Scenarios.Run(LookDroppedSaid);
+        Scenarios.Run(ColoursRead);
+        Scenarios.Run(ColoursChangedBy);
+        Scenarios.Run(ColoursKept);
+        Scenarios.Run(ColoursReverted);
+        Scenarios.Run(ColoursSwitchedOff);
+        Scenarios.Run(ColoursThroughDesign);
+        Scenarios.Run(ColoursPickedAgain);
         Scenarios.Run(WorldAdded);
         Scenarios.Run(WorldLook);
         Scenarios.Run(WorldRefused);
@@ -208,30 +217,31 @@ internal static partial class ActorScenarios
         var (spawned, _) = spawns.Clone(201, true);
         Settle(spawns);
         var address = spawned!.Actor.Address;
+        var whole = new LookEdit(AppearanceScenarios.Look(), AppearanceScenarios.Look(), LookFields.All);
         Assertions.Check(spawns.Views[0].Glamourer && spawns.CarriesLook(202, address), "drop: the source's look is on the spawn");
         looks.Calls.Clear();
         Assertions.Check(!spawns.CarriesLook(201, 0x1000) && !spawns.CarriesLook(202, address + 8), "drop: not our spawn, or another actor at its index: no look of ours");
-        Assertions.Check(spawns.DropLook(201, 0x1000) == null && spawns.DropLook(202, address + 8) == null && looks.Calls.Count == 0,
+        Assertions.Check(spawns.DropLook(201, 0x1000, whole) == null && spawns.DropLook(202, address + 8, whole) == null && looks.Calls.Count == 0,
             "drop: not our spawn, or another actor at its index: no call" + Detail(looks.Calls));
-        Assertions.Check(spawns.DropLook(202, address) == null && looks.Calls.SequenceEqual(["glamourer forget Pose One"]) && !spawns.Views[0].Glamourer
+        Assertions.Check(spawns.DropLook(202, address, whole) == null && looks.Calls.SequenceEqual(["glamourer read 202", "glamourer forget Pose One"]) && !spawns.Views[0].Glamourer
                          && !spawns.CarriesLook(202, address),
             "drop: the name's state dropped, the look no longer counted as on" + Detail(looks.Calls));
-        Assertions.Check(spawns.DropLook(202, address) == null && looks.Calls.Count == 1, "drop: once");
+        Assertions.Check(spawns.DropLook(202, address, whole) == null && looks.Calls.Count == 2, "drop: once");
         spawns.Delete(202);
-        Assertions.Check(looks.Calls.Count == 2 && looks.Calls[1] == "glamourer forget Pose One", "drop: the delete drops the state Glamourer made since" + Detail(looks.Calls));
+        Assertions.Check(looks.Calls.Count == 3 && looks.Calls[2] == "glamourer forget Pose One", "drop: the delete drops the state Glamourer made since" + Detail(looks.Calls));
 
         var (plain, _, _, _) = MakeLooked();
         var (bare, _) = plain.Clone(201, true, copyLook: false);
         Settle(plain);
         looks.Calls.Clear();
-        Assertions.Check(!plain.CarriesLook(202, bare!.Actor.Address) && plain.DropLook(202, bare.Actor.Address) == null && looks.Calls.Count == 0,
+        Assertions.Check(!plain.CarriesLook(202, bare!.Actor.Address) && plain.DropLook(202, bare.Actor.Address, whole) == null && looks.Calls.Count == 0,
             "drop: no look of ours on the spawn: no call");
 
         var (failing, _, _, _) = MakeLooked();
         var (made, _) = failing.Clone(201, true);
         Settle(failing);
         looks.ForgetAnswer = new LinkOutcome(LinkStatus.Failed, 9);
-        Assertions.Check(failing.DropLook(202, made!.Actor.Address) is { } why && why.Contains("couldn't clear the copied look") && failing.Views[0].Glamourer
+        Assertions.Check(failing.DropLook(202, made!.Actor.Address, whole) is { } why && why.Contains("couldn't clear the copied look") && failing.Views[0].Glamourer
                          && failing.CarriesLook(202, made.Actor.Address),
             "drop: a failure is said, the look still counted as on");
     }
@@ -250,7 +260,7 @@ internal static partial class ActorScenarios
         var game = new AppearanceScenarios.FakeGame();
         game.Add(201, 0x7000);
         game.Add(202, spawned!.Actor.Address);
-        var setter = new ActorAppearances(game, null, null, actor => spawns.DropLook(actor.ObjectIndex, actor.Address),
+        var setter = new ActorAppearances(game, null, null, (actor, edit) => spawns.DropLook(actor.ObjectIndex, actor.Address, edit),
             actor => spawns.CarriesLook(actor.ObjectIndex, actor.Address));
         static ActorLook With(ActorLook look, int index, byte value)
         {
@@ -279,18 +289,18 @@ internal static partial class ActorScenarios
         Assertions.Check(game.Count("DisableDraw 201") == 1 && looks.Calls.Count == 0, "redrawing sets: a redraw of 201 drops nothing" + Detail(looks.Calls));
         var (first, _) = setter.Set(202, With(game.Actors[202].Drawn, 3, 80), height);
         Assertions.Check(first?.Path == "redraw (drops the copied Glamourer look)" && first.Redrawing && game.Count("UpdateCustomize 202") == 0
-                         && game.Count("DisableDraw 202") == 1 && game.Count("EnableDraw 202") == 0 && looks.Calls.SequenceEqual(["glamourer forget Pose One"])
+                         && game.Count("DisableDraw 202") == 1 && game.Count("EnableDraw 202") == 0 && looks.Calls.SequenceEqual(["glamourer read 202", "glamourer forget Pose One"])
                          && !spawns.Views[0].Glamourer,
             "redrawing sets: a height change on our spawn with its copied look redraws, the look dropped before the enable" + Detail(game.Calls) + Detail(looks.Calls));
         Settled();
         Assertions.Check(game.Actors[202].Drawn.Customize[3] == 80 && game.Actors[202].Drawn.Customize[6] == 2 && game.Actors[202].Data.Customize[6] == 2,
             "redrawing sets: drawn with the new height and the copied hair, which DrawData now holds for a later redraw");
         setter.Set(202, With(game.Actors[202].Drawn, 3, 70), height);
-        Assertions.Check(game.Count("UpdateCustomize 202") == 1 && game.Count("DisableDraw 202") == 1 && looks.Calls.Count == 1,
+        Assertions.Check(game.Count("UpdateCustomize 202") == 1 && game.Count("DisableDraw 202") == 1 && looks.Calls.Count == 2,
             "redrawing sets: a second change on the spawn goes in place and drops nothing more" + Detail(looks.Calls));
         setter.Set(202, With(game.Actors[202].Drawn, ActorLook.Face, 3), face);
         Settled();
-        Assertions.Check(game.Count("DisableDraw 202") == 2 && looks.Calls.Count == 1, "redrawing sets: a later redraw drops nothing more" + Detail(looks.Calls));
+        Assertions.Check(game.Count("DisableDraw 202") == 2 && looks.Calls.Count == 2, "redrawing sets: a later redraw drops nothing more" + Detail(looks.Calls));
     }
 
     /// <summary>
@@ -327,7 +337,7 @@ internal static partial class ActorScenarios
                 actor.DrawnCustomize = With(With(actor.Drawn, 3, 60), 6, 2).Customize;
                 actor.DrawnGear = [.. Enumerable.Range(0, ActorLook.GearSlots).Select(slot => new LookGear((ushort)(900 + slot), 1, 0, 0))];
             }
-            var setter = new ActorAppearances(game, null, null, actor => spawns.DropLook(actor.ObjectIndex, actor.Address),
+            var setter = new ActorAppearances(game, null, null, (actor, edit) => spawns.DropLook(actor.ObjectIndex, actor.Address, edit),
                 actor => spawns.CarriesLook(actor.ObjectIndex, actor.Address));
             return (spawns, game, setter, game.Actors[202].Drawn, game.Actors[202].Data);
         }
@@ -410,6 +420,185 @@ internal static partial class ActorScenarios
         setter.Revert(201);
         Assertions.Check(game.Actors[201].Drawn.Customize[9] == 7 && game.Actors[201].Data.Customize[9] == 33,
             "201: a part changed in place goes back drawn, DrawData not written there" + Detail(game.Calls));
+    }
+
+    /// <summary>
+    /// A design, a saved state or an MCDF put on a spawn after an edit: the next edit, or a forced redraw, keeps that look rather than bringing
+    /// the edited part back, and the revert goes back to it. With the look from before a design on again, the revert goes back to before the first
+    /// edit, whatever was edited over the design.
+    /// </summary>
+    static void LookOverAnEdit()
+    {
+        const int Sex = ActorLook.Sex, Height = 3, Hair = 6;
+        static ActorLook Byte(ActorLook look, int index, byte value)
+        {
+            var bytes = (byte[])look.Customize.Clone();
+            bytes[index] = value;
+            return look with { Customize = bytes };
+        }
+        static ActorLook With(ActorLook look, byte hair, ushort body)
+        {
+            var gear = (LookGear[])look.Gear.Clone();
+            gear[1] = new LookGear(body, 1, 0, 0);
+            return Byte(look, Hair, hair) with { Gear = gear };
+        }
+        static void Draw(AppearanceScenarios.FakeActor actor, ActorLook look) => (actor.DrawnCustomize, actor.DrawnGear) = (look.Customize, look.Gear);
+        static void Settled(ActorAppearances setter)
+        {
+            for (var i = 0; i < 5; i++)
+                setter.Step();
+        }
+        // Our spawn with its sex, hair and body edited, then a look with another hair and body and the same sex drawn over it by Glamourer. The
+        // spawn as copied, as edited and with that look on.
+        static (ActorSpawns Spawns, AppearanceScenarios.FakeActor Actor, ActorAppearances Setter, ActorLook First, ActorLook Edited, ActorLook Put) Rig(Func<ActorSpawns, string?> put)
+        {
+            var (spawns, _, _, _) = MakeLooked();
+            var (spawned, _) = spawns.Clone(201, true);
+            Settle(spawns);
+            var game = new AppearanceScenarios.FakeGame();
+            var actor = game.Add(202, spawned!.Actor.Address);
+            var setter = new ActorAppearances(game, null, null, (each, edit) => spawns.DropLook(each.ObjectIndex, each.Address, edit),
+                each => spawns.CarriesLook(each.ObjectIndex, each.Address));
+            spawns.Baselines = setter.Baseline;
+            var first = actor.Drawn;
+            var other = (byte)(1 - first.Customize[Sex]);
+            setter.Set(202, Byte(With(first, 3, 30), Sex, other), LookBits.CustomizeByte(Hair) | LookBits.CustomizeByte(Sex) | LookBits.GearSlot(1));
+            Settled(setter);
+            var edited = actor.Drawn;
+            Assertions.Require(edited.Customize[Hair] == 3 && edited.Customize[Sex] == other && !spawns.CarriesLook(202, actor.Address), "look over an edit: the spawn is edited");
+            Assertions.Require(put(spawns) == null && spawns.CarriesLook(202, actor.Address), "look over an edit: the look goes on");
+            Draw(actor, With(edited, 9, 90));
+            return (spawns, actor, setter, first, edited, actor.Drawn);
+        }
+
+        foreach (var (what, put) in new (string, Func<ActorSpawns, string?>)[]
+                 { ("design", spawns => spawns.SetDesign(202, DesignLink)), ("saved state", spawns => spawns.ApplyState(202, "SAVED")) })
+        {
+            var (spawns, actor, setter, _, _, look) = Rig(put);
+            Assertions.Check(setter.Baseline.Find(202) == null, $"{what} over an edit: nothing to revert until the next edit");
+            setter.Set(202, Byte(look, Height, 77), LookBits.CustomizeByte(Height));
+            var held = setter.Overrides.Find(202)!.Values;
+            Settled(setter);
+            Assertions.Check(held.Customize[Hair] == 9 && held.Gear[1].Id == 90 && actor.Drawn.Equals(Byte(look, Height, 77)) && !spawns.CarriesLook(202, actor.Address),
+                $"{what} over an edit: the next edit replays its hair and gear, not the ones edited before ({held.Customize[Hair]}, {held.Gear[1].Id})");
+            setter.Set(202, With(actor.Drawn, 5, 50), LookBits.CustomizeByte(Hair) | LookBits.GearSlot(1));
+            setter.Revert(202);
+            Settled(setter);
+            actor.Rebuild();
+            Assertions.Check(actor.Drawn.Equals(look), $"{what} over an edit: the revert goes back to it, through a redraw too");
+
+            (_, actor, setter, _, _, look) = Rig(put);
+            setter.Set(202, actor.Drawn, LookFields.None, forceRedraw: true);
+            Settled(setter);
+            Assertions.Check(setter.Overrides.Find(202)!.Values.Customize[Hair] == 9 && actor.Drawn.Equals(look), $"{what} over an edit: a forced redraw keeps it too");
+        }
+
+        // The transparency, which Glamourer doesn't hold: changed before the design, over it, or over it and then the design taken off, it goes
+        // back alone, and with a later edit.
+        foreach (var (when, over, off) in new[]
+                 {
+                     ("before a design", false, false), ("before a design taken off", false, true), ("over a design", true, false), ("over a design taken off", true, true),
+                 })
+            foreach (var later in new[] { false, true })
+            {
+                var (spawns, _, _, _) = MakeLooked();
+                var (spawned, _) = spawns.Clone(201, true);
+                Settle(spawns);
+                var game = new AppearanceScenarios.FakeGame();
+                var actor = game.Add(202, spawned!.Actor.Address);
+                var setter = new ActorAppearances(game, null, null, (each, edit) => spawns.DropLook(each.ObjectIndex, each.Address, edit),
+                    each => spawns.CarriesLook(each.ObjectIndex, each.Address));
+                spawns.Baselines = setter.Baseline;
+                var alpha = actor.Drawn.Alpha;
+                void Fade()
+                {
+                    setter.Set(202, actor.Drawn with { Alpha = .5f }, LookFields.Alpha);
+                    Settled(setter);
+                }
+                if (!over)
+                    Fade();
+                Assertions.Require(spawns.SetDesign(202, DesignLink) == null, "transparency: a design goes on");
+                Draw(actor, With(actor.Drawn, 9, 90));
+                if (over)
+                    Fade();
+                if (off)
+                    Assertions.Require(spawns.SetDesign(202, null) == null, "transparency: the design comes off");
+                var look = actor.Drawn;
+                var carried = spawns.CarriesLook(202, actor.Address);
+                Assertions.Require(look.Alpha == .5f && alpha != .5f, "transparency: it stays through the design");
+                if (later)
+                {
+                    setter.Set(202, Byte(look, Height, 77), LookBits.CustomizeByte(Height));
+                    Settled(setter);
+                }
+                setter.Revert(202);
+                Settled(setter);
+                Assertions.Check(actor.Drawn.Equals(look with { Alpha = alpha }), $"transparency changed {when}: the revert puts it back and leaves the look (a later edit {later})");
+                Assertions.Check(later || spawns.CarriesLook(202, actor.Address) == carried, $"transparency changed {when}: the revert leaves Glamourer's state on");
+            }
+
+        // The design off again, at once or after more edits and another design: the edits from before it stand, and go back as without it.
+        foreach (var more in new[] { false, true })
+        {
+            var (spawns, actor, setter, first, edited, _) = Rig(spawns => spawns.SetDesign(202, DesignLink));
+            if (more)
+            {
+                setter.Set(202, Byte(actor.Drawn, Height, 77), LookBits.CustomizeByte(Height));
+                Settled(setter);
+                Assertions.Require(spawns.SetDesign(202, DesignLink) == null, "design taken off: another goes on first");
+                Draw(actor, With(actor.Drawn, 12, 120));
+                setter.Set(202, Byte(actor.Drawn, Height, 78), LookBits.CustomizeByte(Height));
+                Settled(setter);
+            }
+            Assertions.Require(spawns.SetDesign(202, null) == null, "design taken off: the look before it goes on");
+            Draw(actor, edited);
+            setter.Set(202, Byte(actor.Drawn, Height, 79), LookBits.CustomizeByte(Height));
+            Settled(setter);
+            setter.Revert(202);
+            Settled(setter);
+            actor.Rebuild();
+            Assertions.Check(actor.Drawn.Equals(first), $"design taken off: the revert goes back to before the first edit (edited over it {more})");
+        }
+
+        // The design off, then the revert with no edit between: the state from before the design holds the edits, so it goes with them (the game
+        // round of 2026-12-23: a redraw brought the edited look back).
+        foreach (var failing in new[] { false, true })
+        {
+            var (spawns, actor, setter, first, edited, _) = Rig(spawns => spawns.SetDesign(202, DesignLink));
+            Assertions.Require(spawns.SetDesign(202, null) == null && spawns.CarriesLook(202, actor.Address), "design taken off: the look before it is on again");
+            Draw(actor, edited);
+            looks.Calls.Clear();
+            if (failing)
+                looks.ForgetAnswer = new LinkOutcome(LinkStatus.Failed, 9);
+            var (back, _) = setter.Revert(202);
+            Settled(setter);
+            Assertions.Check(looks.Calls.Contains("glamourer forget Pose One") && spawns.CarriesLook(202, actor.Address) == failing && back?.Redrawing == true,
+                $"design taken off, then reverted: Glamourer's state goes too, by a redraw (refused {failing})" + Detail(looks.Calls));
+            actor.Rebuild();
+            Assertions.Check(actor.Drawn.Equals(first), $"design taken off, then reverted: the look from before the first edit, through a redraw (refused {failing})");
+        }
+    }
+
+    /// <summary>
+    /// The toggles sent for the plugins route sit in the state a look edit drops: the drop says so once it went through, for a revert's too, and
+    /// not when nothing was dropped or it failed.
+    /// </summary>
+    static void LookDroppedSaid()
+    {
+        var (spawns, _, _, _) = MakeLooked();
+        var said = new List<int>();
+        spawns.LookDropped = said.Add;
+        var (spawned, _) = spawns.Clone(201, true);
+        Settle(spawns);
+        var address = spawned!.Actor.Address;
+        var edit = new LookEdit(AppearanceScenarios.Look(), AppearanceScenarios.Look(), LookBits.GearSlot(1));
+        looks.ForgetAnswer = new LinkOutcome(LinkStatus.Failed, 9);
+        spawns.DropLook(202, address, edit);
+        Assertions.Check(said.Count == 0, "drop said: not when Glamourer refused it");
+        looks.ForgetAnswer = new LinkOutcome(LinkStatus.Done);
+        spawns.DropLook(202, address, edit);
+        spawns.DropLook(202, address, edit);
+        Assertions.Check(said.SequenceEqual([202]), "drop said: once, for the one that dropped a state");
     }
 
     /// <summary>P7.8: not ours, not drawn yet, tied to another object or a plugin missing: refused with no call.</summary>
@@ -1613,7 +1802,7 @@ internal static partial class ActorScenarios
         game.Add(201, 0x7000);
         game.Add(202, standIn!.Actor.Address);
         game.Add(203, plain!.Actor.Address);
-        var setter = new ActorAppearances(game, null, null, actor => spawns.DropLook(actor.ObjectIndex, actor.Address),
+        var setter = new ActorAppearances(game, null, null, (actor, edit) => spawns.DropLook(actor.ObjectIndex, actor.Address, edit),
             actor => spawns.CarriesLook(actor.ObjectIndex, actor.Address), spawns.FollowsSource);
         var hat = game.Actors[202].Drawn with { HatHidden = !game.Actors[202].Drawn.HatHidden };
         Assertions.Check(setter.Set(202, hat, LookFields.HatHidden).Problem == ActorAppearances.StandInLook &&

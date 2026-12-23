@@ -283,19 +283,8 @@ internal sealed class PropPanel(Configuration config, Action save, Action closeO
         Ui.Hint($"{found.Length} of {entries.Count}");
         if (ImGui.BeginChild("##prop-catalog-list", new Vector2(360 * scale, Math.Max(120 * scale, listHeight))))
         {
-            var clipper = ImGui.ImGuiListClipper();
-            try
-            {
-                clipper.Begin(found.Length, -1);
-                while (clipper.Step())
-                    for (var i = clipper.DisplayStart; i < clipper.DisplayEnd; i++)
-                        CatalogRow(session, found[i], i);
-                clipper.End();
-            }
-            finally
-            {
-                clipper.Destroy();
-            }
+            foreach (var i in UiHelpers.RowsInView(found.Length))
+                CatalogRow(session, found[i], i);
         }
         ImGui.EndChild();
 

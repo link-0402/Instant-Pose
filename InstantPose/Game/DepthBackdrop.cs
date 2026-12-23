@@ -240,56 +240,36 @@ internal static class BackdropMath
 
     public static BackdropFrameParams Build(
         BackdropSettings settings,
-        uint width,
-        uint height,
-        float nearPlane,
-        float farPlane,
-        Vector2 depthScale,
-        bool hasDepth,
-        bool reversedZ,
-        Matrix4x4 view,
+        in EffectView view,
         bool hasImage = false,
         int imageWidth = 0,
         int imageHeight = 0)
     {
         var s = settings.Sanitize();
-        var w = Math.Max(1u, width);
-        var h = Math.Max(1u, height);
-        var safeNear = float.IsFinite(nearPlane) && nearPlane > 1e-4f ? nearPlane : 0.1f;
-        var safeFar = float.IsFinite(farPlane) && farPlane > safeNear ? farPlane : 1000f;
-        var dScale = new Vector2(
-            float.IsFinite(depthScale.X) && depthScale.X > 0.01f ? Math.Clamp(depthScale.X, 0.05f, 1f) : 1f,
-            float.IsFinite(depthScale.Y) && depthScale.Y > 0.01f ? Math.Clamp(depthScale.Y, 0.05f, 1f) : 1f);
-
-        static Vector3 SrgbToLin(Vector3 c) => new(
-            MathF.Pow(Math.Clamp(c.X, 0f, 1f), 2.2f),
-            MathF.Pow(Math.Clamp(c.Y, 0f, 1f), 2.2f),
-            MathF.Pow(Math.Clamp(c.Z, 0f, 1f), 2.2f));
-
-        var roll = s.FollowCameraRoll ? ExtractCameraRoll(view) : 0f;
+        var roll = s.FollowCameraRoll ? ExtractCameraRoll(view.Camera?.View ?? Matrix4x4.Identity) : 0f;
         var flags = BackdropFlags.None;
-        if (reversedZ) flags |= BackdropFlags.ReversedZ;
-        if (hasDepth) flags |= BackdropFlags.HasDepth;
+        if (view.ReversedZ) flags |= BackdropFlags.ReversedZ;
+        if (view.HasDepth) flags |= BackdropFlags.HasDepth;
         if (hasImage) flags |= BackdropFlags.HasImage;
         if (s.InvertMask) flags |= BackdropFlags.InvertMask;
         if (s.FollowCameraRoll) flags |= BackdropFlags.FollowRoll;
 
         return new BackdropFrameParams
         {
-            ScreenSize = new Vector2(w, h),
-            InvScreenSize = new Vector2(1f / w, 1f / h),
-            DepthScale = dScale,
-            NearPlane = safeNear,
-            FarPlane = safeFar,
+            ScreenSize = view.Size,
+            InvScreenSize = view.InvSize,
+            DepthScale = view.DepthScale,
+            NearPlane = view.Near,
+            FarPlane = view.Far,
             CutoffMeters = s.CutoffMeters,
             FeatherMeters = s.FeatherMeters,
             Opacity = s.Enabled ? s.Opacity : 0f,
             Horizon = s.Horizon,
-            TopColorLinear = SrgbToLin(s.TopColor),
+            TopColorLinear = EffectView.SrgbToLin(s.TopColor),
             RadialAmount = s.RadialAmount,
-            BottomColorLinear = SrgbToLin(s.BottomColor),
+            BottomColorLinear = EffectView.SrgbToLin(s.BottomColor),
             SpillSuppression = s.SpillSuppression,
-            ImageUvScale = ComputeImageUvScale(w, h, imageWidth, imageHeight, s.FitMode, s.ImageScale),
+            ImageUvScale = ComputeImageUvScale(view.Width, view.Height, imageWidth, imageHeight, s.FitMode, s.ImageScale),
             ImagePan = s.ImagePan,
             RollSin = MathF.Sin(roll),
             RollCos = MathF.Cos(roll),

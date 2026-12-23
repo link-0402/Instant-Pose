@@ -45,9 +45,6 @@ internal static class MapScenarios
     {
         var filter = Filter();
         filter.All(true);
-        Assertions.Check(filter.CategoriesOf("j_kami_a").SequenceEqual(["hair"]) && filter.CategoriesOf("j_f_eye_l").SequenceEqual(["eyes"]),
-            "a bone's category is the filter whose prefix starts its name");
-        Assertions.Check(filter.CategoriesOf("j_f_hige_l").Length == 0, "a bone no prefix starts is other");
         Assertions.Check(!filter.Shows("n_throw") && !filter.Shows("n_throw_a"), "n_throw never shows");
         filter.Set("hair", false);
         Assertions.Check(!filter.Shows("j_kami_a") && filter.Shows("j_kao"), "a filter turned off hides its bones and no others");

@@ -29,9 +29,6 @@ internal sealed class WaitableTimer : IDisposable
             handle = created;
     }
 
-    /// <summary>Whether the high-resolution timer was made (false falls back to Thread.Sleep).</summary>
-    public bool HighResolution => handle != null;
-
     /// <summary>Waits about <paramref name="ticks"/> <see cref="Stopwatch"/> ticks.</summary>
     public void Sleep(long ticks)
     {

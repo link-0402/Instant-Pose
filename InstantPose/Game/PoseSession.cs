@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Numerics;
+using System.Runtime.CompilerServices;
 using Dalamud.Plugin;
 using Dalamud.Plugin.Services;
 using InstantPose.Posing;
@@ -77,7 +78,7 @@ internal sealed class PoseSession : IDisposable
                     log.Warning($"An MCDF folder couldn't be deleted at load: {stale}");
             }
             Spawns = new ActorSpawns(Spawner, Collections, Looks, Profiles, Assignments, message => log.Warning(message), Presets.Uses, Collections, McdfFolders, Switches,
-                () => YourCopy.Index);
+                () => YourCopy.Index, (palette, tribe, sex, value) => CustomizeSheet.Drawn(palette, tribe, sex, value));
             // Your copy is never one of our spawns, which Penumbra may tie to you too.
             YourCopy = new YourCopy(new YourCopyGame(Tracker, Collections, Spawns.Owns, () => objects.LocalPlayer?.Name.TextValue));
             // Before the look's game calls: a weapons setting written to an actor it hid is handed to it, and a clone of such an actor takes its
@@ -88,7 +89,12 @@ internal sealed class PoseSession : IDisposable
             // Made off; the override table turns them on while it holds an entry.
             AppearanceHooks = new AppearanceHooks(hooks, log);
             Appearances = new ActorAppearances(AppearanceGame, message => log.Warning(message), AppearanceHooks.Apply,
-                actor => Spawns.DropLook(actor.ObjectIndex, actor.Address), actor => Spawns.CarriesLook(actor.ObjectIndex, actor.Address), Spawns.FollowsSource);
+                (actor, edit) => Spawns.DropLook(actor.ObjectIndex, actor.Address, edit), actor => Spawns.CarriesLook(actor.ObjectIndex, actor.Address), Spawns.FollowsSource,
+                (actor, edit) => Spawns.ChangesColours(actor.ObjectIndex, actor.Address, edit), actor => Spawns.PutColoursBack(actor.ObjectIndex, actor.Address),
+                index => Links.HiddenHat(index), (index, hat) => Links.HatUnder(index, hat),
+                (index, look) => Links.SetToggles(index, look with { HatHidden = false }, LookFields.HatHidden) == null);
+            Spawns.Baselines = Appearances.Baseline;
+            Spawns.LookDropped = index => Links.SendAgain(index);
             RedrawHold = new RedrawHold(new RedrawHoldGame(Tracker, Transforms, Animations, fit, () => GPose.IsGPosing), () => Environment.TickCount64,
                 actor => SpawnSettled(actor) == false);
             Holds = new LookHolds(AppearanceGame, message => log.Warning(message));
@@ -98,7 +104,8 @@ internal sealed class PoseSession : IDisposable
                 index => Spawns.Views.FirstOrDefault(view => view.Actor.ObjectIndex == index)?.Name);
             // The route to plugins waits for the look's own changes to be reverted; a spawn's collection redraw waits for a redraw of ours.
             Links = new ActorLinks(LinkGame, Looks, Profiles, Spawns, message => log.Warning(message),
-                index => Appearances.Baseline.Find(index) != null || Appearances.Redrawing(index) != null, index => Appearances.Redrawing(index) != null, Switches);
+                index => Appearances.Baseline.Find(index) != null || Appearances.Redrawing(index) != null, index => Appearances.Redrawing(index) != null, Switches,
+                Appearances.LookPut, Appearances.DrawHat);
             Mcdf = new McdfQueue(McdfFolders, SpawnSettled, Links.ApplyMcdf, message => log.Warning(message));
             Gaze = new GazeGame(Tracker, Writer, () => GPose.IsGPosing);
             Gazes = new ActorGazes(Gaze);
@@ -195,9 +202,9 @@ internal sealed class PoseSession : IDisposable
                 new SceneObjectParts(Lights, Props, Tree, LightGroups, BoneLinks,
                     target => HeldBy(target.Kind == BoneLinkKind.Light ? Together.SceneKind.Light : Together.SceneKind.Prop, target.Id)),
             ], () => GPose.IsGPosing, message => log.Warning(message));
-            Hooks =[GPose.EnterHook, GPose.ExitHook, Tracker.InitHook, Tracker.DtorHook, Tracker.TerminateHook, Skeletons.UpdateBonePhysics, Skeletons.FinalizeSkeletons,
+            Hooks =[GPose.EnterHook, GPose.ExitHook, Tracker.InitHook, Tracker.DtorHook, Tracker.TerminateHook, Skeletons.UpdateBonePhysics,
                 Models.SetPositionHook, Spawner.GuardHook, TargetName.NameHook, CameraHooks.UpdateHook, CameraHooks.SceneViewHook, CameraHooks.CollisionHook,
-                CameraHooks.OrbitHook, WorldHooks.CopyHook, WorldHooks.UpdateHook, WorldHooks.WaterHook, WorldHooks.TimeHook, AppearanceHooks.CreateHook,
+                CameraHooks.OrbitHook, WorldHooks.CopyHook, WorldHooks.UpdateHook, WorldHooks.WaterHook, AppearanceHooks.CreateHook,
                 AppearanceHooks.EnableDrawHook, PostFxHost.OMSetRenderTargetsHook, PostFxHost.PresentHook, PostFxHost.ResizeBuffersHook, StillGame.Hook];
 
             GPose.StateChanged += OnGPoseChanged;
@@ -496,22 +503,16 @@ internal sealed class PoseSession : IDisposable
     /// <summary>Resolves eye/head world position for Bone-Locked Auto-Focus Bokeh DoF.</summary>
     public Vector3? ResolveFocusEyeWorld(int? explicitIndex)
     {
-        int idx;
-        if (explicitIndex is { } chosen)
-            idx = chosen;
-        else if (Picks.Picked.Count > 0)
-            idx = Picks.Picked[0].ObjectIndex;
-        else if (PosedActor?.Invoke() is { } posedIdx and >= 0)
-            idx = posedIdx;
-        else if (StageGame.GPoseTargetIndex is var targetIdx and >= 0)
-            idx = targetIdx;
-        else
-            idx = YourCopy.Index;
-
+        var idx = explicitIndex ?? (Picks.Picked.Count > 0 ? Picks.Picked[0].ObjectIndex : UnpickedFocus());
         if (idx < 0 || Tracker.Find(idx) is not { } actor)
             return null;
         return Gaze.AimPoint(new ActorId(actor.ObjectIndex, actor.Address));
     }
+
+    /// <summary>The focus actor's object index while none is picked: the posed one, else the GPose target, else your GPose actor.</summary>
+    private int UnpickedFocus() => PosedActor?.Invoke() is { } posed and >= 0 ? posed
+        : StageGame.GPoseTargetIndex is var target and >= 0 ? target
+        : YourCopy.Index;
 
     private static readonly SkeletonSlot[] DropShadowSlots = [SkeletonSlot.Body, SkeletonSlot.MainHand, SkeletonSlot.OffHand, SkeletonSlot.Prop, SkeletonSlot.Ornament];
     private readonly LiveSlot dropShadowSlot = new();
@@ -537,10 +538,7 @@ internal sealed class PoseSession : IDisposable
             return subjects;
         }
 
-        var idx = PosedActor?.Invoke() is { } posedIdx and >= 0 ? posedIdx
-            : StageGame.GPoseTargetIndex is var targetIdx and >= 0 ? targetIdx
-            : YourCopy.Index;
-        if (idx >= 0 && Tracker.Find(idx) is { } actor)
+        if (UnpickedFocus() is var idx and >= 0 && Tracker.Find(idx) is { } actor)
             AddDropShadowSubject(ref subjects, new ActorId(actor.ObjectIndex, actor.Address), margin);
         return subjects;
     }
@@ -850,37 +848,50 @@ internal sealed class PoseSession : IDisposable
             return;
         }
         // A still's camera shift before anything else.
-        Still.Stop("GPose ended");
+        Step(() => Still.Stop("GPose ended"));
         // The animations first, before any redraw a restore below starts: each actor still there gets its own base and mode back as fields.
-        Animations.GPoseEnded();
+        Step(() => Animations.GPoseEnded());
         // The bone links first and silently: the lights and props they move go below, and the actors' removal would note each one.
-        BoneLinks.Clear();
+        Step(() => BoneLinks.Clear());
         // The game has taken its camera lights down by now: their baselines are dropped unwritten. The imported world lights are shown again
         // (after a fresh walk), then the lights we made are destroyed.
         ExitLights("GPose ended");
         // A cutscene stops, the cameras are forgotten and the camera hooks let go first, then the camera's touched fields go back.
-        Cutscene.Abort("GPose ended");
-        Cameras.Clear();
-        CameraControl.Clear();
-        RestoreCamera("GPose ended");
-        RestoreWorld(WorldExit.GPoseEnded, "GPose ended");
-        PostFx.Clear();
+        Step(() => Cutscene.Abort("GPose ended"));
+        Step(() => Cameras.Clear());
+        Step(() => CameraControl.Clear());
+        Step(() => RestoreCamera("GPose ended"));
+        Step(() => RestoreWorld(WorldExit.GPoseEnded, "GPose ended"));
+        Step(() => PostFx.Clear());
         // The game has taken the GPose actors down with GPose: the looks' baselines and redraws are forgotten with no game call.
         RestoreLooks(LookExit.GPoseEnded, "GPose ended");
         // The plugin changes on GPose actors go back by the player's name (the actors are gone), before our spawns' delete undoes theirs.
         ExitLinks(LookExit.GPoseEnded, "GPose ended");
-        Models.RestoreAll();
+        Step(() => Models.RestoreAll());
         // While the actors are still tracked: the statuses we added come off the ones still there.
-        RemoveStatuses("GPose ended");
+        Step(() => RemoveStatuses("GPose ended"));
         // The game keeps a spawned actor after GPose: ours go now, on the first frame without it.
-        DeleteSpawns("GPose ended");
-        DestroyProps("GPose ended");
+        Step(() => DeleteSpawns("GPose ended"));
+        Step(() => DestroyProps("GPose ended"));
         // The game keeps a studio piece after GPose too (measured): ours go now, then their files' temporary mod.
         ClearStudio("GPose ended");
-        Tracker.Clear("GPose ended");
-        DropAll();
-        Writer.SetProbe(null);
-        Physics.Disable("GPose ended");
+        Step(() => Tracker.Clear("GPose ended"));
+        Step(DropAll);
+        Step(() => Writer.SetProbe(null));
+        Step(() => Physics.Disable("GPose ended"));
+    }
+
+    /// <summary>One step of an exit, which isn't tried again: one that fails is logged, and the later ones still put the game back.</summary>
+    private void Step(Action step, [CallerArgumentExpression(nameof(step))] string what = "")
+    {
+        try
+        {
+            step();
+        }
+        catch (Exception error)
+        {
+            log.Error(error, "A step of an exit failed: {Step}", what);
+        }
     }
 
     private static StageCatalog LoadStages(IPluginLog log)
@@ -997,9 +1008,17 @@ internal sealed class PoseSession : IDisposable
     /// </summary>
     public WorldRestore RestoreWorld(WorldExit exit, string reason)
     {
-        var result = WorldBaseline.Restore(exit, reason);
-        if (result != default)
-            log.Information($"The world: put back {result.Written}, let go {result.LetGo}, left {result.Dropped}: {reason}.");
+        var result = default(WorldRestore);
+        try
+        {
+            result = WorldBaseline.Restore(exit, reason);
+            if (result != default)
+                log.Information($"The world: put back {result.Written}, let go {result.LetGo}, left {result.Dropped}: {reason}.");
+        }
+        catch (Exception error)
+        {
+            log.Warning(error, $"The world's exit failed: {reason}.");
+        }
         // Null when the constructor failed before them. The stage goes before the void shows the zone again.
         try
         {
@@ -1116,7 +1135,8 @@ internal sealed class PoseSession : IDisposable
     public (LookOutcome? Outcome, string? Problem, LookFields Routed) SetLook(int objectIndex, ActorLook target, LookFields asked, bool forceRedraw = false)
     {
         var (plugins, memory) = ActorLinks.Split(asked, Links.RouteOf(objectIndex));
-        if (plugins != LookFields.None && Links.SetToggles(objectIndex, target, plugins) is { } refused)
+        var worn = (plugins & LookFields.HatHidden) != 0 ? Appearances.Read(objectIndex)?.Drawn.Gear[GearSlot.Head] : null;
+        if (plugins != LookFields.None && Links.SetToggles(objectIndex, target, plugins, worn) is { } refused)
             return (null, refused, LookFields.None);
         // Glamourer took the weapons toggle into its state and onto the actor: on an actor the actor list hid it is put back on show, and its
         // weapon slots are hidden again at once (by their hide bits, unseen by Glamourer).
@@ -1126,7 +1146,7 @@ internal sealed class PoseSession : IDisposable
             return (null, null, plugins);
         if (plugins != LookFields.None && Appearances.Read(objectIndex) is { } now)
             target = target.Merge(now.Drawn, plugins);
-        var (outcome, problem) = Appearances.Set(objectIndex, target, memory, forceRedraw);
+        var (outcome, problem) = Appearances.Set(objectIndex, target, memory, forceRedraw, worn: worn);
         return (outcome, problem, plugins);
     }
 
@@ -1286,40 +1306,40 @@ internal sealed class PoseSession : IDisposable
         framework.Update -= OnUpdate;
         // A line-up under way puts its actor and the freezes back while everything it goes through is there.
         if (!framework.IsFrameworkUnloading)
-            SlappyAligner.Cancel();
+            Step(() => SlappyAligner.Cancel());
         // A still's camera shift before anything else, and its hook.
-        Still?.Close();
-        StillGame?.Dispose();
+        Step(() => Still?.Close());
+        Step(() => StillGame?.Dispose());
         // The animations first, while the actors are tracked and before any restore below redraws one: each actor still there in GPose gets
         // its speeds, base and mode back and plays its own base again; not while the game shuts down (nothing is touched then).
         if (Animations != null && !framework.IsFrameworkUnloading)
-            Animations.RestoreAll();
+            Step(() => Animations.RestoreAll());
         // Slappy times its links itself again, and its changes are no longer listened to.
         if (!framework.IsFrameworkUnloading)
-            SlappySetup?.Unload();
-        Slappy?.Dispose();
+            Step(() => SlappySetup?.Unload());
+        Step(() => Slappy?.Dispose());
         // An MCDF read under way stops first; its result is dropped, and the folder is emptied once our spawns are gone (below).
-        mcdfStopping.Cancel();
+        Step(mcdfStopping.Cancel);
         // So does a read of the NPC or prop sheets: it runs the plugin's code.
-        NpcSheet?.Dispose();
-        PropSheets?.Dispose();
+        Step(() => NpcSheet?.Dispose());
+        Step(() => PropSheets?.Dispose());
         // The camera first: a cutscene stopped and its hooks let go (the orbit hook too), then what a camera feature changed goes back while the
         // camera is still the baseline's.
-        Cutscene?.Abort("the plugin unloads");
-        Cameras?.Clear();
-        CameraControl?.Clear();
+        Step(() => Cutscene?.Abort("the plugin unloads"));
+        Step(() => Cameras?.Clear());
+        Step(() => CameraControl?.Clear());
         if (CameraBaseline != null)
-            RestoreCamera("the plugin unloads");
-        CameraHooks?.Dispose();
+            Step(() => RestoreCamera("the plugin unloads"));
+        Step(() => CameraHooks?.Dispose());
         // Then the world: its hooks let go and what a world feature changed put back, before the hooks are disposed. Not while the game
         // shuts down: the put-back calls game functions (festivals, weather, SSAO) whose objects go with it, as props skip theirs.
         clientState.TerritoryChanged -= OnTerritoryChanged;
         clientState.Logout -= OnLogout;
         if (WorldBaseline != null && !framework.IsFrameworkUnloading)
-            RestoreWorld(WorldExit.Unload, "the plugin unloads");
-        PostFx?.Clear();
-        PostFxHost?.Dispose();
-        WorldHooks?.Dispose();
+            Step(() => RestoreWorld(WorldExit.Unload, "the plugin unloads"));
+        Step(() => PostFx?.Clear());
+        Step(() => PostFxHost?.Dispose());
+        Step(() => WorldHooks?.Dispose());
         // The lights the same way: the camera lights' changed fields back, the imported world lights shown again, then ours destroyed (a hot
         // reload leaves none behind).
         if (Lights != null && !framework.IsFrameworkUnloading)
@@ -1333,38 +1353,41 @@ internal sealed class PoseSession : IDisposable
         if (Links != null && !framework.IsFrameworkUnloading)
             ExitLinks(LookExit.Unload, "the plugin unloads");
         // The exit emptied the override table and turned its hooks off before any put back; while the game shuts down they are only let go.
-        AppearanceHooks?.Dispose();
+        Step(() => AppearanceHooks?.Dispose());
         // The actors are still tracked: their model transforms go back first, the hidden ones show again and the statuses we added come
         // off, then our spawns and props go (a hot reload leaves none behind; a game shutting down keeps its props, PropSpawns.DeleteAll).
-        Models?.RestoreAll();
+        Step(() => Models?.RestoreAll());
         // Not while the game shuts down, as the looks' put back: the characters' memory goes with it.
         if (!framework.IsFrameworkUnloading)
-            Actions?.ShowAll();
+            Step(() => Actions?.ShowAll());
         if (Statuses != null)
-            RemoveStatuses("the plugin unloads", unloading: true);
+            Step(() => RemoveStatuses("the plugin unloads", unloading: true));
         if (Spawns != null)
-            DeleteSpawns("the plugin unloads");
+            Step(() => DeleteSpawns("the plugin unloads"));
         // The delete removed each spawn's MCDF collection and folder; what waits for a spawn, and whatever is left, goes now.
-        Mcdf?.Clear();
-        if (McdfFolders != null && McdfProcessFolders.Clear(McdfFolders) is { } left)
-            log.Warning($"The MCDF folder couldn't be emptied at unload: {left}");
+        Step(() => Mcdf?.Clear());
+        Step(() =>
+        {
+            if (McdfFolders != null && McdfProcessFolders.Clear(McdfFolders) is { } left)
+                log.Warning($"The MCDF folder couldn't be emptied at unload: {left}");
+        });
         if (Props != null)
-            DestroyProps("the plugin unloads");
+            Step(() => DestroyProps("the plugin unloads"));
         // The studio pieces too (only forgotten while the game shuts down), then their files' temporary mod (a hot reload leaves none behind).
         if (StudioSets != null)
             ClearStudio("the plugin unloads");
-        StudioGame?.Dispose();
-        TargetName?.Dispose();
-        Spawner?.Dispose();
-        Models?.Dispose();
+        Step(() => StudioGame?.Dispose());
+        Step(() => TargetName?.Dispose());
+        Step(() => Spawner?.Dispose());
+        Step(() => Models?.Dispose());
         if (GPose != null)
             GPose.StateChanged -= OnGPoseChanged;
         if (Tracker != null)
             Tracker.ActorRemoved -= OnActorRemoved;
-        Skeletons?.Dispose();
-        Physics?.Dispose();
-        Tracker?.Dispose();
-        GPose?.Dispose();
-        DropAll();
+        Step(() => Skeletons?.Dispose());
+        Step(() => Physics?.Dispose());
+        Step(() => Tracker?.Dispose());
+        Step(() => GPose?.Dispose());
+        Step(DropAll);
     }
 }

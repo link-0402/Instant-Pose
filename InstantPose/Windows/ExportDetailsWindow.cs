@@ -250,21 +250,7 @@ internal sealed class ExportDetailsWindow : ToolWindow
     /// <summary>Reads the picked picture; refused when it isn't a PNG or JPEG or is too large.</summary>
     private void Pick(string path)
     {
-        try
-        {
-            if (new FileInfo(path).Length > PoseFiles.MaximumImageBytes)
-            {
-                problem = $"The image is larger than {PoseFiles.MaximumImageBytes / (1024 * 1024)} MB.";
-                return;
-            }
-            var bytes = File.ReadAllBytes(path);
-            problem = PoseFiles.ImageProblem(bytes);
-            if (problem == null)
-                (image, imagePath) = (Convert.ToBase64String(bytes), path);
-        }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-        {
-            problem = $"Couldn't read the image: {e.Message}";
-        }
+        if (UiHelpers.ReadThumbnail(path, out problem) is { } read)
+            (image, imagePath) = (read, path);
     }
 }

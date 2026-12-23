@@ -8,8 +8,6 @@ internal sealed class SampleRing<T>(int capacity)
 
     public int Count { get; private set; }
 
-    public int Capacity => items.Length;
-
     public void Add(T item)
     {
         items[next] = item;

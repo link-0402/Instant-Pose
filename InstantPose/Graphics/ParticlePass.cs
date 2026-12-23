@@ -1,4 +1,3 @@
-using System.Runtime.InteropServices;
 using InstantPose.Game;
 
 namespace InstantPose.Graphics;
@@ -10,9 +9,8 @@ namespace InstantPose.Graphics;
 internal sealed unsafe class ParticlePass : IPostFxPass
 {
     private readonly BackdropTextureCache spriteCache = new();
-    private nint device;
+    private readonly PassObjects gpu = new(ParticleShaderSource.Hlsl, "InstantPoseParticles.hlsl");
     private bool disposed;
-    private bool compiled;
     private nint psCopy;
     private nint vsParticle;
     private nint psParticle;
@@ -21,7 +19,6 @@ internal sealed unsafe class ParticlePass : IPostFxPass
     public string Id => "particles";
     public int Order => 500;
     public string? Problem { get; private set; }
-    public bool HasLoadedSprite => spriteCache.HasTexture;
 
     public bool IsActive(in PostFxFrameData frame) =>
         frame.ParticlesActive && frame.Particles.Opacity > 0f && frame.Particles.Count > 0;
@@ -118,47 +115,19 @@ internal sealed unsafe class ParticlePass : IPostFxPass
             return;
         disposed = true;
         spriteCache.Dispose();
-        D3D11Interop.SafeRelease(ref psCopy);
-        D3D11Interop.SafeRelease(ref vsParticle);
-        D3D11Interop.SafeRelease(ref psParticle);
-        D3D11Interop.SafeRelease(ref cbuffer);
-        D3D11Interop.SafeRelease(ref device);
-        compiled = false;
+        gpu.Dispose();
     }
 
     private bool EnsureCompiled(in PostFxExecContext ctx)
     {
-        if (compiled)
-            return true;
-        if (device == 0)
+        if (gpu.Start(ctx.Device))
         {
-            D3D11Interop.AddRef(ctx.Device);
-            device = ctx.Device;
+            psCopy = gpu.PixelShader("PS_CopyInput");
+            vsParticle = gpu.VertexShader("VS_Particle");
+            psParticle = gpu.PixelShader("PS_Particle");
+            cbuffer = gpu.ConstantBuffer<ParticleFrameParams>("Particles cb");
+            Problem = gpu.Finish();
         }
-
-        Problem = null;
-        if (!ctx.CompilePixelShader(ParticleShaderSource.Hlsl, "InstantPoseParticles.hlsl", "PS_CopyInput", out psCopy, out var err) ||
-            !ctx.CompileVertexShader(ParticleShaderSource.Hlsl, "InstantPoseParticles.hlsl", "VS_Particle", out vsParticle, out err) ||
-            !ctx.CompilePixelShader(ParticleShaderSource.Hlsl, "InstantPoseParticles.hlsl", "PS_Particle", out psParticle, out err))
-        {
-            Problem = err;
-            return false;
-        }
-
-        var cbDesc = new D3D11Interop.D3D11BufferDesc
-        {
-            ByteWidth = (uint)Marshal.SizeOf<ParticleFrameParams>(),
-            Usage = D3D11Interop.D3D11UsageDefault,
-            BindFlags = D3D11Interop.D3D11BindConstantBuffer,
-        };
-        var hr = D3D11Interop.DeviceCreateBuffer(device, cbDesc, null, out cbuffer);
-        if (hr < 0)
-        {
-            Problem = $"CreateBuffer (Particles cb) failed: 0x{hr:X8}";
-            return false;
-        }
-
-        compiled = true;
-        return true;
+        return gpu.Ready;
     }
 }

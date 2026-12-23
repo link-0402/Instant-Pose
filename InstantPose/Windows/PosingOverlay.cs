@@ -313,21 +313,7 @@ internal sealed partial class PosingOverlay : Window
         var free = !editor.PrimaryLocked && (editor.Drag == DragSource.Mouse || editor.Session.Gestures.Active == null || editor.FieldEditing);
         var snap = GizmoSnap.Values(chosen, keys.Ctrl, keys.Shift, editor.AllowHoldSnap);
 
-        ImGuizmo.SetID(GizmoId);
-        ImGuizmo.BeginFrame();
-        ImGuizmo.SetDrawlist();
-        ImGuizmo.SetRect(viewport.Pos.X, viewport.Pos.Y, viewport.Size.X, viewport.Size.Y);
-        ImGuizmo.SetOrthographic(PoseGizmo.IsOrtho(projection));
-        ImGuizmo.AllowAxisFlip(editor.AllowAxisFlip);
-        ImGuizmo.Enable(free);
-        var moved = snap is { } steps
-            ? ImGuizmo.Manipulate(ref view, ref projection, operation, mode, ref matrix, ref steps.X)
-            : ImGuizmo.Manipulate(ref view, ref projection, operation, mode, ref matrix);
-        var dragging = ImGuizmo.IsUsing();
-        var over = ImGuizmo.IsOver();
-        ImGuizmo.Enable(true);
-        ImGuizmo.AllowAxisFlip(true);
-        ImGuizmo.SetID(NoGizmoId);
+        var moved = Manipulate(GizmoId, viewport, ref view, ref projection, operation, mode, free, snap, ref matrix, out var dragging, out var over);
         gizmoOver = over;
         GizmoMatrix = before;
         if (PoseGizmo.Project(shown.Translation, toClip, viewport.Pos, viewport.Size, out var centre))

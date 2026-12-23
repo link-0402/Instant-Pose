@@ -160,6 +160,8 @@ internal static class StillOpticsScenarios
         Assertions.Check(At(DofSettings.Default with { TargetActorIndex = 205, ManualDistance = 4f }) == 4f, "an actor without eyes: the set distance, as the effect does");
         Assertions.Check(MathF.Abs(At(DofSettings.Default with { FocusMode = DofFocusMode.WorldSpot, HasWorldPos = true, WorldPos = World(new Vector3(0, 0, -7), view) }) - 7f) < 1e-3f, "a world spot");
         Assertions.Check(At(DofSettings.Default with { FocusMode = DofFocusMode.Manual, ManualDistance = 1.8f }) == 1.8f, "the set distance");
+        Assertions.Check(MathF.Abs(At(DofSettings.Default with { FocusMode = DofFocusMode.WorldSpot, ManualDistance = 4f, FocusOffset = 0.5f }) - 4.5f) < 1e-3f,
+            "a world spot with no place set: the set distance with the focus offset");
     }
 
     private static void EffectsCamera()

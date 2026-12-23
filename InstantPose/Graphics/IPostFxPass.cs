@@ -1,6 +1,4 @@
 using System.Numerics;
-using System.Runtime.InteropServices;
-using System.Text;
 using InstantPose.Game;
 
 namespace InstantPose.Graphics;
@@ -84,7 +82,7 @@ internal readonly struct PostFxCaptureInputs
 /// Execution context handed to each <see cref="IPostFxPass"/> by <see cref="PostFxPipeline"/> inside a single
 /// <see cref="D3D11StateBackup"/> block. All color inputs/outputs live in linear <c>RGBA16F</c>.
 /// </summary>
-internal readonly unsafe struct PostFxExecContext
+internal readonly struct PostFxExecContext
 {
     public nint Device { get; init; }
     public nint Context { get; init; }
@@ -118,73 +116,6 @@ internal readonly unsafe struct PostFxExecContext
     public nint InputSrv { get; init; }
     public nint OutputRtv { get; init; }
     public PostFxFrameData Frame { get; init; }
-
-    public bool CompileShader(string source, string sourceName, string entry, string target, out nint blob, out string? problem)
-    {
-        blob = 0;
-        problem = null;
-        var bytes = Encoding.UTF8.GetBytes(source);
-        nint errBlob = 0;
-        try
-        {
-            int hr;
-            fixed (byte* pSrc = bytes)
-                hr = D3D11Interop.D3DCompile((nint)pSrc, (nuint)bytes.Length, sourceName, 0, 0, entry, target, 0, 0, out blob, out errBlob);
-
-            if (hr >= 0 && blob != 0)
-                return true;
-
-            var msg = errBlob != 0
-                ? Marshal.PtrToStringAnsi(D3D11Interop.BlobGetBufferPointer(errBlob), (int)D3D11Interop.BlobGetBufferSize(errBlob))
-                : $"HRESULT 0x{hr:X8}";
-            problem = $"D3DCompile ({entry}/{target}) failed: {msg?.Trim()}";
-            return false;
-        }
-        finally
-        {
-            D3D11Interop.SafeRelease(ref errBlob);
-        }
-    }
-
-    public bool CompileVertexShader(string source, string sourceName, string entry, out nint shader, out string? problem)
-    {
-        shader = 0;
-        if (!CompileShader(source, sourceName, entry, "vs_5_0", out var blob, out problem))
-            return false;
-        try
-        {
-            var hr = D3D11Interop.DeviceCreateVertexShader(
-                Device, D3D11Interop.BlobGetBufferPointer(blob), D3D11Interop.BlobGetBufferSize(blob), 0, out shader);
-            if (hr >= 0)
-                return true;
-            problem = $"CreateVertexShader ({entry}) failed: 0x{hr:X8}";
-            return false;
-        }
-        finally
-        {
-            D3D11Interop.SafeRelease(ref blob);
-        }
-    }
-
-    public bool CompilePixelShader(string source, string sourceName, string entry, out nint shader, out string? problem)
-    {
-        shader = 0;
-        if (!CompileShader(source, sourceName, entry, "ps_5_0", out var blob, out problem))
-            return false;
-        try
-        {
-            var hr = D3D11Interop.DeviceCreatePixelShader(
-                Device, D3D11Interop.BlobGetBufferPointer(blob), D3D11Interop.BlobGetBufferSize(blob), 0, out shader);
-            if (hr >= 0)
-                return true;
-            problem = $"CreatePixelShader ({entry}) failed: 0x{hr:X8}";
-            return false;
-        }
-        finally
-        {
-            D3D11Interop.SafeRelease(ref blob);
-        }
-    }
 }
 
 internal interface IPostFxPass : IDisposable

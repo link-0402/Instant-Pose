@@ -279,34 +279,19 @@ internal static class DofMath
 
     public static DofFrameParams Build(
         DofSettings settings,
-        uint width,
-        uint height,
-        float nearPlane,
-        float farPlane,
-        Vector2 depthScale,
-        bool hasDepth,
-        bool reversedZ,
-        bool isOrtho,
-        (Matrix4x4 View, Matrix4x4 Projection)? camera,
+        in EffectView view,
         float resolvedFocusMeters)
     {
         var s = settings.Sanitize();
-        var w = Math.Max(1u, width);
-        var h = Math.Max(1u, height);
         var sensorMm = SensorWidthMm(s.Sensor);
-        var focalMm = camera is { Projection: var proj } ? FocalLengthFromProjection(proj, sensorMm) : 50f;
-        var safeNear = float.IsFinite(nearPlane) && nearPlane > 1e-4f ? nearPlane : 0.1f;
-        var safeFar = float.IsFinite(farPlane) && farPlane > safeNear ? farPlane : 1000f;
-        var scale = new Vector2(
-            float.IsFinite(depthScale.X) && depthScale.X > 0.01f ? Math.Clamp(depthScale.X, 0.05f, 1f) : 1f,
-            float.IsFinite(depthScale.Y) && depthScale.Y > 0.01f ? Math.Clamp(depthScale.Y, 0.05f, 1f) : 1f);
+        var focalMm = view.Camera is { Projection: var proj } ? FocalLengthFromProjection(proj, sensorMm) : 50f;
 
-        var active = s.Enabled && hasDepth && !isOrtho;
+        var active = s.Enabled && view.HasDepth && !view.IsOrtho;
         var focusDist = Math.Clamp(float.IsFinite(resolvedFocusMeters) ? resolvedFocusMeters : s.ManualDistance, 0.10f, 500f);
 
         var flags = DofFlags.None;
-        if (reversedZ) flags |= DofFlags.ReversedZ;
-        if (hasDepth) flags |= DofFlags.HasDepth;
+        if (view.ReversedZ) flags |= DofFlags.ReversedZ;
+        if (view.HasDepth) flags |= DofFlags.HasDepth;
         if (s.FocusMode == DofFocusMode.ScreenPoint) flags |= DofFlags.ScreenFocus;
 
         return new DofFrameParams
@@ -328,16 +313,16 @@ internal static class DofMath
 
             ScreenFocusX = s.ScreenPos.X,
             ScreenFocusY = s.ScreenPos.Y,
-            DepthScaleX = scale.X,
-            DepthScaleY = scale.Y,
+            DepthScaleX = view.DepthScale.X,
+            DepthScaleY = view.DepthScale.Y,
 
-            NearPlane = safeNear,
-            AspectRatio = (float)w / h,
-            InvWidth = 1f / w,
-            InvHeight = 1f / h,
+            NearPlane = view.Near,
+            AspectRatio = view.Aspect,
+            InvWidth = view.InvSize.X,
+            InvHeight = view.InvSize.Y,
 
-            FarPlane = safeFar,
-            ResScale = w / sensorMm,
+            FarPlane = view.Far,
+            ResScale = view.Width / sensorMm,
             CocScale = 1f,
             ReservedF = 0f,
 

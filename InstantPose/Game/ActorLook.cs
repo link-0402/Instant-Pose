@@ -247,7 +247,14 @@ internal sealed record ActorLook
 /// parts that live only on the character (weapons, glasses ids, toggles, model id, alpha) are the same in both. The draw object's address and
 /// the game object's render flags are for the reports.
 /// </summary>
-internal sealed record LookRead(ActorLook Drawn, ActorLook Data, bool Human, nint DrawObject, int RenderFlags);
+internal sealed record LookRead(ActorLook Drawn, ActorLook Data, bool Human, nint DrawObject, int RenderFlags)
+{
+    /// <summary>Whether <see cref="Drawn"/>'s hat isn't drawn, though it reads as shown: Glamourer hides it for the plugins route, without the game's flag.</summary>
+    public bool HatOff { get; init; }
+
+    /// <summary>The look as it shows (<see cref="ActorLook.AsShown"/>), whoever hides the hat.</summary>
+    public ActorLook Shown => HatOff ? Drawn.WithHead(default) : Drawn.AsShown();
+}
 
 /// <summary>An actor as the appearance code names it: its object index and its character's address (an identity, compared before use).</summary>
 internal readonly record struct LookActor(int ObjectIndex, nint Address);

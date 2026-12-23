@@ -173,20 +173,8 @@ internal sealed class FacePicker(Action closeOnEscape)
         }
         // Asked before they are drawn, as Escape closes them there.
         nested |= ImGui.IsPopupOpen(RenamePopup) || ImGui.IsPopupOpen(DeletePopup);
-        if (renaming == face.Id && ImGui.BeginPopup(RenamePopup))
-        {
-            closeOnEscape();
-            if (ImGui.IsWindowAppearing())
-                ImGui.SetKeyboardFocusHere();
-            ImGui.SetNextItemWidth(200 * Theme.Current.Metrics.Scale);
-            var done = ImGui.InputTextWithHint("##face-rename-text", face.Name, ref renameText, NamedFaceFiles.MaxName, ImGuiInputTextFlags.EnterReturnsTrue);
-            if (ImGui.Button("Rename##face-rename-apply") || done)
-            {
-                problem = store.Rename(face.Id, renameText);
-                ImGui.CloseCurrentPopup();
-            }
-            ImGui.EndPopup();
-        }
+        if (renaming == face.Id && UiHelpers.RenamePopup(RenamePopup, face.Name, ref renameText, NamedFaceFiles.MaxName, closeOnEscape))
+            problem = store.Rename(face.Id, renameText);
         ImGui.SameLine();
         if (Ui.IconButton("delete", FontAwesomeIcon.Trash, "Delete", danger: true))
             ImGui.OpenPopup(DeletePopup);

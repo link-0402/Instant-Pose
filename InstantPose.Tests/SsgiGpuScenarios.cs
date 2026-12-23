@@ -95,7 +95,7 @@ internal static unsafe class SsgiGpuScenarios
                 Enabled = true, Intensity = 1.8f, RadiusMeters = 2.5f, Saturation = 1.5f, Directions = 8, Steps = 5,
                 DebugView = SsgiDebugView.BounceOnly,
             };
-            var builtGi = SsgiMath.Build(ssgiSettings, W, H, 0.1f, 1000f, Vector2.One, Vector2.One, true, true, true, false, (view, proj));
+            var builtGi = SsgiMath.Build(ssgiSettings, new EffectView(W, H, 0.1f, 1000f, Vector2.One, true, true, false, (view, proj)), Vector2.One, true);
             var frameGi = new PostFxFrameData
             {
                 Width = W, Height = H, NearPlane = 0.1f, FarPlane = 1000f, DepthScale = Vector2.One,
@@ -137,7 +137,7 @@ internal static unsafe class SsgiGpuScenarios
                 D3D11Interop.SafeRelease(ref colorTex); colorTex = CreateRgba8FromBytes(device, W, H, giColor);
                 var finalGi = frameGi with
                 {
-                    Ssgi = SsgiMath.Build(ssgiSettings with { DebugView = SsgiDebugView.Final }, W, H, 0.1f, 1000f, Vector2.One, Vector2.One, true, true, true, false, (view, proj)),
+                    Ssgi = SsgiMath.Build(ssgiSettings with { DebugView = SsgiDebugView.Final }, new EffectView(W, H, 0.1f, 1000f, Vector2.One, true, true, false, (view, proj)), Vector2.One, true),
                 };
                 pipeline.Render(context, colorTex, skyDepthTex, finalGi, captures);
                 var skyOut = ReadBack(context, colorTex, staging, W, H);
@@ -167,16 +167,16 @@ internal static unsafe class SsgiGpuScenarios
                 {
                     Enabled = true,
                     Lights = [new ShaderLightItem { Id = "k", Name = "Key", Position = new(0, 2, 3), Intensity = 3f }],
-                }, W, H, 0.1f, 1000f, Vector2.One, Vector2.One, true, true, true, false, (view, proj)),
-                SsgiActive = true, Ssgi = SsgiMath.Build(SsgiSettings.Default with { Enabled = true }, W, H, 0.1f, 1000f, Vector2.One, Vector2.One, true, true, true, false, (view, proj)),
-                AmbientOcclusionActive = true, AmbientOcclusion = DepthLightingMath.BuildAo(DepthLightingSettings.Default with { Enabled = true }, W, H, 0.1f, 1000f, Vector2.One, true, true, false, (view, proj)),
-                DepthLightingActive = true, DepthLighting = DepthLightingMath.Build(DepthLightingSettings.Default with { Enabled = true }, W, H, 0.1f, 1000f, Vector2.One, true, true, false, (view, proj)),
-                BackdropActive = true, Backdrop = BackdropMath.Build(BackdropSettings.Default with { Enabled = true }, W, H, 0.1f, 1000f, Vector2.One, true, true, view),
-                HeightFogActive = true, HeightFog = HeightFogMath.Build(HeightFogSettings.Default with { Enabled = true }, 0.1f, 1000f, Vector2.One, true, true, false, (view, proj), 0f),
-                ParticlesActive = true, Particles = ParticleMath.Build(ParticleSettings.Default with { Enabled = true, Count = 32 }, W, H, 0.1f, 1000f, Vector2.One, true, true, (view, proj), null, 0f),
+                }, new EffectView(W, H, 0.1f, 1000f, Vector2.One, true, true, false, (view, proj)), Vector2.One, true),
+                SsgiActive = true, Ssgi = SsgiMath.Build(SsgiSettings.Default with { Enabled = true }, new EffectView(W, H, 0.1f, 1000f, Vector2.One, true, true, false, (view, proj)), Vector2.One, true),
+                AmbientOcclusionActive = true, AmbientOcclusion = DepthLightingMath.BuildAo(DepthLightingSettings.Default with { Enabled = true }, new EffectView(W, H, 0.1f, 1000f, Vector2.One, true, true, false, (view, proj))),
+                DepthLightingActive = true, DepthLighting = DepthLightingMath.Build(DepthLightingSettings.Default with { Enabled = true }, new EffectView(W, H, 0.1f, 1000f, Vector2.One, true, true, false, (view, proj))),
+                BackdropActive = true, Backdrop = BackdropMath.Build(BackdropSettings.Default with { Enabled = true }, new EffectView(W, H, 0.1f, 1000f, Vector2.One, true, true, false, (view, Matrix4x4.Identity))),
+                HeightFogActive = true, HeightFog = HeightFogMath.Build(HeightFogSettings.Default with { Enabled = true }, new EffectView(W, H, 0.1f, 1000f, Vector2.One, true, true, false, (view, proj)), 0f),
+                ParticlesActive = true, Particles = ParticleMath.Build(ParticleSettings.Default with { Enabled = true, Count = 32 }, new EffectView(W, H, 0.1f, 1000f, Vector2.One, true, true, false, (view, proj)), null, 0f),
                 GodRaysActive = true, GodRays = GodRayMath.Build(GodRaySettings.Default with { Enabled = true, UseJitter = false }, W, H, 0.1f, Vector2.One, true, true, null, null),
                 BloomFlareActive = true, BloomFlare = BloomFlareMath.Build(BloomFlareSettings.Default with { Enabled = true }, W, H, 0.1f, 1000f, Vector2.One, true, true, (view, proj)),
-                DofActive = true, Dof = DofMath.Build(DofSettings.Default with { Enabled = true }, W, H, 0.1f, 1000f, Vector2.One, true, true, false, (view, proj), 4f),
+                DofActive = true, Dof = DofMath.Build(DofSettings.Default with { Enabled = true }, new EffectView(W, H, 0.1f, 1000f, Vector2.One, true, true, false, (view, proj)), 4f),
                 ColorGradeActive = true, ColorGrade = ColorGradeMath.Build(ColorGradeSettings.Default with { Enabled = true }, W, H, 0f),
             };
             Assertions.Check(pipeline.Render(context, colorTex, depthTex, chainFrame, captures) && pipeline.LastActivePassCount == 11 && pipeline.Problem == null,

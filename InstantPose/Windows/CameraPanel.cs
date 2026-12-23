@@ -393,20 +393,8 @@ internal sealed partial class CameraPanel
                 presetRenameText = record.Name;
                 ImGui.OpenPopup("rename-preset");
             }
-            if (presetRenaming == record.Name && ImGui.BeginPopup("rename-preset"))
-            {
-                closeOnEscape();
-                if (ImGui.IsWindowAppearing())
-                    ImGui.SetKeyboardFocusHere();
-                ImGui.SetNextItemWidth(200 * Theme.Current.Metrics.Scale);
-                var done = ImGui.InputTextWithHint("##rename-preset-text", record.Name, ref presetRenameText, CameraList.MaxName, ImGuiInputTextFlags.EnterReturnsTrue);
-                if (ImGui.Button("Rename##rename-preset-apply") || done)
-                {
-                    problem = store.Rename(record.Name, presetRenameText);
-                    ImGui.CloseCurrentPopup();
-                }
-                ImGui.EndPopup();
-            }
+            if (presetRenaming == record.Name && UiHelpers.RenamePopup("rename-preset", record.Name, ref presetRenameText, CameraList.MaxName, closeOnEscape))
+                problem = store.Rename(record.Name, presetRenameText);
             ImGui.SameLine();
             if (Ui.IconButton("delete", FontAwesomeIcon.Trash, "Delete", danger: true))
             {

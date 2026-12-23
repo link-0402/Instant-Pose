@@ -234,22 +234,8 @@ internal sealed class GroupPoseWindow : ToolWindow
     /// <summary>Reads the picked picture; refused when it isn't a PNG or JPEG or is too large.</summary>
     private void PickImage(string path)
     {
-        try
-        {
-            if (new FileInfo(path).Length > PoseFiles.MaximumImageBytes)
-            {
-                problem = $"The image is larger than {PoseFiles.MaximumImageBytes / (1024 * 1024)} MB.";
-                return;
-            }
-            var bytes = File.ReadAllBytes(path);
-            problem = PoseFiles.ImageProblem(bytes);
-            if (problem == null)
-                (image, imageName) = (Convert.ToBase64String(bytes), Path.GetFileName(path));
-        }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-        {
-            problem = $"Couldn't read the image: {e.Message}";
-        }
+        if (UiHelpers.ReadThumbnail(path, out problem) is { } read)
+            (image, imageName) = (read, Path.GetFileName(path));
     }
 
     private void Save(GroupPoseActions groups, string into, List<ActorId> actors, bool replace)

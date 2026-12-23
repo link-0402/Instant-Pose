@@ -1494,20 +1494,9 @@ internal sealed class SceneWindow : ToolWindow
         {
             if (npcFound.Length == 0)
                 Ui.Hint(npcSearch.Trim().Length == 0 ? "The game lists none of these." : "Nothing matches the search.");
-            var clipper = ImGui.ImGuiListClipper();
-            try
-            {
-                clipper.Begin(npcFound.Length, -1);
-                while (clipper.Step())
-                    for (var i = clipper.DisplayStart; i < clipper.DisplayEnd; i++)
-                        if (NpcRow(npcFound[i], i, size))
-                            clicked = npcFound[i];
-                clipper.End();
-            }
-            finally
-            {
-                clipper.Destroy();
-            }
+            foreach (var i in UiHelpers.RowsInView(npcFound.Length))
+                if (NpcRow(npcFound[i], i, size))
+                    clicked = npcFound[i];
         }
         ImGui.EndChild();
         if (clicked != null)
@@ -1532,19 +1521,10 @@ internal sealed class SceneWindow : ToolWindow
             ImGui.SameLine();
         }
         var clicked = ImGui.Selectable($"{entry.Label}##npc");
-        Ui.Tooltip($"{NpcCatalog.KindName(entry.Kind)} {entry.Id}, model {entry.Look.ModelId}. Has: {NpcHas(entry.Look)}. Click to spawn it.");
+        Ui.Tooltip($"{NpcCatalog.KindName(entry.Kind)} {entry.Id}, model {entry.Look.ModelId}. Has: {AppearancePanel.NpcHas(entry.Look)}. Click to spawn it.");
         ImGui.PopID();
         return clicked;
     }
-
-    /// <summary>The parts an NPC's look has, for the tooltips.</summary>
-    private static string NpcHas(NpcLook look) => string.Join(", ", new[]
-    {
-        "model",
-        look.Customize != null ? "customize" : null,
-        look.Gear != null ? "gear" : null,
-        look.Weapons != null ? "weapons" : null,
-    }.OfType<string>());
 
     /// <summary>
     /// The Lights + menu's Lighting setup... list: a search by name, description or heading, empty at each opening; the built-in setups under
@@ -1624,20 +1604,8 @@ internal sealed class SceneWindow : ToolWindow
                 setupRenameText = setup.Name;
                 ImGui.OpenPopup("rename-light-setup");
             }
-            if (setupRenaming == setup.Name && ImGui.BeginPopup("rename-light-setup"))
-            {
-                posing.CloseOnEscape();
-                if (ImGui.IsWindowAppearing())
-                    ImGui.SetKeyboardFocusHere();
-                ImGui.SetNextItemWidth(200 * Theme.Current.Metrics.Scale);
-                var done = ImGui.InputTextWithHint("##rename-light-setup-text", setup.Name, ref setupRenameText, LightSetupStore.MaxName, ImGuiInputTextFlags.EnterReturnsTrue);
-                if (ImGui.Button("Rename##rename-light-setup-apply") || done)
-                {
-                    problem = store.Rename(setup.Name, setupRenameText);
-                    ImGui.CloseCurrentPopup();
-                }
-                ImGui.EndPopup();
-            }
+            if (setupRenaming == setup.Name && UiHelpers.RenamePopup("rename-light-setup", setup.Name, ref setupRenameText, LightSetupStore.MaxName, posing.CloseOnEscape))
+                problem = store.Rename(setup.Name, setupRenameText);
             ImGui.SameLine();
             if (Ui.IconButton("delete", FontAwesomeIcon.Trash, "Delete", danger: true))
                 ImGui.OpenPopup("delete-light-setup");

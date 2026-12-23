@@ -1,6 +1,5 @@
 using System.Numerics;
 using System.Runtime.InteropServices;
-using System.Text;
 using InstantPose.Game;
 
 namespace InstantPose.Graphics;
@@ -83,7 +82,7 @@ float4 PS_LinearToSrgb(VSOut i) : SV_Target
     private bool disposed;
 
     // Shared static pipeline objects
-    private bool compiled;
+    private readonly PassObjects gpu = new(CommonHlsl, "InstantPosePostFxCommon.hlsl");
     private nint vsFullscreen;
     private nint psSrgbToLinear;
     private nint psCaptureDebug;
@@ -103,12 +102,8 @@ float4 PS_LinearToSrgb(VSOut i) : SV_Target
     private uint targetColorFormat;
     private nint colorCopyTex;
     private nint colorCopySrv;
-    private nint workATex;
-    private nint workARtv;
-    private nint workASrv;
-    private nint workBTex;
-    private nint workBRtv;
-    private nint workBSrv;
+    private RenderTarget workA;
+    private RenderTarget workB;
 
     // Cached backbuffer RTV and depth SRV
     private nint cachedBackbufferTex;
@@ -160,28 +155,14 @@ float4 PS_LinearToSrgb(VSOut i) : SV_Target
     {
         if (disposed || device == 0)
             return false;
-        if (compiled)
-            return true;
+        if (!gpu.Start(device))
+            return gpu.Ready;
 
-        Problem = null;
-        if (!CompileVertexShader("VS_Fullscreen", out vsFullscreen))
-            return false;
-        if (!CompilePixelShader("PS_SrgbToLinear", out psSrgbToLinear))
-            return false;
-        if (!CompilePixelShader("PS_CaptureDebug", out psCaptureDebug))
-            return false;
-        if (!CompilePixelShader("PS_LinearToSrgb", out psLinearToSrgb))
-            return false;
-
-        var cbDesc = new D3D11Interop.D3D11BufferDesc
-        {
-            ByteWidth = (uint)sizeof(PipelineCbData),
-            Usage = D3D11Interop.D3D11UsageDefault,
-            BindFlags = D3D11Interop.D3D11BindConstantBuffer,
-        };
-        var cbHr = D3D11Interop.DeviceCreateBuffer(device, in cbDesc, null, out pipelineCb);
-        if (cbHr < 0)
-            return Fail($"CreateBuffer (PipelineCb) failed: 0x{cbHr:X8}");
+        vsFullscreen = gpu.VertexShader("VS_Fullscreen");
+        psSrgbToLinear = gpu.PixelShader("PS_SrgbToLinear");
+        psCaptureDebug = gpu.PixelShader("PS_CaptureDebug");
+        psLinearToSrgb = gpu.PixelShader("PS_LinearToSrgb");
+        pipelineCb = gpu.ConstantBuffer<PipelineCbData>("PipelineCb");
 
         var linDesc = new D3D11Interop.D3D11SamplerDesc
         {
@@ -193,15 +174,11 @@ float4 PS_LinearToSrgb(VSOut i) : SV_Target
             ComparisonFunc = D3D11Interop.D3D11ComparisonNever,
             MaxLOD = float.MaxValue,
         };
-        var hr = D3D11Interop.DeviceCreateSamplerState(device, linDesc, out samplerLinear);
-        if (hr < 0)
-            return Fail($"CreateSamplerState (linear) failed: 0x{hr:X8}");
+        samplerLinear = gpu.Keep(D3D11Interop.DeviceCreateSamplerState(device, linDesc, out var made), made, "CreateSamplerState (linear)");
 
         var ptDesc = linDesc;
         ptDesc.Filter = D3D11Interop.D3D11FilterMinMagMipPoint;
-        hr = D3D11Interop.DeviceCreateSamplerState(device, ptDesc, out samplerPoint);
-        if (hr < 0)
-            return Fail($"CreateSamplerState (point) failed: 0x{hr:X8}");
+        samplerPoint = gpu.Keep(D3D11Interop.DeviceCreateSamplerState(device, ptDesc, out made), made, "CreateSamplerState (point)");
 
         var opaqueDesc = new D3D11Interop.D3D11BlendDesc
         {
@@ -217,25 +194,19 @@ float4 PS_LinearToSrgb(VSOut i) : SV_Target
                 RenderTargetWriteMask = 0x0F,
             },
         };
-        hr = D3D11Interop.DeviceCreateBlendState(device, opaqueDesc, out blendOpaque);
-        if (hr < 0)
-            return Fail($"CreateBlendState (opaque) failed: 0x{hr:X8}");
+        blendOpaque = gpu.Keep(D3D11Interop.DeviceCreateBlendState(device, opaqueDesc, out made), made, "CreateBlendState (opaque)");
 
         var alphaDesc = opaqueDesc;
         alphaDesc.Rt0.BlendEnable = 1;
         alphaDesc.Rt0.SrcBlend = D3D11Interop.D3D11BlendSrcAlpha;
         alphaDesc.Rt0.DestBlend = D3D11Interop.D3D11BlendInvSrcAlpha;
-        hr = D3D11Interop.DeviceCreateBlendState(device, alphaDesc, out blendAlpha);
-        if (hr < 0)
-            return Fail($"CreateBlendState (alpha) failed: 0x{hr:X8}");
+        blendAlpha = gpu.Keep(D3D11Interop.DeviceCreateBlendState(device, alphaDesc, out made), made, "CreateBlendState (alpha)");
 
         var addDesc = opaqueDesc;
         addDesc.Rt0.BlendEnable = 1;
         addDesc.Rt0.SrcBlend = D3D11Interop.D3D11BlendOne;
         addDesc.Rt0.DestBlend = D3D11Interop.D3D11BlendOne;
-        hr = D3D11Interop.DeviceCreateBlendState(device, addDesc, out blendAdditive);
-        if (hr < 0)
-            return Fail($"CreateBlendState (additive) failed: 0x{hr:X8}");
+        blendAdditive = gpu.Keep(D3D11Interop.DeviceCreateBlendState(device, addDesc, out made), made, "CreateBlendState (additive)");
 
         var dsDesc = new D3D11Interop.D3D11DepthStencilDesc
         {
@@ -248,9 +219,7 @@ float4 PS_LinearToSrgb(VSOut i) : SV_Target
             FrontFace = new D3D11Interop.D3D11DepthStencilOpDesc { StencilFailOp = 1, StencilDepthFailOp = 1, StencilPassOp = 1, StencilFunc = 8 },
             BackFace = new D3D11Interop.D3D11DepthStencilOpDesc { StencilFailOp = 1, StencilDepthFailOp = 1, StencilPassOp = 1, StencilFunc = 8 },
         };
-        hr = D3D11Interop.DeviceCreateDepthStencilState(device, dsDesc, out depthDisabled);
-        if (hr < 0)
-            return Fail($"CreateDepthStencilState failed: 0x{hr:X8}");
+        depthDisabled = gpu.Keep(D3D11Interop.DeviceCreateDepthStencilState(device, dsDesc, out made), made, "CreateDepthStencilState");
 
         var rsDesc = new D3D11Interop.D3D11RasterizerDesc
         {
@@ -258,12 +227,10 @@ float4 PS_LinearToSrgb(VSOut i) : SV_Target
             CullMode = D3D11Interop.D3D11CullNone,
             DepthClipEnable = 1,
         };
-        hr = D3D11Interop.DeviceCreateRasterizerState(device, rsDesc, out rasterNone);
-        if (hr < 0)
-            return Fail($"CreateRasterizerState failed: 0x{hr:X8}");
+        rasterNone = gpu.Keep(D3D11Interop.DeviceCreateRasterizerState(device, rsDesc, out made), made, "CreateRasterizerState");
 
-        compiled = true;
-        return true;
+        Problem = gpu.Finish();
+        return gpu.Ready;
     }
 
     /// <param name="aoWrittenToGame">The mid-frame AO went into the game's AO texture this frame and the composite read it
@@ -387,7 +354,7 @@ float4 PS_LinearToSrgb(VSOut i) : SV_Target
 
             // Seed linear working target A from the sRGB backbuffer copy
             BindFullscreenState(context, samplers, blendFactor, &fullVp);
-            var rt = workARtv;
+            var rt = workA.Rtv;
             D3D11Interop.ContextOMSetRenderTargets(context, 1, &rt, 0);
             srvs[0] = colorCopySrv;
             srvs[1] = 0;
@@ -398,10 +365,10 @@ float4 PS_LinearToSrgb(VSOut i) : SV_Target
             D3D11Interop.ContextOMSetRenderTargets(context, 0, null, 0);
             D3D11Interop.ContextPSSetShaderResources(context, 0, 9, nullSrvs);
 
-            var currentSrv = workASrv;
-            var currentRtv = workARtv;
-            var nextSrv = workBSrv;
-            var nextRtv = workBRtv;
+            var currentSrv = workA.Srv;
+            var currentRtv = workA.Rtv;
+            var nextSrv = workB.Srv;
+            var nextRtv = workB.Rtv;
 
             string? passProblem = null;
             for (var i = 0; i < passes.Count; i++)
@@ -585,12 +552,8 @@ float4 PS_LinearToSrgb(VSOut i) : SV_Target
 
         D3D11Interop.SafeRelease(ref colorCopySrv);
         D3D11Interop.SafeRelease(ref colorCopyTex);
-        D3D11Interop.SafeRelease(ref workASrv);
-        D3D11Interop.SafeRelease(ref workARtv);
-        D3D11Interop.SafeRelease(ref workATex);
-        D3D11Interop.SafeRelease(ref workBSrv);
-        D3D11Interop.SafeRelease(ref workBRtv);
-        D3D11Interop.SafeRelease(ref workBTex);
+        workA.Release();
+        workB.Release();
 
         targetWidth = 0;
         targetHeight = 0;
@@ -606,19 +569,7 @@ float4 PS_LinearToSrgb(VSOut i) : SV_Target
             passes[i].Dispose();
         passes.Clear();
         ReleaseTargets();
-        D3D11Interop.SafeRelease(ref vsFullscreen);
-        D3D11Interop.SafeRelease(ref psSrgbToLinear);
-        D3D11Interop.SafeRelease(ref psCaptureDebug);
-        D3D11Interop.SafeRelease(ref psLinearToSrgb);
-        D3D11Interop.SafeRelease(ref pipelineCb);
-        D3D11Interop.SafeRelease(ref samplerLinear);
-        D3D11Interop.SafeRelease(ref samplerPoint);
-        D3D11Interop.SafeRelease(ref blendOpaque);
-        D3D11Interop.SafeRelease(ref blendAlpha);
-        D3D11Interop.SafeRelease(ref blendAdditive);
-        D3D11Interop.SafeRelease(ref depthDisabled);
-        D3D11Interop.SafeRelease(ref rasterNone);
-        compiled = false;
+        gpu.Dispose();
         D3D11Interop.SafeRelease(ref device);
     }
 
@@ -640,17 +591,13 @@ float4 PS_LinearToSrgb(VSOut i) : SV_Target
 
     private bool EnsureTargets(uint width, uint height, uint colorFormat)
     {
-        if (targetWidth == width && targetHeight == height && targetColorFormat == colorFormat && colorCopyTex != 0 && workBSrv != 0)
+        if (targetWidth == width && targetHeight == height && targetColorFormat == colorFormat && colorCopyTex != 0 && workB.Srv != 0)
             return true;
 
         D3D11Interop.SafeRelease(ref colorCopySrv);
         D3D11Interop.SafeRelease(ref colorCopyTex);
-        D3D11Interop.SafeRelease(ref workASrv);
-        D3D11Interop.SafeRelease(ref workARtv);
-        D3D11Interop.SafeRelease(ref workATex);
-        D3D11Interop.SafeRelease(ref workBSrv);
-        D3D11Interop.SafeRelease(ref workBRtv);
-        D3D11Interop.SafeRelease(ref workBTex);
+        workA.Release();
+        workB.Release();
         targetWidth = 0;
         targetHeight = 0;
         targetColorFormat = 0;
@@ -658,10 +605,9 @@ float4 PS_LinearToSrgb(VSOut i) : SV_Target
         var srvFormat = D3D11Interop.NonTypelessColorFormat(colorFormat);
         if (!CreateColorCopy(width, height, srvFormat))
             return false;
-        if (!CreateHdrTarget(width, height, out workATex, out workARtv, out workASrv))
-            return false;
-        if (!CreateHdrTarget(width, height, out workBTex, out workBRtv, out workBSrv))
-            return false;
+        string? Make(ref RenderTarget target) => target.Create(device, width, height, D3D11Interop.DxgiFormatR16G16B16A16Float, "RGBA16F");
+        if ((Make(ref workA) ?? Make(ref workB)) is { } problem)
+            return Fail(problem);
 
         targetWidth = width;
         targetHeight = height;
@@ -696,49 +642,6 @@ float4 PS_LinearToSrgb(VSOut i) : SV_Target
         hr = D3D11Interop.DeviceCreateShaderResourceView(device, colorCopyTex, &srvDesc, out colorCopySrv);
         if (hr < 0)
             return Fail($"CreateShaderResourceView (ColorCopy) failed: 0x{hr:X8}");
-
-        return true;
-    }
-
-    private bool CreateHdrTarget(uint width, uint height, out nint tex, out nint rtv, out nint srv)
-    {
-        tex = 0;
-        rtv = 0;
-        srv = 0;
-        var desc = new D3D11Interop.D3D11Texture2DDesc
-        {
-            Width = width,
-            Height = height,
-            MipLevels = 1,
-            ArraySize = 1,
-            Format = D3D11Interop.DxgiFormatR16G16B16A16Float,
-            SampleDesc = new D3D11Interop.DxgiSampleDesc { Count = 1, Quality = 0 },
-            Usage = D3D11Interop.D3D11UsageDefault,
-            BindFlags = D3D11Interop.D3D11BindRenderTarget | D3D11Interop.D3D11BindShaderResource,
-        };
-        var hr = D3D11Interop.DeviceCreateTexture2D(device, desc, null, out tex);
-        if (hr < 0)
-            return Fail($"CreateTexture2D (RGBA16F) failed: 0x{hr:X8}");
-
-        var rtvDesc = new D3D11Interop.D3D11RenderTargetViewDesc
-        {
-            Format = D3D11Interop.DxgiFormatR16G16B16A16Float,
-            ViewDimension = D3D11Interop.D3D11RtvDimensionTexture2D,
-        };
-        hr = D3D11Interop.DeviceCreateRenderTargetView(device, tex, &rtvDesc, out rtv);
-        if (hr < 0)
-            return Fail($"CreateRenderTargetView (RGBA16F) failed: 0x{hr:X8}");
-
-        var srvDesc = new D3D11Interop.D3D11ShaderResourceViewDesc
-        {
-            Format = D3D11Interop.DxgiFormatR16G16B16A16Float,
-            ViewDimension = D3D11Interop.D3D11SrvDimensionTexture2D,
-            MostDetailedMip = 0,
-            MipLevels = 1,
-        };
-        hr = D3D11Interop.DeviceCreateShaderResourceView(device, tex, &srvDesc, out srv);
-        if (hr < 0)
-            return Fail($"CreateShaderResourceView (RGBA16F) failed: 0x{hr:X8}");
 
         return true;
     }
@@ -823,65 +726,6 @@ float4 PS_LinearToSrgb(VSOut i) : SV_Target
 
         cachedTex = depthTex;
         return cachedSrv;
-    }
-
-    private bool CompileVertexShader(string entry, out nint shader)
-    {
-        shader = 0;
-        if (!CompileShader(entry, "vs_5_0", out var blob))
-            return false;
-        try
-        {
-            var hr = D3D11Interop.DeviceCreateVertexShader(
-                device, D3D11Interop.BlobGetBufferPointer(blob), D3D11Interop.BlobGetBufferSize(blob), 0, out shader);
-            return hr >= 0 || Fail($"CreateVertexShader ({entry}) failed: 0x{hr:X8}");
-        }
-        finally
-        {
-            D3D11Interop.SafeRelease(ref blob);
-        }
-    }
-
-    private bool CompilePixelShader(string entry, out nint shader)
-    {
-        shader = 0;
-        if (!CompileShader(entry, "ps_5_0", out var blob))
-            return false;
-        try
-        {
-            var hr = D3D11Interop.DeviceCreatePixelShader(
-                device, D3D11Interop.BlobGetBufferPointer(blob), D3D11Interop.BlobGetBufferSize(blob), 0, out shader);
-            return hr >= 0 || Fail($"CreatePixelShader ({entry}) failed: 0x{hr:X8}");
-        }
-        finally
-        {
-            D3D11Interop.SafeRelease(ref blob);
-        }
-    }
-
-    private bool CompileShader(string entry, string target, out nint blob)
-    {
-        blob = 0;
-        var bytes = Encoding.UTF8.GetBytes(CommonHlsl);
-        nint errBlob = 0;
-        try
-        {
-            int hr;
-            fixed (byte* pSrc = bytes)
-                hr = D3D11Interop.D3DCompile((nint)pSrc, (nuint)bytes.Length, "InstantPosePostFxCommon.hlsl", 0, 0, entry, target, 0, 0, out blob, out errBlob);
-
-            if (hr >= 0 && blob != 0)
-                return true;
-
-            var msg = errBlob != 0
-                ? System.Runtime.InteropServices.Marshal.PtrToStringAnsi(D3D11Interop.BlobGetBufferPointer(errBlob), (int)D3D11Interop.BlobGetBufferSize(errBlob))
-                : $"HRESULT 0x{hr:X8}";
-            return Fail($"D3DCompile ({entry}/{target}) failed: {msg?.Trim()}");
-        }
-        finally
-        {
-            D3D11Interop.SafeRelease(ref errBlob);
-        }
     }
 
     private static Vector2 SanitizeScale(Vector2 scale)

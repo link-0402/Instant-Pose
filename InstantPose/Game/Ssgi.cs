@@ -140,92 +140,46 @@ internal static class SsgiMath
 {
     public static SsgiFrameParams Build(
         SsgiSettings settings,
-        uint width,
-        uint height,
-        float nearPlane,
-        float farPlane,
-        Vector2 depthScale,
+        in EffectView view,
         Vector2 gbufScale,
-        bool hasDepth,
-        bool hasGBuffer,
-        bool reversedZ,
-        bool isOrtho,
-        (Matrix4x4 View, Matrix4x4 Projection)? camera)
+        bool hasGBuffer)
     {
         var s = settings.Sanitize();
-        var w = Math.Max(1u, width);
-        var h = Math.Max(1u, height);
-        var hw = Math.Max(1u, w / 2u);
-        var hh = Math.Max(1u, h / 2u);
-        var safeNear = float.IsFinite(nearPlane) && nearPlane > 1e-4f ? nearPlane : 0.1f;
-        var safeFar = float.IsFinite(farPlane) && farPlane > safeNear ? farPlane : 1000f;
-
-        var camRight = Vector3.UnitX;
-        var camUp = Vector3.UnitY;
-        var camForward = -Vector3.UnitZ;
-        var projM11 = 1.732f;
-        var invProjX = 1f / projM11;
-        var invProjY = 1f / (projM11 * ((float)w / h));
-
-        if (camera is { View: var v, Projection: var proj })
-        {
-            if (Matrix4x4.Invert(v, out var invV))
-            {
-                camRight = SafeNorm(new Vector3(invV.M11, invV.M12, invV.M13), Vector3.UnitX);
-                camUp = SafeNorm(new Vector3(invV.M21, invV.M22, invV.M23), Vector3.UnitY);
-                camForward = SafeNorm(new Vector3(-invV.M31, -invV.M32, -invV.M33), -Vector3.UnitZ);
-            }
-            if (float.IsFinite(proj.M11) && MathF.Abs(proj.M11) > 1e-4f)
-            {
-                projM11 = proj.M11;
-                invProjX = 1f / proj.M11;
-            }
-            if (float.IsFinite(proj.M22) && MathF.Abs(proj.M22) > 1e-4f)
-                invProjY = 1f / proj.M22;
-        }
+        var hw = Math.Max(1u, view.Width / 2u);
+        var hh = Math.Max(1u, view.Height / 2u);
 
         var flags = SsgiFlags.None;
-        if (reversedZ) flags |= SsgiFlags.ReversedZ;
-        if (hasDepth) flags |= SsgiFlags.HasDepth;
-        if (isOrtho) flags |= SsgiFlags.IsOrtho;
+        if (view.ReversedZ) flags |= SsgiFlags.ReversedZ;
+        if (view.HasDepth) flags |= SsgiFlags.HasDepth;
+        if (view.IsOrtho) flags |= SsgiFlags.IsOrtho;
         if (hasGBuffer) flags |= SsgiFlags.HasGBuffer;
 
         return new SsgiFrameParams
         {
-            ScreenSize = new Vector2(w, h),
-            InvScreenSize = new Vector2(1f / w, 1f / h),
+            ScreenSize = view.Size,
+            InvScreenSize = view.InvSize,
             HalfSize = new Vector2(hw, hh),
             InvHalfSize = new Vector2(1f / hw, 1f / hh),
-            DepthScale = ClampScale(depthScale),
-            GBufScale = ClampScale(gbufScale),
-            InvProjX = invProjX,
-            InvProjY = invProjY,
-            ProjM11 = projM11,
-            NearPlane = safeNear,
-            FarPlane = safeFar,
+            DepthScale = view.DepthScale,
+            GBufScale = EffectView.ClampScale(gbufScale),
+            InvProjX = view.InvProjX,
+            InvProjY = view.InvProjY,
+            ProjM11 = view.ProjM11,
+            NearPlane = view.Near,
+            FarPlane = view.Far,
             Intensity = s.Enabled ? s.Intensity : 0f,
             RadiusMeters = s.RadiusMeters,
             ThicknessMeters = s.ThicknessMeters,
             Saturation = s.Saturation,
             BilateralSharpness = s.BilateralSharpness,
             MaxLuma = s.MaxLuma,
-            CamRight = camRight,
-            CamUp = camUp,
-            CamForward = camForward,
+            CamRight = view.CamRight,
+            CamUp = view.CamUp,
+            CamForward = view.CamForward,
             Directions = (uint)s.Directions,
             Steps = (uint)s.Steps,
             Flags = (uint)flags,
             DebugView = (uint)s.DebugView,
         };
-    }
-
-    private static Vector2 ClampScale(Vector2 s) => new(
-        float.IsFinite(s.X) && s.X > 0.01f ? Math.Clamp(s.X, 0.05f, 1f) : 1f,
-        float.IsFinite(s.Y) && s.Y > 0.01f ? Math.Clamp(s.Y, 0.05f, 1f) : 1f);
-
-    private static Vector3 SafeNorm(Vector3 v, Vector3 fallback)
-    {
-        var len = v.Length();
-        return float.IsFinite(len) && len > 1e-5f ? v / len : fallback;
     }
 }

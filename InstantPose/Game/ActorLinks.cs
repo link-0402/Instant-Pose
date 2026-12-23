@@ -1,3 +1,5 @@
+using System.Text.Json.Nodes;
+
 namespace InstantPose.Game;
 
 /// <summary>Where an actor's toggles go (p7-map row P7.8): Instant Pose's own memory writes (the default) or Glamourer.</summary>
@@ -93,6 +95,24 @@ internal interface ISpawnLinks
 
     /// <summary>Whether our spawn at the index carries an MCDF file now.</summary>
     bool HasMcdf(int objectIndex);
+
+    /// <summary>Whether the state our spawn at the index had before its first design is kept, for the design taken off.</summary>
+    bool HasDesign(int objectIndex);
+}
+
+/// <summary>The toggles the plugins route sent, as they were sent: what Glamourer shows, which the game's own flags don't say.</summary>
+/// <param name="Named">The toggles sent.</param>
+/// <param name="Set">Those of them sent as set: hidden, or the visor toggled.</param>
+/// <param name="Hat">While the hat is hidden, the one under the head slot drawn empty.</param>
+/// <param name="HatChanged">Whether that hat was changed while hidden, so Glamourer shows the one from before.</param>
+internal readonly record struct SentToggles(LookFields Named, LookFields Set, LookGear Hat, bool HatChanged)
+{
+    public bool HatHidden => Of(LookFields.HatHidden, false);
+
+    /// <summary>The toggle as sent, else as <paramref name="read"/>.</summary>
+    public bool Of(LookFields toggle, bool read) => (Named & toggle) != 0 ? (Set & toggle) != 0 : read;
+
+    public SentToggles With(LookFields toggle, bool set) => this with { Named = Named | toggle, Set = set ? Set | toggle : Set & ~toggle };
 }
 
 /// <summary>
@@ -122,8 +142,11 @@ internal sealed class LinkRecord(LinkPlugin plugin, LinkIdentity identity, long 
     /// <summary>The toggles the plugins route sent through it.</summary>
     public LookFields Toggles { get; set; }
 
-    /// <summary>The toggles sent since the last design, as they were sent: what Glamourer shows, which the game's own flags don't say.</summary>
-    public Dictionary<LookFields, bool> Sent { get; } = [];
+    /// <summary>The toggles sent since the last design.</summary>
+    public SentToggles Sent { get; set; }
+
+    /// <summary>On our spawn with a design, those sent before its first one: the state put back as the design comes off holds them.</summary>
+    public SentToggles SentBefore { get; set; }
 }
 
 /// <summary>
@@ -146,8 +169,11 @@ internal sealed class LinkRecord(LinkPlugin plugin, LinkIdentity identity, long 
 /// warning, its record dropped. A plugin switched off in Settings (<see cref="PluginSwitches"/>, P8.7a) takes no new change (a design, a
 /// profile, toggles, the route to plugins), refused with why; every put back still runs. No game access: the offline tests compile this file. Framework thread only.
 /// </summary>
+/// <param name="lookPut">Told each actor, not one of our spawns, a whole Glamourer look went on: a design, or the state from before it put back by the user.</param>
+/// <param name="drawHat">Draws a hat changed while hidden, once it shows again (<see cref="ActorAppearances.DrawHat"/>).</param>
 internal sealed class ActorLinks(ILinkGame game, ILinkLooks looks, ILinkProfiles profiles, ISpawnLinks spawns, Action<string>? warn = null,
-    Func<int, bool>? memoryChanged = null, Func<int, bool>? redrawing = null, PluginSwitches? switches = null)
+    Func<int, bool>? memoryChanged = null, Func<int, bool>? redrawing = null, PluginSwitches? switches = null, Action<int>? lookPut = null,
+    Action<int, LookGear>? drawHat = null)
 {
     public const string NotGPosing = "Plugin changes only work in GPose.";
     public const string NoGlamourer = "Glamourer isn't loaded or its version isn't supported.";
@@ -212,13 +238,22 @@ internal sealed class ActorLinks(ILinkGame game, ILinkLooks looks, ILinkProfiles
     /// Glamourer's meta state for a toggle and its value for the look (Glamourer.Api 2.8 <c>MetaFlag</c>: HatState 2, VisorState 4,
     /// WeaponState 8, EarState 16; true shows the hat, weapon and ears, and toggles the visor).
     /// </summary>
-    public static (ulong Flag, bool Value) GlamourerMeta(LookFields toggle, ActorLook look) => toggle switch
+    public static (ulong Flag, bool Value) GlamourerMeta(LookFields toggle, ActorLook look) => GlamourerMeta(toggle, toggle switch
     {
-        LookFields.HatHidden => (2, !look.HatHidden),
-        LookFields.VisorToggled => (4, look.VisorToggled),
-        LookFields.WeaponHidden => (8, !look.WeaponHidden),
-        LookFields.VieraEarsHidden => (16, !look.VieraEarsHidden),
+        LookFields.HatHidden => look.HatHidden,
+        LookFields.VisorToggled => look.VisorToggled,
+        LookFields.WeaponHidden => look.WeaponHidden,
+        LookFields.VieraEarsHidden => look.VieraEarsHidden,
         _ => throw new ArgumentOutOfRangeException(nameof(toggle), toggle, "Not one toggle."),
+    });
+
+    // For the toggle's own value in a look.
+    private static (ulong Flag, bool Value) GlamourerMeta(LookFields toggle, bool set) => toggle switch
+    {
+        LookFields.HatHidden => (2, !set),
+        LookFields.VisorToggled => (4, set),
+        LookFields.WeaponHidden => (8, !set),
+        _ => (16, !set),
     };
 
     /// <summary>
@@ -228,17 +263,31 @@ internal sealed class ActorLinks(ILinkGame game, ILinkLooks looks, ILinkProfiles
     /// </summary>
     public ActorLook AsSent(int objectIndex, ActorLook look)
     {
-        if (RouteOf(objectIndex) != LookRoute.Plugins || !routes.TryGetValue(objectIndex, out var actor)
-            || records.Find(record => record.Plugin == LinkPlugin.Glamourer && record.Actors.Contains(actor)) is not { Sent.Count: > 0 } record)
+        if (Routed(objectIndex) is not { Sent: { Named: not LookFields.None } sent })
             return look;
         return look with
         {
-            HatHidden = record.Sent.GetValueOrDefault(LookFields.HatHidden, look.HatHidden),
-            VisorToggled = record.Sent.GetValueOrDefault(LookFields.VisorToggled, look.VisorToggled),
-            WeaponHidden = record.Sent.GetValueOrDefault(LookFields.WeaponHidden, look.WeaponHidden),
-            VieraEarsHidden = record.Sent.GetValueOrDefault(LookFields.VieraEarsHidden, look.VieraEarsHidden),
+            HatHidden = sent.Of(LookFields.HatHidden, look.HatHidden),
+            VisorToggled = sent.Of(LookFields.VisorToggled, look.VisorToggled),
+            WeaponHidden = sent.Of(LookFields.WeaponHidden, look.WeaponHidden),
+            VieraEarsHidden = sent.Of(LookFields.VieraEarsHidden, look.VieraEarsHidden),
         };
     }
+
+    /// <summary>The hat the route had Glamourer hide on the actor: as it was drawn then, or as changed since (<see cref="HatUnder"/>). Null when none is hidden.</summary>
+    public LookGear? HiddenHat(int objectIndex) => Routed(objectIndex) is { Sent: { HatHidden: true } sent } ? sent.Hat : null;
+
+    /// <summary>The hidden hat was changed: <paramref name="hat"/> is the one to draw once it shows again.</summary>
+    public void HatUnder(int objectIndex, LookGear hat)
+    {
+        if (Routed(objectIndex) is { Sent.HatHidden: true } record)
+            record.Sent = record.Sent with { Hat = hat, HatChanged = true };
+    }
+
+    private LinkRecord? Routed(int objectIndex) =>
+        RouteOf(objectIndex) == LookRoute.Plugins && routes.TryGetValue(objectIndex, out var actor) ? Glamoured(actor) : null;
+
+    private LinkRecord? Glamoured(LookActor actor) => records.Find(record => record.Plugin == LinkPlugin.Glamourer && record.Actors.Contains(actor));
 
     /// <summary>The guard for every change: an index from 200, in GPose, a tracked actor still there; or why not.</summary>
     public (LookActor? Actor, string? Problem) Resolve(int objectIndex)
@@ -316,15 +365,42 @@ internal sealed class ActorLinks(ILinkGame game, ILinkLooks looks, ILinkProfiles
         var (applied, problem) = spawns.ApplyMcdf(objectIndex, load);
         if ((applied || had) && game.Tracked(objectIndex) is { } actor)
         {
-            Resent(actor);
+            // The file's look can hold toggles of its own, and no design is left to take off.
+            if (Glamoured(actor) is { } record)
+                record.Sent = record.SentBefore = default;
             pending.RemoveAll(wait => wait.Actor.ObjectIndex == objectIndex);
             pending.Add((actor, ActorSpawns.CollectionFrames, 0));
         }
         return (applied, problem);
     }
 
-    /// <summary>A whole look went on the actor through Glamourer: it can hold toggles of its own, so those sent before no longer say what shows.</summary>
-    private void Resent(LookActor actor) => records.Find(record => record.Plugin == LinkPlugin.Glamourer && record.Actors.Contains(actor))?.Sent.Clear();
+    /// <summary>
+    /// The Glamourer state of our spawn at the index was dropped for a look edit (<see cref="ActorSpawns.DropLook"/>), and the toggles sent for it
+    /// with it: they are sent again. With Glamourer switched off since, they are forgotten, as nothing holds them any more.
+    /// </summary>
+    public void SendAgain(int objectIndex)
+    {
+        if (game.Tracked(objectIndex) is not { } actor || Glamoured(actor) is not { } record)
+            return;
+        if (switches?.Allowed(LinkPlugin.Glamourer) == false)
+        {
+            record.Sent = default;
+            return;
+        }
+        foreach (var toggle in ToggleOrder.Where(toggle => (record.Sent.Named & toggle) != 0))
+        {
+            var (flag, value) = GlamourerMeta(toggle, record.Sent.Of(toggle, false));
+            if (looks.SetMeta(objectIndex, flag, value) is { Status: not (LinkStatus.Done or LinkStatus.Nothing) } refused)
+                warn?.Invoke($"Object {objectIndex}: Glamourer didn't keep {ActorLook.Describe(toggle)} ({Describe(refused, "Glamourer")}).");
+        }
+    }
+
+    private void TellLookPut(LinkRecord record)
+    {
+        if (record.Plugin == LinkPlugin.Glamourer)
+            foreach (var actor in record.Actors.Where(actor => !spawns.Owns(actor.ObjectIndex)))
+                lookPut?.Invoke(actor.ObjectIndex);
+    }
 
     /// <summary>A Glamourer design on the actor, once and unlocked; null puts Glamourer back as it was. Why not, or null.</summary>
     public string? SetDesign(int objectIndex, PartnerLink? design)
@@ -334,9 +410,17 @@ internal sealed class ActorLinks(ILinkGame game, ILinkLooks looks, ILinkProfiles
             return problem;
         if (spawns.Owns(objectIndex))
         {
+            var had = spawns.HasDesign(objectIndex);
             var refusal = spawns.SetDesign(objectIndex, design);
-            if (refusal == null)
-                Resent(actor);
+            if (Glamoured(actor) is { } held)
+            {
+                if (!had && spawns.HasDesign(objectIndex))
+                    held.SentBefore = held.Sent;
+                if (refusal == null)
+                    held.Sent = design == null ? held.SentBefore : AfterDesign(objectIndex, held.Sent);
+                if (refusal == null && design == null)
+                    held.SentBefore = default;
+            }
             return refusal;
         }
         if (design == null)
@@ -348,14 +432,38 @@ internal sealed class ActorLinks(ILinkGame game, ILinkLooks looks, ILinkProfiles
         if (outcome.Status is LinkStatus.Done or LinkStatus.Nothing)
         {
             record.Picked = design.Name;
-            // A design can hold toggles of its own.
-            record.Sent.Clear();
+            record.Sent = AfterDesign(objectIndex, record.Sent);
+            TellLookPut(record);
             return null;
         }
         Abandon(record, fresh);
         return outcome.Status == LinkStatus.Missing
             ? $"Design \"{design.Name}\" no longer exists."
             : $"Glamourer couldn't apply the design \"{design.Name}\" ({Describe(outcome, "Glamourer")}).";
+    }
+
+    /// <summary>
+    /// The toggles in <paramref name="sent"/> as Glamourer holds them once a design went on, which sets only those it applies; none when its
+    /// state can't be read. The hat under a hidden one stays the one known, as the state names an item, not its model.
+    /// </summary>
+    private SentToggles AfterDesign(int objectIndex, SentToggles sent)
+    {
+        var after = new SentToggles { Hat = sent.HatHidden ? sent.Hat : default };
+        if (sent.Named == LookFields.None || looks.Read(objectIndex).State is not { } state || LookColours.Open(state)?["Equipment"] is not JsonObject gear)
+            return after with { Hat = default };
+        foreach (var toggle in ToggleOrder.Where(toggle => (sent.Named & toggle) != 0))
+        {
+            var (name, value) = toggle switch
+            {
+                LookFields.HatHidden => ("Hat", "Show"),
+                LookFields.VisorToggled => ("Visor", "IsToggled"),
+                LookFields.WeaponHidden => ("Weapon", "Show"),
+                _ => ("VieraEars", "Show"),
+            };
+            if ((gear[name] as JsonObject)?[value] is JsonValue held && held.TryGetValue(out bool on))
+                after = after.With(toggle, toggle == LookFields.VisorToggled ? on : !on);
+        }
+        return after;
     }
 
     /// <summary>A Customize+ profile on the actor as a temporary one; null takes ours off. Why not, or null.</summary>
@@ -397,9 +505,10 @@ internal sealed class ActorLinks(ILinkGame game, ILinkLooks looks, ILinkProfiles
 
     /// <summary>
     /// The plugins route's part of a look change: each toggle in <paramref name="fields"/> sent to Glamourer as <paramref name="target"/> has
-    /// it, recorded as a design is. Why not, or null; a toggle Glamourer took stays recorded when a later one fails.
+    /// it, recorded as a design is. <paramref name="worn"/>: the hat drawn now, when it isn't the target's. Why not, or null; a toggle Glamourer
+    /// took stays recorded when a later one fails.
     /// </summary>
-    public string? SetToggles(int objectIndex, ActorLook target, LookFields fields)
+    public string? SetToggles(int objectIndex, ActorLook target, LookFields fields, LookGear? worn = null)
     {
         fields &= LookFields.Toggles;
         if (fields == LookFields.None)
@@ -421,7 +530,13 @@ internal sealed class ActorLinks(ILinkGame game, ILinkLooks looks, ILinkProfiles
             {
                 record.Toggles |= toggle;
                 // The hat, weapon and ears are sent as shown, the look says hidden.
-                record.Sent[toggle] = toggle == LookFields.VisorToggled ? value : !value;
+                var set = toggle == LookFields.VisorToggled ? value : !value;
+                var before = record.Sent;
+                record.Sent = before.With(toggle, set);
+                if (toggle == LookFields.HatHidden && set && !before.HatHidden)
+                    record.Sent = record.Sent with { Hat = worn ?? target.Gear[GearSlot.Head], HatChanged = false };
+                else if (toggle == LookFields.HatHidden && !set && before is { HatHidden: true, HatChanged: true })
+                    drawHat?.Invoke(objectIndex, before.Hat);
             }
             else
                 failed.Add($"{ActorLook.Describe(toggle)} ({Describe(outcome, "Glamourer")})");
@@ -443,7 +558,7 @@ internal sealed class ActorLinks(ILinkGame game, ILinkLooks looks, ILinkProfiles
         var mine = records.Where(record => record.Actors.Contains(actor) && (plugin == null || record.Plugin == plugin)).OrderByDescending(record => record.Order).ToList();
         if (mine.Count == 0)
             return $"There's no {(plugin == null ? "plugin" : Name(plugin.Value))} state to restore on this actor.";
-        var failed = PutBack(mine);
+        var failed = PutBack(mine, TellLookPut);
         return failed.Count > 0 ? string.Join(" ", failed) : null;
     }
 
@@ -564,8 +679,11 @@ internal sealed class ActorLinks(ILinkGame game, ILinkLooks looks, ILinkProfiles
             records.Remove(record);
     }
 
-    /// <summary>Puts each record back in the order given, dropping it before its calls so it is never put back twice. What failed.</summary>
-    private List<string> PutBack(List<LinkRecord> list)
+    /// <summary>
+    /// Puts each record back in the order given, dropping it before its calls so it is never put back twice; <paramref name="done"/> is told each
+    /// that went back. What failed.
+    /// </summary>
+    private List<string> PutBack(List<LinkRecord> list, Action<LinkRecord>? done = null)
     {
         var failed = new List<string>();
         foreach (var record in list)
@@ -575,6 +693,8 @@ internal sealed class ActorLinks(ILinkGame game, ILinkLooks looks, ILinkProfiles
             {
                 if (Undo(record) is { } problem)
                     failed.Add(problem);
+                else
+                    done?.Invoke(record);
             }
             catch (Exception e)
             {

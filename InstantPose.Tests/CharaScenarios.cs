@@ -520,18 +520,20 @@ internal static class CharaScenarios
         public string? DropAnswer;
         // Whether the spawn still carries its copied Glamourer state (ActorSpawns.CarriesLook); a drop that goes clears it.
         public bool Looked;
+        // The hat the plugins route had Glamourer hide on you (ActorLinks.HiddenHat).
+        public LookGear? Hidden;
 
         public Rig(ActorLook? look = null)
         {
             Game.Add(You, YourAddress, look);
             Held = new FakeHeld(Game);
-            Looks = new ActorAppearances(Game, Warnings.Add, null, actor =>
+            Looks = new ActorAppearances(Game, Warnings.Add, null, (actor, _) =>
             {
                 Game.Calls.Add($"DropLook {actor.ObjectIndex} {actor.Address:X}");
                 if (DropAnswer == null && actor == new LookActor(Spawned, SpawnAddress))
                     Looked = false;
                 return DropAnswer;
-            }, actor => Looked && actor == new LookActor(Spawned, SpawnAddress));
+            }, actor => Looked && actor == new LookActor(Spawned, SpawnAddress), hiddenHat: index => index == You ? Hidden : null, hatUnder: (_, hat) => Hidden = hat);
             Holds = new LookHolds(Held);
             Charas = new CharaApplies(Looks, Holds, _ => Settled, Warnings.Add, (actor, note) => Notes.Add($"{actor.ObjectIndex}: {note}"));
         }
@@ -691,11 +693,24 @@ internal static class CharaScenarios
         rig.Frames();
         Check(problem == null && rig.Holds.HeldOn(You, YourAddress) == HeldFields.None && rig.Game.Actors[You].Data.HatHidden,
             "one that goes on: the colour let go, the hat hidden");
-        var routed = new Rig();
-        problem = routed.Charas.ApplyScene(You, look, LookFields.Toggles, false);
-        routed.Frames();
-        Check(problem == null && !routed.Game.Calls.Any(call => call.StartsWith("SetHatHidden", StringComparison.Ordinal)) &&
-              routed.Game.Actors[You].Drawn.Gear[GearSlot.Head] == default, "toggles Glamourer took: not set again, and the hidden hat not drawn");
+        foreach (var redraw in new[] { false, true })
+        {
+            // Glamourer hides the hat, but the old one may still be drawn in this frame.
+            var routed = new Rig { Hidden = AppearanceScenarios.Look().Gear[GearSlot.Head] };
+            problem = routed.Charas.ApplyScene(You, look, LookFields.Toggles, redraw);
+            routed.Frames();
+            Check(problem == null && !routed.Game.Calls.Any(call => call.StartsWith("SetHatHidden", StringComparison.Ordinal)) &&
+                  routed.Game.Count($"SetGear {You} {GearSlot.Head}") == 0 && routed.Hidden == Other().Gear[GearSlot.Head],
+                $"toggles Glamourer took: not set again, the scene's hat kept under the empty head, not drawn (redraw {redraw})");
+        }
+        var refused = new Rig();
+        refused.Charas.ApplyScene(You, look, LookFields.Toggles, false, AppearanceScenarios.Look().Gear[GearSlot.Head]);
+        refused.Frames();
+        Check(refused.Game.Actors[You].Drawn.Gear[GearSlot.Head] == default, "a hat Glamourer refused to hide: left out, not drawn");
+        var bare = new Rig();
+        bare.Game.Actors[You].DrawHead(default);
+        bare.Charas.ApplyScene(You, SceneLooks.With(FileOf(LookFields.Gear) with { Look = Other().WithHead(default) }, []), LookFields.Toggles, false, AppearanceScenarios.Look().Gear[GearSlot.Head]);
+        Check(bare.Game.Count($"SetGear {You} {GearSlot.Head}") == 1, "no hat in a scene, over one shown just now: taken off");
     }
 
     private static void ApplyGuard()

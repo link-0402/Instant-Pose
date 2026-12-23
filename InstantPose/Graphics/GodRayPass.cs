@@ -1,4 +1,3 @@
-using System.Runtime.InteropServices;
 using InstantPose.Game;
 
 namespace InstantPose.Graphics;
@@ -8,9 +7,8 @@ namespace InstantPose.Graphics;
 /// </summary>
 internal sealed unsafe class GodRayPass : IPostFxPass
 {
-    private nint device;
+    private readonly PassObjects gpu = new(GodRayShaderSource.Hlsl, "InstantPoseGodRays.hlsl");
     private bool disposed;
-    private bool compiled;
     private nint psBright;
     private nint psBlur1;
     private nint psBlur2;
@@ -19,15 +17,9 @@ internal sealed unsafe class GodRayPass : IPostFxPass
 
     private uint targetWidth;
     private uint targetHeight;
-    private nint brightTex;
-    private nint brightRtv;
-    private nint brightSrv;
-    private nint raysTempTex;
-    private nint raysTempRtv;
-    private nint raysTempSrv;
-    private nint raysTex;
-    private nint raysRtv;
-    private nint raysSrv;
+    private RenderTarget bright;
+    private RenderTarget raysTemp;
+    private RenderTarget rays;
 
     public string Id => "godrays";
     public int Order => 600;
@@ -91,7 +83,7 @@ internal sealed unsafe class GodRayPass : IPostFxPass
 
         // Pass 1: Bright pass (half-res)
         D3D11Interop.ContextRSSetViewports(context, 1, &halfVp);
-        var rt = brightRtv;
+        var rt = bright.Rtv;
         D3D11Interop.ContextOMSetRenderTargets(context, 1, &rt, 0);
         srvs[0] = ctx.InputSrv;
         srvs[1] = ctx.DepthSrv;
@@ -103,9 +95,9 @@ internal sealed unsafe class GodRayPass : IPostFxPass
         // Pass 2: Radial blur 1 (half-res)
         D3D11Interop.ContextOMSetRenderTargets(context, 0, null, 0);
         D3D11Interop.ContextPSSetShaderResources(context, 0, 3, nullSrvs);
-        rt = raysTempRtv;
+        rt = raysTemp.Rtv;
         D3D11Interop.ContextOMSetRenderTargets(context, 1, &rt, 0);
-        srvs[0] = brightSrv;
+        srvs[0] = bright.Srv;
         srvs[1] = 0;
         srvs[2] = 0;
         D3D11Interop.ContextPSSetShaderResources(context, 0, 3, srvs);
@@ -115,9 +107,9 @@ internal sealed unsafe class GodRayPass : IPostFxPass
         // Pass 3: Radial blur 2 (half-res)
         D3D11Interop.ContextOMSetRenderTargets(context, 0, null, 0);
         D3D11Interop.ContextPSSetShaderResources(context, 0, 3, nullSrvs);
-        rt = raysRtv;
+        rt = rays.Rtv;
         D3D11Interop.ContextOMSetRenderTargets(context, 1, &rt, 0);
-        srvs[0] = raysTempSrv;
+        srvs[0] = raysTemp.Srv;
         D3D11Interop.ContextPSSetShaderResources(context, 0, 3, srvs);
         D3D11Interop.ContextPSSetShader(context, psBlur2, null, 0);
         D3D11Interop.ContextDraw(context, 3, 0);
@@ -130,7 +122,7 @@ internal sealed unsafe class GodRayPass : IPostFxPass
         D3D11Interop.ContextOMSetRenderTargets(context, 1, &rt, 0);
         srvs[0] = ctx.InputSrv;
         srvs[1] = ctx.DepthSrv;
-        srvs[2] = effective.DebugView == (uint)GodRayDebugView.BrightMask ? brightSrv : raysSrv;
+        srvs[2] = effective.DebugView == (uint)GodRayDebugView.BrightMask ? bright.Srv : rays.Srv;
         D3D11Interop.ContextPSSetShaderResources(context, 0, 3, srvs);
         D3D11Interop.ContextPSSetShader(context, psCombine, null, 0);
         D3D11Interop.ContextDraw(context, 3, 0);
@@ -141,15 +133,9 @@ internal sealed unsafe class GodRayPass : IPostFxPass
 
     public void ReleaseTargets()
     {
-        D3D11Interop.SafeRelease(ref brightSrv);
-        D3D11Interop.SafeRelease(ref brightRtv);
-        D3D11Interop.SafeRelease(ref brightTex);
-        D3D11Interop.SafeRelease(ref raysTempSrv);
-        D3D11Interop.SafeRelease(ref raysTempRtv);
-        D3D11Interop.SafeRelease(ref raysTempTex);
-        D3D11Interop.SafeRelease(ref raysSrv);
-        D3D11Interop.SafeRelease(ref raysRtv);
-        D3D11Interop.SafeRelease(ref raysTex);
+        bright.Release();
+        raysTemp.Release();
+        rays.Release();
         targetWidth = 0;
         targetHeight = 0;
     }
@@ -160,122 +146,40 @@ internal sealed unsafe class GodRayPass : IPostFxPass
             return;
         disposed = true;
         ReleaseTargets();
-        D3D11Interop.SafeRelease(ref psBright);
-        D3D11Interop.SafeRelease(ref psBlur1);
-        D3D11Interop.SafeRelease(ref psBlur2);
-        D3D11Interop.SafeRelease(ref psCombine);
-        D3D11Interop.SafeRelease(ref cbuffer);
-        D3D11Interop.SafeRelease(ref device);
-        compiled = false;
+        gpu.Dispose();
     }
 
     private bool EnsureCompiled(in PostFxExecContext ctx)
     {
-        if (compiled)
-            return true;
-
-        if (device == 0)
+        if (gpu.Start(ctx.Device))
         {
-            D3D11Interop.AddRef(ctx.Device);
-            device = ctx.Device;
+            psBright = gpu.PixelShader("PS_BrightPass");
+            psBlur1 = gpu.PixelShader("PS_RadialBlur1");
+            psBlur2 = gpu.PixelShader("PS_RadialBlur2");
+            psCombine = gpu.PixelShader("PS_Combine");
+            cbuffer = gpu.ConstantBuffer<GodRayFrameParams>("GodRayPass cb");
+            Problem = gpu.Finish();
         }
-
-        Problem = null;
-        if (!ctx.CompilePixelShader(GodRayShaderSource.Hlsl, "InstantPoseGodRays.hlsl", "PS_BrightPass", out psBright, out var err) ||
-            !ctx.CompilePixelShader(GodRayShaderSource.Hlsl, "InstantPoseGodRays.hlsl", "PS_RadialBlur1", out psBlur1, out err) ||
-            !ctx.CompilePixelShader(GodRayShaderSource.Hlsl, "InstantPoseGodRays.hlsl", "PS_RadialBlur2", out psBlur2, out err) ||
-            !ctx.CompilePixelShader(GodRayShaderSource.Hlsl, "InstantPoseGodRays.hlsl", "PS_Combine", out psCombine, out err))
-        {
-            Problem = err;
-            return false;
-        }
-
-        var cbDesc = new D3D11Interop.D3D11BufferDesc
-        {
-            ByteWidth = (uint)Marshal.SizeOf<GodRayFrameParams>(),
-            Usage = D3D11Interop.D3D11UsageDefault,
-            BindFlags = D3D11Interop.D3D11BindConstantBuffer,
-        };
-        var hr = D3D11Interop.DeviceCreateBuffer(device, cbDesc, null, out cbuffer);
-        if (hr < 0)
-        {
-            Problem = $"CreateBuffer (GodRayPass cb) failed: 0x{hr:X8}";
-            return false;
-        }
-
-        compiled = true;
-        return true;
+        return gpu.Ready;
     }
 
     private bool EnsureTargets(uint width, uint height)
     {
-        if (targetWidth == width && targetHeight == height && brightTex != 0 && raysSrv != 0)
+        if (targetWidth == width && targetHeight == height && bright.Tex != 0 && rays.Srv != 0)
             return true;
 
         ReleaseTargets();
         var halfW = Math.Max(1u, width / 2u);
         var halfH = Math.Max(1u, height / 2u);
-        if (!CreateHalfResTarget(halfW, halfH, out brightTex, out brightRtv, out brightSrv))
+        string? Make(ref RenderTarget target) => target.Create(gpu.Device, halfW, halfH, D3D11Interop.DxgiFormatR16G16B16A16Float, "RGBA16F");
+        if ((Make(ref bright) ?? Make(ref raysTemp) ?? Make(ref rays)) is { } problem)
+        {
+            Problem = problem;
             return false;
-        if (!CreateHalfResTarget(halfW, halfH, out raysTempTex, out raysTempRtv, out raysTempSrv))
-            return false;
-        if (!CreateHalfResTarget(halfW, halfH, out raysTex, out raysRtv, out raysSrv))
-            return false;
+        }
 
         targetWidth = width;
         targetHeight = height;
-        return true;
-    }
-
-    private bool CreateHalfResTarget(uint width, uint height, out nint tex, out nint rtv, out nint srv)
-    {
-        tex = 0;
-        rtv = 0;
-        srv = 0;
-        var desc = new D3D11Interop.D3D11Texture2DDesc
-        {
-            Width = width,
-            Height = height,
-            MipLevels = 1,
-            ArraySize = 1,
-            Format = D3D11Interop.DxgiFormatR16G16B16A16Float,
-            SampleDesc = new D3D11Interop.DxgiSampleDesc { Count = 1, Quality = 0 },
-            Usage = D3D11Interop.D3D11UsageDefault,
-            BindFlags = D3D11Interop.D3D11BindRenderTarget | D3D11Interop.D3D11BindShaderResource,
-        };
-        var hr = D3D11Interop.DeviceCreateTexture2D(device, desc, null, out tex);
-        if (hr < 0)
-        {
-            Problem = $"CreateTexture2D (RGBA16F) failed: 0x{hr:X8}";
-            return false;
-        }
-
-        var rtvDesc = new D3D11Interop.D3D11RenderTargetViewDesc
-        {
-            Format = D3D11Interop.DxgiFormatR16G16B16A16Float,
-            ViewDimension = D3D11Interop.D3D11RtvDimensionTexture2D,
-        };
-        hr = D3D11Interop.DeviceCreateRenderTargetView(device, tex, &rtvDesc, out rtv);
-        if (hr < 0)
-        {
-            Problem = $"CreateRenderTargetView (RGBA16F) failed: 0x{hr:X8}";
-            return false;
-        }
-
-        var srvDesc = new D3D11Interop.D3D11ShaderResourceViewDesc
-        {
-            Format = D3D11Interop.DxgiFormatR16G16B16A16Float,
-            ViewDimension = D3D11Interop.D3D11SrvDimensionTexture2D,
-            MostDetailedMip = 0,
-            MipLevels = 1,
-        };
-        hr = D3D11Interop.DeviceCreateShaderResourceView(device, tex, &srvDesc, out srv);
-        if (hr < 0)
-        {
-            Problem = $"CreateShaderResourceView (RGBA16F) failed: 0x{hr:X8}";
-            return false;
-        }
-
         return true;
     }
 }

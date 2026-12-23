@@ -1880,18 +1880,23 @@ internal sealed class PosingWindow : ToolWindow
             fieldTaken = false;
             // A click elsewhere ends it now, so the gizmo or the ball that click takes can begin its own.
             if (ImGui.IsMouseClicked(ImGuiMouseButton.Left))
+            {
                 editor.FieldEnd();
+                fieldRelease.Clicked();
+            }
             else
                 fieldRelease.LetGo(ImGui.GetFrameCount());
         }
         if (ImGui.IsItemActive())
         {
+            var begins = fieldRelease.Begins(ImGui.IsItemActivated());
             fieldRelease.Taken();
-            fieldTaken |= ImGui.IsItemActivated() && !editor.FieldEditing;
+            fieldTaken |= begins && !editor.FieldEditing;
             if (fieldTaken && !editor.Landing())
             {
                 fieldTaken = false;
-                editor.FieldBegin();
+                if (editor.FieldBegin())
+                    fieldRelease.Began();
             }
         }
         if (changed && editor.FieldEditing)

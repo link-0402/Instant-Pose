@@ -48,11 +48,16 @@ internal static class HeightFogScenarios
         var view = Matrix4x4.CreateLookAt(camEye, new Vector3(1.5f, 2.0f, 0.0f), Vector3.UnitY);
         var proj = Matrix4x4.CreatePerspectiveFieldOfView(MathF.PI / 3f, 16f / 9f, 0.1f, 1000f);
 
-        var p = HeightFogMath.Build(HeightFogSettings.Default with { Enabled = true }, 0.1f, 1000f, Vector2.One, true, true, false, (view, proj), 0f);
+        var p = HeightFogMath.Build(HeightFogSettings.Default with { Enabled = true }, new EffectView(1920, 1080, 0.1f, 1000f, Vector2.One, true, true, false, (view, proj)), 0f);
         var targetWorld = new Vector3(3.2f, 1.8f, -2.5f);
         var viewPt = Vector3.Transform(targetWorld, view);
         var clip = Vector4.Transform(new Vector4(targetWorld, 1f), view * proj);
         var uv = new Vector2((clip.X / clip.W + 1f) * 0.5f, (1f - clip.Y / clip.W) * 0.5f);
+
+        var none = new EffectView(1920, 1080, 0.1f, 1000f, Vector2.One, true, true, false, null);
+        var fogAlone = HeightFogMath.Build(HeightFogSettings.Default, none, 0f);
+        Assertions.Check(fogAlone is { InvProjX: 1f, InvProjY: 1f } && ParticleMath.Build(ParticleSettings.Default, none, null, 0f).ProjM11 == 1.732f,
+            "height fog: without a camera it keeps its own projection, not the other effects' 60 degrees");
 
         var reconstructed = HeightFogMath.ReconstructWorldPos(uv, -viewPt.Z, p);
         var err = Vector3.Distance(targetWorld, reconstructed);
@@ -72,7 +77,7 @@ internal static class HeightFogScenarios
 
         var built = HeightFogMath.Build(
             HeightFogSettings.Default with { Enabled = true, LinkLights = true },
-            0.1f, 1000f, Vector2.One, true, true, isOrtho: true, (Matrix4x4.Identity, Matrix4x4.Identity), 1.5f, lights);
+            new EffectView(1920, 1080, 0.1f, 1000f, Vector2.One, true, true, isOrtho: true, (Matrix4x4.Identity, Matrix4x4.Identity)), 1.5f, lights);
 
         Assertions.Check(built.LightCount == 4, "Caps linked fog lights at 4");
         Assertions.Check(MathF.Abs(built.Light0PosRange.Z - (-1f)) < 1e-4f && MathF.Abs(built.Light1PosRange.Z - (-3f)) < 1e-4f,

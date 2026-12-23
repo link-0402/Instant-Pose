@@ -27,6 +27,11 @@ internal static class AppearanceScenarios
         Scenarios.Run(SetInPlace);
         Scenarios.Run(HatShownAgain);
         Scenarios.Run(HatVetoed);
+        Scenarios.Run(HatHiddenByPlugin);
+        Scenarios.Run(HatChangedUnderPlugin);
+        Scenarios.Run(HatPickedUnderPlugin);
+        Scenarios.Run(HatShownJustNow);
+        Scenarios.Run(LookPutOver);
         Scenarios.Run(SetNothing);
         Scenarios.Run(UpdateRefusedRedraws);
         Scenarios.Run(RedrawWritesDrawnLook);
@@ -586,7 +591,139 @@ internal static class AppearanceScenarios
                 looks.Revert(You);
             Check(Drawn(game) == default && game.Actors[You].Data.HatHidden && Now(looks).Gear[GearSlot.Head] == mine, $"{(unload ? "Put back" : "Reverted")}: hidden again, its own hat under it");
         }
-    }    private static void SetNothing()
+    }
+
+    /// <summary>
+    /// A hat the plugins route had Glamourer hide is drawn as none without the game's flag: the one drawn before stays in the look read, still as
+    /// shown, so a redraw writes it into DrawData, and an export leaves it out. An empty head slot nothing was sent for stays empty.
+    /// </summary>
+    private static void HatHiddenByPlugin()
+    {
+        // The hat Glamourer drew, not DrawData's.
+        var mine = new LookGear(77, 1, 0, 0);
+        foreach (var sent in new[] { true, false })
+        {
+            var game = new FakeGame();
+            game.Add(You, YourAddress);
+            var looks = new ActorAppearances(game, hiddenHat: index => index == You && sent ? mine : null);
+            game.Actors[You].DrawHead(default);
+            Check(looks.Read(You)!.Drawn is { HatHidden: false } read && read.Gear[GearSlot.Head] == (sent ? mine : default), $"Hidden by a plugin: the hat in the look read (sent {sent})");
+            Check(looks.Read(You)!.Shown.Gear[GearSlot.Head] == default, $"and none in the look as it shows (sent {sent})");
+            looks.Set(You, WithByte(looks.Read(You)!.Drawn, 6, 9), LookBits.CustomizeByte(6), forceRedraw: true);
+            Check(game.Actors[You].Data.Gear[GearSlot.Head] == (sent ? mine : default) && game.Count("SetGear 201 0") == 0, $"and what a redraw writes, not drawn here (sent {sent})");
+        }
+    }
+
+    /// <summary>
+    /// The head slot changed while the plugins route has Glamourer hide the hat: not drawn, but kept as the hidden hat, emptied too, and the
+    /// revert puts the first one back under it. A set right after the toggle does the same though the old hat is still drawn.
+    /// </summary>
+    private static void HatChangedUnderPlugin()
+    {
+        var head = LookBits.GearSlot(GearSlot.Head);
+        LookGear mine = Look().Gear[GearSlot.Head], other = new(88, 2, 0, 0);
+        LookGear? hidden = mine;
+        var game = new FakeGame();
+        game.Add(You, YourAddress);
+        var looks = new ActorAppearances(game, hiddenHat: _ => hidden, hatUnder: (_, hat) => hidden = hat);
+        game.Actors[You].DrawHead(default);
+        foreach (var hat in new[] { other, default })
+        {
+            var (outcome, _) = looks.Set(You, looks.Read(You)!.Drawn.WithHead(hat), head);
+            Check(outcome is { Changed: var changed, Gear.Count: 0 } && changed == head && hidden == hat && looks.Read(You)!.Drawn.Gear[GearSlot.Head] == hat,
+                $"Changed under a plugin's hidden hat: kept, not drawn (set {hat.Id})");
+        }
+        looks.Revert(You);
+        Check(hidden == mine && game.Count("SetGear 201 0") == 0 && looks.Read(You)!.Drawn.Gear[GearSlot.Head] == mine, "and the revert puts the first back under it");
+        game.Actors[You].DrawHead(mine);
+        looks.Set(You, Look().WithHead(other), head, worn: mine);
+        Check(hidden == other && game.Count("SetGear 201 0") == 0, "hidden just now, the old one still drawn: kept too");
+        hidden = null;
+        looks.Set(You, Look().WithHead(other), head, worn: mine);
+        Check(game.Count("SetGear 201 0") == 1, "a hat toggle that hid nothing: drawn");
+        looks.DrawHat(You, mine);
+        Check(game.Actors[You].Drawn.Gear[GearSlot.Head] == mine, "the changed hat drawn once it shows again");
+        looks.Redraw(You);
+        looks.DrawHat(You, other);
+        Check(game.Count("SetGear 201 0") == 2, "but not on an actor redrawing");
+    }
+
+    /// <summary>
+    /// A hat picked while the plugins route has Glamourer hide one: shown and drawn, whichever way it was picked, and the revert knows the one
+    /// before. Where Glamourer can't show it, it is kept under, said so, and the rest of the gear goes on. No hat shows nothing.
+    /// </summary>
+    private static void HatPickedUnderPlugin()
+    {
+        LookFields head = LookBits.GearSlot(GearSlot.Head), body = LookBits.GearSlot(GearSlot.Body);
+        LookGear mine = Look().Gear[GearSlot.Head], other = new(88, 2, 0, 0), shirt = new(99, 1, 0, 0);
+        foreach (var shows in new[] { true, false })
+        {
+            LookGear? hidden = mine;
+            var asks = 0;
+            var game = new FakeGame();
+            game.Add(You, YourAddress);
+            var looks = new ActorAppearances(game, hiddenHat: _ => hidden, hatUnder: (_, hat) => hidden = hat, showHat: (_, _) =>
+            {
+                asks++;
+                hidden = shows ? null : hidden;
+                return shows;
+            });
+            game.Actors[You].DrawHead(default);
+            looks.Set(You, looks.Read(You)!.Drawn.WithHead(default), head);
+            hidden = mine;
+            Check(asks == 0, $"Picked under a plugin's hidden hat: no hat asks for no show (shows {shows})");
+            looks.Revert(You);
+            var target = looks.Read(You)!.Drawn.WithHead(other);
+            var gear = target.Gear.ToArray();
+            gear[GearSlot.Body] = shirt;
+            var (outcome, problem) = looks.Set(You, target with { Gear = gear }, head | body);
+            Check(problem == null && asks == 1 && game.Actors[You].Drawn.Gear[GearSlot.Body] == shirt && game.Actors[You].Drawn.Gear[GearSlot.Head] == (shows ? other : default),
+                $"the hat drawn only where it shows, the rest either way (shows {shows})");
+            Check(outcome!.HatKept == !shows && (outcome.RefusedNote == null) == shows && hidden == (shows ? null : other), $"said when it stays hidden (shows {shows})");
+            looks.Revert(You);
+            Check(shows ? game.Actors[You].Drawn.Gear[GearSlot.Head] == mine : hidden == mine, $"the revert goes back to the hat before (shows {shows})");
+        }
+    }
+
+    /// <summary>A hat Glamourer was told to show just now, its slot still empty: a set knows it from the one worn before, so it can take it off and the revert has it.</summary>
+    private static void HatShownJustNow()
+    {
+        var head = LookBits.GearSlot(GearSlot.Head);
+        LookGear mine = Look().Gear[GearSlot.Head], other = new(88, 2, 0, 0);
+        foreach (var hat in new[] { default, other })
+        {
+            var game = new FakeGame();
+            game.Add(You, YourAddress);
+            var looks = new ActorAppearances(game, hiddenHat: _ => null);
+            game.Actors[You].DrawHead(default);
+            looks.Set(You, looks.Read(You)!.Drawn.WithHead(hat), head, worn: mine);
+            Check(game.Count("SetGear 201 0") == 1 && game.Actors[You].Drawn.Gear[GearSlot.Head] == hat, $"Shown just now: the head set over it (set {hat.Id})");
+            looks.Revert(You);
+            Check(game.Actors[You].Drawn.Gear[GearSlot.Head] == mine, $"and reverted to it (set {hat.Id})");
+        }
+    }
+
+    /// <summary>
+    /// A Glamourer look put on an actor of its own over an edit: a later redraw replays nothing of the edit, and the next edit goes back to that
+    /// look, but for the transparency, which Glamourer doesn't hold.
+    /// </summary>
+    private static void LookPutOver()
+    {
+        var (game, looks, _) = Make();
+        looks.Set(You, WithByte(Look(), 6, 9) with { Alpha = .5f }, LookBits.CustomizeByte(6) | LookFields.Alpha);
+        looks.LookPut(You);
+        game.Actors[You].DrawnCustomize = WithByte(Look(), 6, 12).Customize;
+        Check(looks.Overrides.Count == 0 && looks.Baseline.Find(You) is { OnlyAlpha: true }, "A look put over an edit: nothing left to replay, only the transparency to put back");
+        looks.Set(You, WithByte(looks.Read(You)!.Drawn, 3, 70), LookBits.CustomizeByte(3), forceRedraw: true);
+        for (var frame = 0; frame < 5; frame++)
+            looks.Step();
+        Check(game.Actors[You].Drawn.Customize[6] == 12 && looks.Overrides.Find(You)!.Fields == LookBits.CustomizeByte(3), "The next edit by a redraw keeps that look's hair");
+        looks.Revert(You);
+        Check(game.Actors[You].Drawn is { Alpha: 1 } back && back.Customize[6] == 12 && back.Customize[3] == 50, "The revert goes back to that look, the transparency to its first");
+        looks.LookPut(202);
+    }
+
+    private static void SetNothing()
     {
         var (game, looks, _) = Make();
         var (outcome, _) = looks.Set(You, Look(), LookBits.CustomizeByte(6));

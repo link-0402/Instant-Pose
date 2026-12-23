@@ -64,8 +64,8 @@ internal static class BokehDofScenarios
             $"dof math: signed CoC sign & dead zone (dead={deadZone:F2}, near={nearCoc:F1}, far={farCoc:F1})");
 
         var orthoBuilt = DofMath.Build(
-            DofSettings.Default with { Enabled = true }, 1920, 1080, 0.1f, 1000f, Vector2.One,
-            hasDepth: true, reversedZ: false, isOrtho: true, camera: (view, proj), resolvedFocusMeters: 3f);
+            DofSettings.Default with { Enabled = true }, new EffectView(1920, 1080, 0.1f, 1000f, Vector2.One,
+            hasDepth: true, reversedZ: false, isOrtho: true, camera: (view, proj)), resolvedFocusMeters: 3f);
         Assertions.Check(orthoBuilt.MaxBlurPx == 0f, "dof build: disables blur on orthographic camera");
     }
 

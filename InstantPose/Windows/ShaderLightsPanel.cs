@@ -34,83 +34,48 @@ internal sealed class ShaderLightsPanel(Action closeOnEscape)
         if ((problem ?? fx.Status.Problem) is { } err)
             Ui.Banner("fx-sl-problem", Severity.Warning, err);
 
-        var next = s;
-        var changed = false;
-
-        var enabled = s.Enabled;
+        var edit = new EffectEdit<ShaderLightsSettings>(s, closeOnEscape);
         using (Ui.Disabled(locked))
-        {
-            if (Ui.Checkbox("Enable shader PBR lights##fx-sl-on", ref enabled))
-            {
-                next = next with { Enabled = enabled };
-                changed = true;
-            }
-        }
+            edit.Checkbox("Enable shader PBR lights##fx-sl-on", s.Enabled, static (n, v) => n with { Enabled = v });
         Ui.Tooltip(held ?? "Up to 24 extra lights with contact shadows.");
 
         if (!s.Enabled)
         {
-            if (changed)
-                problem = fx.SetShaderLights(next);
+            if (edit.Changed)
+                problem = fx.SetShaderLights(edit.Next);
             return;
         }
         EffectsPanel.DrawGBufferStatus(fx.Status, "fx-sl-gbuf", "shader lights");
 
         var (anchor, camFwd) = ResolveLightAnchor(session);
         if (Ui.IconTextButton(FontAwesomeIcon.Plus, "Add light##fx-sl-add", held ?? "Add a shader PBR light in front of the camera.",
-                enabled: !locked && next.Lights.Length < ShaderLightsSettings.MaxLights))
+                enabled: !locked && edit.Next.Lights.Length < ShaderLightsSettings.MaxLights))
         {
             var camPos = anchor + (-camFwd) * 1.2f + Vector3.UnitY * 1.4f;
             var newItem = new ShaderLightItem
             {
                 Id = Guid.NewGuid().ToString("N")[..6],
-                Name = $"Shader Light {next.Lights.Length + 1}",
+                Name = $"Shader Light {edit.Next.Lights.Length + 1}",
                 Type = ShaderLightType.Point,
                 Position = camPos,
                 Direction = camFwd,
             };
-            next = next with { Lights = [.. next.Lights, newItem] };
-            changed = true;
+            edit.Set(edit.Next with { Lights = [.. edit.Next.Lights, newItem] });
         }
 
         using (Ui.Disabled(locked))
         {
-            var firstPreset = true;
-            foreach (var preset in ShaderLightsPresets.Names)
-            {
-                var shortName = preset.Split(' ')[0];
-                if (!firstPreset)
-                    UiHelpers.SameLineIfFits(UiHelpers.ButtonWidth(shortName));
-                firstPreset = false;
-                if (ImGui.SmallButton($"{shortName}##fx-sl-preset-{shortName}") &&
-                    ShaderLightsPresets.Apply(next, preset, anchor, camFwd) is { } applied)
-                {
-                    next = applied;
-                    changed = true;
-                }
-                Ui.Tooltip(held ?? $"Apply {preset} around the selected actor/camera.");
-            }
+            if (EffectRows.Presets(ShaderLightsPresets.Names, "##fx-sl-preset-", name => held ?? $"Apply {name} around the selected actor/camera.") is { } preset &&
+                ShaderLightsPresets.Apply(edit.Next, preset, anchor, camFwd) is { } applied)
+                edit.Set(applied);
 
-            var includeNative = next.IncludeNativeLights;
-            if (Ui.Checkbox("Mirror placed native lights##fx-sl-native", ref includeNative))
-            {
-                next = next with { IncludeNativeLights = includeNative };
-                changed = true;
-            }
-
-            var gInt = next.GlobalIntensity;
-            Ui.Label("Master intensity");
-            ImGui.SetNextItemWidth(-1);
-            if (ImGui.SliderFloat("##fx-sl-global", ref gInt, 0f, 3.0f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
-            {
-                next = next with { GlobalIntensity = gInt };
-                changed = true;
-            }
+            edit.Checkbox("Mirror placed native lights##fx-sl-native", edit.Next.IncludeNativeLights, static (n, v) => n with { IncludeNativeLights = v });
+            edit.Slider("Master intensity", "##fx-sl-global", edit.Next.GlobalIntensity, 0f, 3.0f, "%.2f", static (n, v) => n with { GlobalIntensity = v });
         }
 
-        if (ImGui.TreeNode($"Shader lights ({next.Lights.Length}/{ShaderLightsSettings.MaxLights})###fx-sl-list"))
+        if (ImGui.TreeNode($"Shader lights ({edit.Next.Lights.Length}/{ShaderLightsSettings.MaxLights})###fx-sl-list"))
         {
-            var list = next.Lights.ToList();
+            var list = edit.Next.Lights.ToList();
             var listDirty = false;
             for (var idx = 0; idx < list.Count; idx++)
             {
@@ -165,81 +130,24 @@ internal sealed class ShaderLightsPanel(Action closeOnEscape)
 
                 if (open)
                 {
-                    var cur = list[idx];
+                    var light = new EffectEdit<ShaderLightItem>(list[idx], closeOnEscape);
                     var remove = false;
                     using (Ui.Disabled(locked))
                     {
-                        var lType = (int)cur.Type;
-                        Ui.Label("Type");
-                        ImGui.SetNextItemWidth(-1);
-                        if (ImGui.BeginCombo("##type", TypeNames[Math.Clamp(lType, 0, TypeNames.Length - 1)]))
-                        {
-                            closeOnEscape();
-                            for (var t = 0; t < TypeNames.Length; t++)
-                            {
-                                if (ImGui.Selectable($"{TypeNames[t]}##t{t}", t == lType))
-                                {
-                                    cur = cur with { Type = (ShaderLightType)t };
-                                    listDirty = true;
-                                }
-                            }
-                            ImGui.EndCombo();
-                        }
+                        light.Combo("Type", "##type", "##t", TypeNames, (int)light.Next.Type, static (n, v) => n with { Type = (ShaderLightType)v });
 
-                        var lPos = cur.Position;
+                        var lPos = light.Next.Position;
                         Ui.Label("Position");
                         ImGui.SetNextItemWidth(-1);
                         if (ImGui.DragFloat3("##pos", ref lPos, 0.02f, -5000f, 5000f, "%.2f"))
-                        {
-                            cur = cur with { Position = lPos };
-                            listDirty = true;
-                        }
+                            light.Set(light.Next with { Position = lPos });
 
-                        var lCol = cur.Color;
-                        Ui.Label("Colour");
-                        ImGui.SetNextItemWidth(-1);
-                        if (ImGui.ColorEdit3("##col", ref lCol))
-                        {
-                            cur = cur with { Color = lCol };
-                            listDirty = true;
-                        }
-
-                        var lInt = cur.Intensity;
-                        Ui.Label("Intensity");
-                        ImGui.SetNextItemWidth(-1);
-                        if (ImGui.SliderFloat("##int", ref lInt, 0f, 30f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
-                        {
-                            cur = cur with { Intensity = lInt };
-                            listDirty = true;
-                        }
-
-                        var lRange = cur.Range;
-                        Ui.Label("Range (m)");
-                        ImGui.SetNextItemWidth(-1);
-                        if (ImGui.SliderFloat("##rng", ref lRange, 0.5f, 40f, "%.1f m", ImGuiSliderFlags.AlwaysClamp))
-                        {
-                            cur = cur with { Range = lRange };
-                            listDirty = true;
-                        }
-
-                        if (cur.Type == ShaderLightType.AreaSoftbox)
-                        {
-                            var rad = cur.SoftboxRadius;
-                            Ui.Label("Softbox radius");
-                            ImGui.SetNextItemWidth(-1);
-                            if (ImGui.SliderFloat("##sbrad", ref rad, 0.05f, 2.5f, "%.2f m", ImGuiSliderFlags.AlwaysClamp))
-                            {
-                                cur = cur with { SoftboxRadius = rad };
-                                listDirty = true;
-                            }
-                        }
-
-                        var shOn = cur.CastShadows;
-                        if (Ui.Checkbox("Contact shadows##sh", ref shOn))
-                        {
-                            cur = cur with { CastShadows = shOn };
-                            listDirty = true;
-                        }
+                        light.Colour("Colour", "##col", light.Next.Color, static (n, v) => n with { Color = v });
+                        light.Slider("Intensity", "##int", light.Next.Intensity, 0f, 30f, "%.2f", static (n, v) => n with { Intensity = v });
+                        light.Slider("Range (m)", "##rng", light.Next.Range, 0.5f, 40f, "%.1f m", static (n, v) => n with { Range = v });
+                        if (light.Next.Type == ShaderLightType.AreaSoftbox)
+                            light.Slider("Softbox radius", "##sbrad", light.Next.SoftboxRadius, 0.05f, 2.5f, "%.2f m", static (n, v) => n with { SoftboxRadius = v });
+                        light.Checkbox("Contact shadows##sh", light.Next.CastShadows, static (n, v) => n with { CastShadows = v });
 
                         remove = ImGui.SmallButton("Remove light##rm");
                     }
@@ -253,18 +161,18 @@ internal sealed class ShaderLightsPanel(Action closeOnEscape)
                         break;
                     }
 
-                    if (listDirty)
-                        list[idx] = cur;
+                    if (light.Changed)
+                    {
+                        list[idx] = light.Next;
+                        listDirty = true;
+                    }
                     ImGui.TreePop();
                 }
                 ImGui.PopID();
             }
 
             if (listDirty)
-            {
-                next = next with { Lights = list.ToArray() };
-                changed = true;
-            }
+                edit.Set(edit.Next with { Lights = list.ToArray() });
             ImGui.TreePop();
         }
 
@@ -272,48 +180,17 @@ internal sealed class ShaderLightsPanel(Action closeOnEscape)
         {
             using (Ui.Disabled(locked))
             {
-                var shStr = next.ShadowStrength;
-                Ui.Label("Shadow strength");
-                ImGui.SetNextItemWidth(-1);
-                if (ImGui.SliderFloat("##fx-sl-shstr", ref shStr, 0f, 1f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
-                {
-                    next = next with { ShadowStrength = shStr };
-                    changed = true;
-                }
-
-                var sss = next.SssWrap;
-                Ui.Label("Skin wrap SSS");
-                ImGui.SetNextItemWidth(-1);
-                if (ImGui.SliderFloat("##fx-sl-sss", ref sss, 0f, 0.8f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
-                {
-                    next = next with { SssWrap = sss };
-                    changed = true;
-                }
+                edit.Slider("Shadow strength", "##fx-sl-shstr", edit.Next.ShadowStrength, 0f, 1f, "%.2f", static (n, v) => n with { ShadowStrength = v });
+                edit.Slider("Skin wrap SSS", "##fx-sl-sss", edit.Next.SssWrap, 0f, 0.8f, "%.2f", static (n, v) => n with { SssWrap = v });
             }
 
             // Your own viewing aid: never the lobby's, so it stays yours while another member has control.
-            var dbg = (int)next.DebugView;
-            Ui.Label("Debug view");
-            ImGui.SetNextItemWidth(-1);
-            if (ImGui.BeginCombo("##fx-sl-dbg", DebugNames[Math.Clamp(dbg, 0, DebugNames.Length - 1)]))
-            {
-                closeOnEscape();
-                for (var i = 0; i < DebugNames.Length; i++)
-                {
-                    if (ImGui.Selectable($"{DebugNames[i]}##fx-sl-d{i}", i == dbg))
-                    {
-                        next = next with { DebugView = (ShaderLightDebugView)i };
-                        changed = true;
-                    }
-                }
-                ImGui.EndCombo();
-            }
-
+            edit.Combo("Debug view", "##fx-sl-dbg", "##fx-sl-d", DebugNames, (int)edit.Next.DebugView, static (n, v) => n with { DebugView = (ShaderLightDebugView)v });
             ImGui.TreePop();
         }
 
-        if (changed)
-            problem = fx.SetShaderLights(next);
+        if (edit.Changed)
+            problem = fx.SetShaderLights(edit.Next);
     }
 
     private static (Vector3 Anchor, Vector3 Forward) ResolveLightAnchor(PoseSession session)

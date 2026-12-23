@@ -76,7 +76,7 @@ internal sealed class TogetherWindow : ToolWindow
         posing.ShareKeyboard();
         if (session() is not { } lobby || locks() is not { } view)
         {
-            Ui.EmptyState(FontAwesomeIcon.Users, "Not running", "GPose Together starts with Instant Pose's posing core.");
+            Ui.EmptyState(FontAwesomeIcon.Users, "Not running", "GPose Together starts with Instant Pose's posing core. If this stays, the Dalamud log says why.");
             return;
         }
         if (lobby.State != drawnState)

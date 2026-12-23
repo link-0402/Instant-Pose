@@ -31,6 +31,7 @@ internal static partial class TogetherScenarios
         Scenarios.Run(ActorRejoinNewIds);
         Scenarios.Run(ActorNewcomerAfterMakerLeft);
         Scenarios.Run(ActorLinkFollowsSpawn);
+        Scenarios.Run(LateLinkIsNoStep);
         Scenarios.Run(ActorCallsThrow);
         Scenarios.Run(ActorWaitsForBody);
         Scenarios.Run(ActorBodyWait);
@@ -404,7 +405,7 @@ internal static partial class TogetherScenarios
         Assertions.Check(frame < RelayFrames.MaxFrameBytes / 8, $"a typical actor record (every customize byte, gear slot and colour): {json} bytes of JSON, a {frame}-byte frame, well under the relay's {RelayFrames.MaxFrameBytes}");
         Assertions.Check(ActorRecords.Read(record, out _) is { Name: "Pip Moon", Player: true } read && CharaFiles.Write(read.Look) == CharaFiles.Write(TypicalLook("Pip Moon")) &&
                          read.Maker == new ActorMaker("Ada Moonwhisper", 40) && ActorRecords.Read(ActorRecord("Pip"), out _) is { Maker: null } &&
-                         TogetherCodec.Valid(SceneKind.Actor, record) && TogetherCodec.Reserved.Contains("actor") && SceneKinds.Of("actor") == SceneKind.Actor &&
+                         TogetherCodec.Valid(SceneKind.Actor, record) && SceneKinds.Of("actor") == SceneKind.Actor &&
                          SceneKinds.Name(SceneKind.Actor) == "actor",
             "read back: name, player flag and look as written; valid; the kind named actor both ways");
         var noFlag = (JsonObject)record.DeepClone();
@@ -619,6 +620,63 @@ internal static partial class TogetherScenarios
         Assertions.Check(b.Ids.Resolve(id) == Clone && bWorld.Clones == 2 && b.Rig().Links.Find(target) is { } back && back.Link.Actor == SceneRig.Actor(Clone) &&
                          b.Wire.Data == sent && a.Rig().Links.Find(BoneLinkTarget.Light(light)) != null,
             $"made again: the link back on its hand, still nothing sent ({b.Wire.Data - sent} frames)");
+        a.Session.Dispose();
+        b.Session.Dispose();
+    }
+
+    /// <summary>A member's light goes on their spawn once that is ready, while the scene is only read: no undo step of yours, and your redo stays.</summary>
+    static void LateLinkIsNoStep()
+    {
+        var relay = new LoopbackRelay(() => Epoch);
+        var (a, aWorld) = WithActors(relay, "Ada", 1);
+        var (b, bWorld) = WithActors(relay, "Bea", 2);
+        var players = Lobby(relay, a, b);
+        const int Clone = 240;
+        a.Rig().BoneGame.Actors.Add(SceneRig.Actor(Spawn));
+        var rig = b.Rig();
+        rig.BoneGame.Actors.Add(SceneRig.Actor(Clone));
+        bWorld.Hold = true;
+        Spawned(a, aWorld, Spawn, ActorRecord("Pip"));
+        Tick(players, 3);
+        var light = a.Rig().AddLight();
+        Assertions.Require(a.Rig().Links.Attach(BoneLinkTarget.Light(light), SceneRig.Actor(Spawn), "j_te_r") == null, "Ada's light attaches to her spawn's hand");
+        Tick(players, 6);
+        var target = BoneLinkTarget.Light(rig.LightOf(a.Rig().Sync.Owners(SceneKind.Light).Keys.Single()));
+
+        // Bea's undo over her real lists, the lobby's tick absorbed as the plugin does.
+        var tree = new SceneTree();
+        var now = 0L;
+        var history = new SceneHistory([new SceneObjectParts(rig.Lights, rig.Props, tree, new LightSetupGroups(rig.Lights, tree), rig.Links, _ => null)], () => true, rig.Warnings.Add, () => now);
+        var said = 0;
+        rig.Changing = () =>
+        {
+            said++;
+            history.Changing();
+        };
+        void Frames(int count)
+        {
+            for (var i = 0; i < count; i++)
+            {
+                now += 100;
+                history.Absorb(() => Tick(players, 1));
+                history.Tick(false);
+            }
+        }
+        history.Tick(false);
+        rig.AddProp();
+        Frames(10);
+        Assertions.Require(history.Undo().Done, "Bea's own prop is undone");
+        Frames(10);
+        Assertions.Require(history is { UndoCount: 0, RedoCount: 1 } && rig.Links.Find(target) == null, "Bea has only a redo, the link still carried");
+
+        bWorld.Hold = false;
+        Frames(10);
+        Assertions.Check(rig.Links.Find(target) is { } on && on.Link.Actor == SceneRig.Actor(Clone), "the spawn ready: the link goes on");
+        Assertions.Check(history is { UndoCount: 0, RedoCount: 1 }, $"a late link is no undo step and keeps the redo ({history.UndoCount}, {history.RedoCount})");
+        Assertions.Check(!history.Undo().Done && rig.Links.Find(target) != null, "so an undo can't take the light off for the lobby");
+        var before = said;
+        Frames(10);
+        Assertions.Check(said == before, $"and nothing is said on quiet ticks ({said - before})");
         a.Session.Dispose();
         b.Session.Dispose();
     }

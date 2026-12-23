@@ -46,7 +46,7 @@ internal sealed record CmpPalette(uint[] Colours, bool Light)
 /// common blocks 5 (eyes, 192), 6 (highlights), 11 (lips: 128 dark, the first 96 offered, then their light colours, which the 0x80 bit picks), 12 (tattoos and the like, 208 with the Dawntrail NPC colours)
 /// and 13 (face paint, as lips); then from colour 4608 five blocks per tribe and sex ((tribe - 1) × 2 + sex), skin in the fourth (192) and
 /// hair in the fifth (208, the Hrothgar tribes 192). One change from Ktisis: highlights are 192, not 208, since the file's block 6 holds plain
-/// white (0xFFFFFFFF) from 192 on (read 2026-12-04, 186,752 bytes). No game access: the offline tests compile this file.
+/// white (0xFFFFFFFF) from 192 on (read 2026-12-04, 186,752 bytes). The colours the game draws are other blocks (<see cref="Drawn"/>). No game access: the offline tests compile this file.
 /// </summary>
 internal sealed class HumanCmp
 {
@@ -90,6 +90,26 @@ internal sealed class HumanCmp
         CustomizePalette.Skin => Slice(TribeOffset(tribe, sex) + 3 * Block, 192, false),
         CustomizePalette.Hair => Slice(TribeOffset(tribe, sex) + 4 * Block, LookSanitizer.RaceOf(tribe) == Hrothgar ? 192 : 208, false),
         _ => CmpPalette.Empty,
+    };
+
+    /// <summary>
+    /// The colour the game draws for a customize value (a light palette's with its 0x80 bit), or null for a tribe or sex out of range. Of the UI
+    /// lists only the eyes' has the same colours. Common blocks 0 (eyes), 1 (highlights), 2 (lips), 3 (tattoos and the like) and 4
+    /// (face paint); of a tribe and sex's five the first is skin, the second and third hair, two colours a value of which the first is drawn.
+    /// Checked 2026-12-22 against what Glamourer 1.7.1.3 reads off the game's own look: skin, hair and eyes on seven tribes and sexes, the
+    /// others on one or two values.
+    /// </summary>
+    public uint? Drawn(CustomizePalette palette, byte tribe, byte sex, byte value) => palette switch
+    {
+        CustomizePalette.Eyes => colours[value],
+        CustomizePalette.Highlights => colours[Block + value],
+        CustomizePalette.Lips => colours[2 * Block + value],
+        CustomizePalette.Feature => colours[3 * Block + value],
+        CustomizePalette.FacePaint => colours[4 * Block + value],
+        _ when tribe is < 1 or > 16 || sex > 1 => null,
+        CustomizePalette.Skin => colours[TribeOffset(tribe, sex) + value],
+        CustomizePalette.Hair => colours[TribeOffset(tribe, sex) + Block + value * 2],
+        _ => null,
     };
 
     /// <summary>The first colour of a tribe and sex's five blocks.</summary>

@@ -105,10 +105,6 @@ internal sealed class BoneFilter
     /// <summary>Back to Brio's overlay filter: every filter on but <see cref="BoneCategories.OffByDefault"/>.</summary>
     public void Reset() => SetEnabled(filters.Except(BoneCategories.OffByDefault));
 
-    /// <summary>The filters whose prefixes start <paramref name="bone"/>'s name, in the file's order; none means <see cref="BoneCategories.Other"/>.</summary>
-    public string[] CategoriesOf(string bone) =>
-        [.. prefixes.Where(entry => bone.StartsWith(entry.Prefix, StringComparison.Ordinal)).Select(entry => entry.Category).Distinct()];
-
     /// <summary>Whether an NSFW filter names <paramref name="bone"/>, so it shows only while the switch is on.</summary>
     public bool IsNsfw(string bone) =>
         prefixes.Any(entry => BoneCategories.Nsfw.Contains(entry.Category) && bone.StartsWith(entry.Prefix, StringComparison.Ordinal));

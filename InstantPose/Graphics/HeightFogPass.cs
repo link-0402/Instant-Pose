@@ -1,4 +1,3 @@
-using System.Runtime.InteropServices;
 using InstantPose.Game;
 
 namespace InstantPose.Graphics;
@@ -8,9 +7,8 @@ namespace InstantPose.Graphics;
 /// </summary>
 internal sealed unsafe class HeightFogPass : IPostFxPass
 {
-    private nint device;
+    private readonly PassObjects gpu = new(HeightFogShaderSource.Hlsl, "InstantPoseHeightFog.hlsl");
     private bool disposed;
-    private bool compiled;
     private nint psFog;
     private nint cbuffer;
 
@@ -78,43 +76,17 @@ internal sealed unsafe class HeightFogPass : IPostFxPass
         if (disposed)
             return;
         disposed = true;
-        D3D11Interop.SafeRelease(ref psFog);
-        D3D11Interop.SafeRelease(ref cbuffer);
-        D3D11Interop.SafeRelease(ref device);
-        compiled = false;
+        gpu.Dispose();
     }
 
     private bool EnsureCompiled(in PostFxExecContext ctx)
     {
-        if (compiled)
-            return true;
-        if (device == 0)
+        if (gpu.Start(ctx.Device))
         {
-            D3D11Interop.AddRef(ctx.Device);
-            device = ctx.Device;
+            psFog = gpu.PixelShader("PS_HeightFog");
+            cbuffer = gpu.ConstantBuffer<HeightFogFrameParams>("HeightFog cb");
+            Problem = gpu.Finish();
         }
-
-        Problem = null;
-        if (!ctx.CompilePixelShader(HeightFogShaderSource.Hlsl, "InstantPoseHeightFog.hlsl", "PS_HeightFog", out psFog, out var err))
-        {
-            Problem = err;
-            return false;
-        }
-
-        var cbDesc = new D3D11Interop.D3D11BufferDesc
-        {
-            ByteWidth = (uint)Marshal.SizeOf<HeightFogFrameParams>(),
-            Usage = D3D11Interop.D3D11UsageDefault,
-            BindFlags = D3D11Interop.D3D11BindConstantBuffer,
-        };
-        var hr = D3D11Interop.DeviceCreateBuffer(device, cbDesc, null, out cbuffer);
-        if (hr < 0)
-        {
-            Problem = $"CreateBuffer (HeightFog cb) failed: 0x{hr:X8}";
-            return false;
-        }
-
-        compiled = true;
-        return true;
+        return gpu.Ready;
     }
 }

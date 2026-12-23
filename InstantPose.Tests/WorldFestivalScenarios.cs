@@ -85,10 +85,6 @@ internal static class WorldFestivalScenarios
 
         public byte[] ReadZoneWeathers() => [2];
 
-        public WorldWeatherPick? ReadWeatherPick() => null;
-
-        public void WriteWeatherPick(WorldWeatherPick pick) => Log.Add("pick");
-
         public EnvLayout? ReadSections() => default(EnvLayout);
 
         public void WriteSections(in EnvLayout values, WorldParts sections) => Log.Add("sections");

@@ -285,84 +285,39 @@ internal static unsafe class ShaderLightsMath
 {
     public static ShaderLightsFrameParams Build(
         ShaderLightsSettings settings,
-        uint width,
-        uint height,
-        float nearPlane,
-        float farPlane,
-        Vector2 depthScale,
+        in EffectView view,
         Vector2 gbufScale,
-        bool hasDepth,
         bool hasGBuffer,
-        bool reversedZ,
-        bool isOrtho,
-        (Matrix4x4 View, Matrix4x4 Projection)? camera,
         IReadOnlyList<ShaderLightInput>? nativeLights = null)
     {
         var s = settings.Sanitize();
-        var w = Math.Max(1u, width);
-        var h = Math.Max(1u, height);
-        var safeNear = float.IsFinite(nearPlane) && nearPlane > 1e-4f ? nearPlane : 0.1f;
-        var safeFar = float.IsFinite(farPlane) && farPlane > safeNear ? farPlane : 1000f;
-        var dScale = ClampScale(depthScale);
-        var gScale = ClampScale(gbufScale);
-
-        var camPos = Vector3.Zero;
-        var camRight = Vector3.UnitX;
-        var camUp = Vector3.UnitY;
-        var camForward = -Vector3.UnitZ;
-        var projM11 = 1.732f;
-        var projM22 = projM11 * ((float)w / h);
-        var invProjX = 1f / projM11;
-        var invProjY = 1f / projM22;
-
-        if (camera is { View: var v, Projection: var proj })
-        {
-            if (Matrix4x4.Invert(v, out var invV))
-            {
-                camPos = invV.Translation;
-                camRight = SafeNorm(new Vector3(invV.M11, invV.M12, invV.M13), Vector3.UnitX);
-                camUp = SafeNorm(new Vector3(invV.M21, invV.M22, invV.M23), Vector3.UnitY);
-                camForward = SafeNorm(new Vector3(-invV.M31, -invV.M32, -invV.M33), -Vector3.UnitZ);
-            }
-            if (float.IsFinite(proj.M11) && MathF.Abs(proj.M11) > 1e-4f)
-            {
-                projM11 = proj.M11;
-                invProjX = 1f / proj.M11;
-            }
-            if (float.IsFinite(proj.M22) && MathF.Abs(proj.M22) > 1e-4f)
-            {
-                projM22 = proj.M22;
-                invProjY = 1f / proj.M22;
-            }
-        }
-
         var flags = ShaderLightsFlags.None;
-        if (reversedZ) flags |= ShaderLightsFlags.ReversedZ;
-        if (hasDepth) flags |= ShaderLightsFlags.HasDepth;
-        if (isOrtho) flags |= ShaderLightsFlags.IsOrtho;
+        if (view.ReversedZ) flags |= ShaderLightsFlags.ReversedZ;
+        if (view.HasDepth) flags |= ShaderLightsFlags.HasDepth;
+        if (view.IsOrtho) flags |= ShaderLightsFlags.IsOrtho;
         if (hasGBuffer) flags |= ShaderLightsFlags.HasGBuffer;
 
         var cb = new ShaderLightsFrameParams
         {
-            ScreenSize = new Vector2(w, h),
-            InvScreenSize = new Vector2(1f / w, 1f / h),
-            DepthScale = dScale,
-            GBufScale = gScale,
-            InvProjX = invProjX,
-            InvProjY = invProjY,
-            ProjM11 = projM11,
-            ProjM22 = projM22,
-            NearPlane = safeNear,
-            FarPlane = safeFar,
+            ScreenSize = view.Size,
+            InvScreenSize = view.InvSize,
+            DepthScale = view.DepthScale,
+            GBufScale = EffectView.ClampScale(gbufScale),
+            InvProjX = view.InvProjX,
+            InvProjY = view.InvProjY,
+            ProjM11 = view.ProjM11,
+            ProjM22 = view.ProjM22,
+            NearPlane = view.Near,
+            FarPlane = view.Far,
             ShadowStrength = s.ShadowStrength,
             ShadowDistance = s.ShadowDistance,
-            CamPos = camPos,
+            CamPos = view.CamPos,
             ShadowBias = s.ShadowBias,
-            CamRight = camRight,
+            CamRight = view.CamRight,
             SssWrap = s.SssWrap,
-            CamUp = camUp,
+            CamUp = view.CamUp,
             RoughnessOverride = s.RoughnessOverride,
-            CamForward = camForward,
+            CamForward = view.CamForward,
             GlobalIntensity = s.Enabled ? s.GlobalIntensity : 0f,
             Flags = (uint)flags,
             DebugView = (uint)s.DebugView,
@@ -411,11 +366,12 @@ internal static unsafe class ShaderLightsMath
         float specScale,
         bool castShadows)
     {
-        var d = SafeNorm(dir, -Vector3.UnitZ);
+        var d = EffectView.SafeNorm(dir, -Vector3.UnitZ);
         var inner = Math.Clamp(innerDeg, 1f, 85f);
         var outer = Math.Clamp(outerDeg, inner + 1f, 89f);
         var cosInner = MathF.Cos(inner * (MathF.PI / 180f));
         var cosOuter = MathF.Cos(outer * (MathF.PI / 180f));
+        var color = EffectView.SrgbToLin(colorSrgb);
         var packedSpecShadow = castShadows ? Math.Clamp(specScale, 0f, 4f) : (-10f - Math.Clamp(specScale, 0f, 4f));
 
         var o = index * 16;
@@ -429,24 +385,14 @@ internal static unsafe class ShaderLightsMath
         cb->Lights[o + 6] = d.Z;
         cb->Lights[o + 7] = (float)(int)type;
 
-        cb->Lights[o + 8] = MathF.Pow(Math.Clamp(colorSrgb.X, 0f, 1f), 2.2f);
-        cb->Lights[o + 9] = MathF.Pow(Math.Clamp(colorSrgb.Y, 0f, 1f), 2.2f);
-        cb->Lights[o + 10] = MathF.Pow(Math.Clamp(colorSrgb.Z, 0f, 1f), 2.2f);
+        cb->Lights[o + 8] = color.X;
+        cb->Lights[o + 9] = color.Y;
+        cb->Lights[o + 10] = color.Z;
         cb->Lights[o + 11] = intensity;
 
         cb->Lights[o + 12] = cosInner;
         cb->Lights[o + 13] = cosOuter;
         cb->Lights[o + 14] = Math.Clamp(softboxRadius, 0.02f, 4f);
         cb->Lights[o + 15] = packedSpecShadow;
-    }
-
-    private static Vector2 ClampScale(Vector2 s) => new(
-        float.IsFinite(s.X) && s.X > 0.01f ? Math.Clamp(s.X, 0.05f, 1f) : 1f,
-        float.IsFinite(s.Y) && s.Y > 0.01f ? Math.Clamp(s.Y, 0.05f, 1f) : 1f);
-
-    private static Vector3 SafeNorm(Vector3 v, Vector3 fallback)
-    {
-        var len = v.Length();
-        return float.IsFinite(len) && len > 1e-5f ? v / len : fallback;
     }
 }

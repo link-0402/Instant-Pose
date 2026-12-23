@@ -295,8 +295,7 @@ internal sealed class PoseIpc : IPoseApiGame, IDisposable
             if (session.Captures.Watch(key))
                 keys.Add(key);
         watches[objectIndex] = (keys, session.Frame);
-        return ImportPreview.PoseKeys(actor).All(key =>
-            session.Captures.Latest(key) is { } capture && capture.Partial == actor.Slots[(int)key.Slot].Model.Partial(key.Partial));
+        return ImportPreview.PoseCopied(session, actor);
     }
 
     public string? PoseJson(int objectIndex, out string? problem)
@@ -318,15 +317,15 @@ internal sealed class PoseIpc : IPoseApiGame, IDisposable
             problem = "The actor isn't tracked any more.";
             return null;
         }
-        var keys = Keys(actor, SkeletonSlot.Body);
+        var keys = ImportPreview.Keys(actor, SkeletonSlot.Body);
         if (keys.Count == 0)
         {
             problem = "The actor has no skeleton to pose.";
             return null;
         }
-        var plan = ImportChoice.Plan(ImportSource.Of(pose, "IPC"), options, actor.Body.Model, [], editor.Filter.Categories, slot => LiveSlot(actor, slot),
+        var plan = ImportChoice.Plan(ImportSource.Of(pose, "IPC"), options, actor.Body.Model, [], editor.Filter.Categories, slot => ImportPreview.LiveSlot(actor, slot),
             session.Models.SetPositionHook.State == HookState.Installed);
-        keys.AddRange(plan.Slots.SelectMany(slot => Keys(actor, slot)));
+        keys.AddRange(plan.Slots.SelectMany(slot => ImportPreview.Keys(actor, slot)));
         var written = ExpressionSliders.ImportWrites(plan, actor.Body.Model);
         var set = session.ExpressionData.Sets.GetValueOrDefault(actor.Body.RaceSexId);
         // The weights as a target is built: beginning the load's group may cancel a preview, which puts them back, and they go to 0 only after.
@@ -340,20 +339,6 @@ internal sealed class PoseIpc : IPoseApiGame, IDisposable
         : session.Transforms.Waiting(objectIndex) ?? session.Models.Read(actor);
 
     public bool SetModel(int objectIndex, ActorTransform value) => session.Tracker.Find(objectIndex) is { } actor && session.Models.Set(actor, value);
-
-    /// <summary>The partials of the slot a pose goes on: every one with bones, a rest pose and parents before their children (the scene loader's).</summary>
-    private static List<PartialKey> Keys(ActorPose actor, SkeletonSlot slot)
-    {
-        var keys = new List<PartialKey>();
-        foreach (var partial in actor.Slots[(int)slot].Model.Partials)
-            if (partial is { Bones.Length: > 0, Description: not null } && OffsetConverter.Fits(partial))
-                keys.Add(new PartialKey(actor.ObjectIndex, slot, partial.Index));
-        return keys;
-    }
-
-    /// <summary>The slot's skeleton when the actor has something out there with bones, else null (the import's).</summary>
-    private static Skeleton? LiveSlot(ActorPose actor, SkeletonSlot slot) =>
-        actor.Slots[(int)slot] is { DrawObject: not 0 } live && live.Model.Partials.Any(partial => partial is { Bones.Length: > 0 }) ? live.Model : null;
 
     private void Unwatch(int objectIndex)
     {

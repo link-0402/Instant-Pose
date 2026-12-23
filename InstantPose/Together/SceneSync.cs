@@ -83,6 +83,16 @@ internal interface ISceneGame
     /// and what the switch saves into it then is no change of yours.
     /// </summary>
     bool Viewing(SceneKind kind, int local);
+
+    /// <summary>A newer value waits for the object: a delete of it that was deferred no longer does.</summary>
+    void DeleteReplaced(SceneKind kind, int local)
+    {
+    }
+
+    /// <summary>Another lobby: whatever waited for this one is forgotten; the objects stay.</summary>
+    void Forget()
+    {
+    }
 }
 
 /// <summary>The controller's whole states as the game holds them (the environment, the fog, void mode, the studio set, the stage, the shader lights), by their payload kind.</summary>
@@ -618,6 +628,7 @@ internal sealed class SceneSync(ISceneGame game, ISceneStates states, Func<long>
         Applied = Failed = Snapshots = SnapshotChunks = SnapshotsSent = SnapshotRequests = Reverted = 0;
         Problem = null;
         states.Forget();
+        game.Forget();
     }
 
     /// <summary>
@@ -764,6 +775,8 @@ internal sealed class SceneSync(ISceneGame game, ISceneStates states, Func<long>
                 if (!entry.Remake)
                     continue;
             }
+            if (entry is { HasPending: true, PendingDelete: false, Local: { } replaced })
+                game.DeleteReplaced(entry.Kind, replaced);
             // The camera you look through: its waiting value lands once you switch away, over what the switch saves into it.
             if (entry is { HasPending: true, Local: { } viewed } && game.Viewing(entry.Kind, viewed))
             {

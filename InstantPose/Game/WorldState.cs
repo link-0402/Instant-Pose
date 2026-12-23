@@ -28,9 +28,8 @@ internal readonly record struct WorldFestivals(WorldFestival[] Active, WorldFest
 /// Reads and writes the world's state through ClientStructs' <c>EnvManager</c>, <c>ClientTime</c>, <c>WeatherManager</c>,
 /// <c>HousingManager</c>/<c>IndoorTerritory</c>, <c>GameMain</c> and <c>LayoutWorld</c>, and the environment sections through
 /// <see cref="EnvLayout"/>. Nothing here reaches the server: every field is the client's rendering or layout input. It writes only what the
-/// baseline puts back (the time override pair, the weather shown, the weather manager's pick, the sections, the house's runtime brightness
-/// and SSAO, the festivals through the game's own calls) and, on the individual weather route, the held weather; never a saved housing field
-/// or <c>GroupPoseModule</c>. Framework thread only.
+/// baseline puts back (the time override pair, the weather shown, the sections, the house's runtime brightness
+/// and SSAO, the festivals through the game's own calls); never a saved housing field or <c>GroupPoseModule</c>. Framework thread only.
 /// </summary>
 internal sealed unsafe class WorldState : IWorldGame
 {
@@ -110,30 +109,11 @@ internal sealed unsafe class WorldState : IWorldGame
         return env != null && env->EnvScene != null ? ZoneWeathers.Parse(env->EnvScene->WeatherIds) : [];
     }
 
+    /// <summary>The weather manager's pick, or null without one: read for the Bridge, never written.</summary>
     public WorldWeatherPick? ReadWeatherPick()
     {
         var manager = WeatherManager.Instance();
         return manager == null ? null : new WorldWeatherPick(manager->WeatherOverride, manager->IndividualWeatherId, *((byte*)manager + IndividualFlagOffset));
-    }
-
-    public void WriteWeatherPick(WorldWeatherPick pick)
-    {
-        var manager = WeatherManager.Instance();
-        if (manager == null)
-            return;
-        manager->WeatherOverride = pick.WeatherOverride;
-        manager->IndividualWeatherId = pick.IndividualWeatherId;
-        *((byte*)manager + IndividualFlagOffset) = pick.IndividualFlag;
-    }
-
-    /// <summary>The individual weather route's hold (<see cref="WeatherRoute.IndividualWeather"/>): the weather manager's individual weather and its flag.</summary>
-    public static void HoldIndividualWeather(byte weather)
-    {
-        var manager = WeatherManager.Instance();
-        if (manager == null)
-            return;
-        manager->IndividualWeatherId = weather;
-        *((byte*)manager + IndividualFlagOffset) = 1;
     }
 
     public EnvLayout? ReadSections()

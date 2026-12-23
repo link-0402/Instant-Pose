@@ -26,9 +26,8 @@ internal static class ZoneWeathers
 /// keeps the pair as found (<see cref="WorldBaseline.Touch"/>), and the release writes both back: with the flag clear, a non-zero value is an
 /// offset the game adds to the clock (p6-map section 3). In GPose the game sets the flag itself with its own value (measured 2026-12-04), so the
 /// pair found is normally the game's GPose clock, flag set; once GPose has ended the game has cleared it and the time is left to the game
-/// (<see cref="WorldBaseline"/>'s table). The fallback, should check 2 show the flag isn't enough, is the time hook
-/// (<see cref="TimeByHook"/>, off), which writes the same pair before the game's time function.</item>
-/// <item>Weather: the held id in the world plan, which the environment update hook writes before each update (<see cref="Route"/>); an id of
+/// (<see cref="WorldBaseline"/>'s table).</item>
+/// <item>Weather: the held id in the world plan, which the environment update hook writes before each update; an id of
 /// the Weather sheet in the zone's list (one outside it turned the screen black in game, 2026-12-04). The release takes it out of the plan
 /// (the hook goes off) before the baseline writes the zone's own weather back (<see cref="WorldBaseline"/>'s table).</item>
 /// </list>
@@ -39,12 +38,6 @@ internal static class ZoneWeathers
 internal sealed class WorldLocks(IWorldGame game, WorldBaseline baseline, Func<WorldPlan> plan, Action<WorldPlan> apply, Func<bool> gposing,
     Func<byte, bool> knownWeather)
 {
-    /// <summary>The weather route (p6-map open check 3): <see cref="WeatherRoute.ActiveWeather"/>, the map's recommendation, until the check says otherwise.</summary>
-    public static readonly WeatherRoute Route = WeatherRoute.ActiveWeather;
-
-    /// <summary>Whether the time hook on 0xE15700 holds the time too (p6-map open check 2): off, the game's own flag holds it.</summary>
-    public const bool TimeByHook = false;
-
     public const string NotGPosing = "Enter GPose to set the time and weather. They reset when you leave GPose.";
 
     /// <summary>Whether the time is locked.</summary>
@@ -76,7 +69,7 @@ internal sealed class WorldLocks(IWorldGame game, WorldBaseline baseline, Func<W
             return NotGPosing;
         if (!TimeLocked && !baseline.Touch(WorldParts.Time))
             return "Couldn't read the time override.";
-        // In the plan for the report and the time hook, which holds it only with TimeByHook on.
+        // In the plan for HeldTime and the report: no hook reads it.
         apply(plan() with { Time = time });
         game.WriteTime(new WorldTime(time, true));
         return null;

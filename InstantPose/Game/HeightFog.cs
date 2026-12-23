@@ -237,49 +237,23 @@ internal static class HeightFogMath
 
     public static HeightFogFrameParams Build(
         HeightFogSettings settings,
-        float nearPlane,
-        float farPlane,
-        Vector2 depthScale,
-        bool hasDepth,
-        bool reversedZ,
-        bool isOrtho,
-        (Matrix4x4 View, Matrix4x4 Projection)? camera,
+        in EffectView view,
         float timeSeconds,
         IReadOnlyList<FogLightInput>? lights = null)
     {
         var s = settings.Sanitize();
-        var safeNear = float.IsFinite(nearPlane) && nearPlane > 1e-4f ? nearPlane : 0.1f;
-        var safeFar = float.IsFinite(farPlane) && farPlane > safeNear ? farPlane : 1000f;
-        var dScale = new Vector2(
-            float.IsFinite(depthScale.X) && depthScale.X > 0.01f ? Math.Clamp(depthScale.X, 0.05f, 1f) : 1f,
-            float.IsFinite(depthScale.Y) && depthScale.Y > 0.01f ? Math.Clamp(depthScale.Y, 0.05f, 1f) : 1f);
+        var camPos = view.CamPos;
 
-        var camPos = Vector3.Zero;
-        var camRight = Vector3.UnitX;
-        var camUp = Vector3.UnitY;
-        var camForward = -Vector3.UnitZ;
+        // The fog's own fallback: 1, not a 60 degree field of view.
         var invProjX = 1f;
         var invProjY = 1f;
-
-        if (camera is { View: var v, Projection: var proj })
+        if (view.Camera is { Projection: var proj })
         {
-            if (Matrix4x4.Invert(v, out var invV))
-            {
-                camPos = invV.Translation;
-                camRight = SafeNorm(new Vector3(invV.M11, invV.M12, invV.M13), Vector3.UnitX);
-                camUp = SafeNorm(new Vector3(invV.M21, invV.M22, invV.M23), Vector3.UnitY);
-                camForward = SafeNorm(new Vector3(-invV.M31, -invV.M32, -invV.M33), -Vector3.UnitZ);
-            }
             if (float.IsFinite(proj.M11) && MathF.Abs(proj.M11) > 1e-4f)
                 invProjX = 1f / proj.M11;
             if (float.IsFinite(proj.M22) && MathF.Abs(proj.M22) > 1e-4f)
                 invProjY = 1f / proj.M22;
         }
-
-        static Vector3 SrgbToLin(Vector3 c) => new(
-            MathF.Pow(Math.Clamp(c.X, 0f, 1f), 2.2f),
-            MathF.Pow(Math.Clamp(c.Y, 0f, 1f), 2.2f),
-            MathF.Pow(Math.Clamp(c.Z, 0f, 1f), 2.2f));
 
         Span<Vector4> posRanges = stackalloc Vector4[4];
         Span<Vector4> colInts = stackalloc Vector4[4];
@@ -298,15 +272,15 @@ internal static class HeightFogMath
                 var range = float.IsFinite(l.Range) ? Math.Clamp(l.Range, 0.5f, 100f) : 6.0f;
                 var intensity = Math.Clamp(l.Intensity, 0f, 20f);
                 posRanges[(int)lightCount] = new Vector4(l.Position, range);
-                colInts[(int)lightCount] = new Vector4(SrgbToLin(l.Color), intensity);
+                colInts[(int)lightCount] = new Vector4(EffectView.SrgbToLin(l.Color), intensity);
                 lightCount++;
             }
         }
 
         var flags = HeightFogFlags.None;
-        if (reversedZ) flags |= HeightFogFlags.ReversedZ;
-        if (hasDepth) flags |= HeightFogFlags.HasDepth;
-        if (isOrtho) flags |= HeightFogFlags.IsOrtho;
+        if (view.ReversedZ) flags |= HeightFogFlags.ReversedZ;
+        if (view.HasDepth) flags |= HeightFogFlags.HasDepth;
+        if (view.IsOrtho) flags |= HeightFogFlags.IsOrtho;
         if (lightCount > 0) flags |= HeightFogFlags.UseLights;
         if (s.NoiseAmount > 1e-4f) flags |= HeightFogFlags.UseNoise;
 
@@ -317,18 +291,18 @@ internal static class HeightFogMath
         {
             CamPos = camPos,
             StartDistance = s.StartDistance,
-            CamRight = camRight,
+            CamRight = view.CamRight,
             InvProjX = invProjX,
-            CamUp = camUp,
+            CamUp = view.CamUp,
             InvProjY = invProjY,
-            CamForward = camForward,
+            CamForward = view.CamForward,
             FarFogCap = s.FarFogCap,
-            DepthScale = dScale,
-            NearPlane = safeNear,
-            FarPlane = safeFar,
-            FogColorLin = SrgbToLin(s.FogColor),
+            DepthScale = view.DepthScale,
+            NearPlane = view.Near,
+            FarPlane = view.Far,
+            FogColorLin = EffectView.SrgbToLin(s.FogColor),
             Density = s.Density,
-            ScatterColorLin = SrgbToLin(s.ScatterColor),
+            ScatterColorLin = EffectView.SrgbToLin(s.ScatterColor),
             HeightDensity = s.HeightDensity,
             FloorY = s.FloorY,
             HeightFalloff = s.HeightFalloff,
@@ -350,11 +324,5 @@ internal static class HeightFogMath
             LightCount = lightCount,
             DebugView = (uint)s.DebugView,
         };
-    }
-
-    private static Vector3 SafeNorm(Vector3 v, Vector3 fallback)
-    {
-        var len = v.Length();
-        return float.IsFinite(len) && len > 1e-5f ? v / len : fallback;
     }
 }

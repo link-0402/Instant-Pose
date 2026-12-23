@@ -18,6 +18,7 @@ internal static class CustomizeScenarios
     {
         Scenarios.Run(CmpCommonLists);
         Scenarios.Run(CmpTribeLists);
+        Scenarios.Run(CmpDrawnColours);
         Scenarios.Run(CmpRefusesShortFile);
         Scenarios.Run(MenusFromRows);
         Scenarios.Run(RunsBackAndOn);
@@ -76,6 +77,18 @@ internal static class CustomizeScenarios
         Check(Fixture.Palette(CustomizePalette.Hair, 12, 1).Colours.Length == 208, "Xaela hair: 208");
         Check(Fixture.Palette(CustomizePalette.Skin, 0, 0).Colours.Length == 0 && Fixture.Palette(CustomizePalette.Hair, 17, 0).Colours.Length == 0
             && Fixture.Palette(CustomizePalette.Skin, 1, 2).Colours.Length == 0, "Tribe 0, tribe 17 or sex 2: no skin or hair list");
+    }
+
+    /// <summary>The colours the game draws, in their own blocks (read in game 2026-12-22): not the UI lists' positions.</summary>
+    private static void CmpDrawnColours()
+    {
+        Check(Fixture.Drawn(CustomizePalette.Eyes, 0, 9, 34) == 34 && Fixture.Drawn(CustomizePalette.Highlights, 0, 9, 34) == 256 + 34
+            && Fixture.Drawn(CustomizePalette.Lips, 0, 9, 172) == 512 + 172 && Fixture.Drawn(CustomizePalette.Feature, 0, 9, 3) == 768 + 3
+            && Fixture.Drawn(CustomizePalette.FacePaint, 0, 9, 165) == 1024 + 165, "Drawn: eyes, highlights, lips, tattoos and face paint in blocks 0 to 4, whatever the tribe");
+        Check(Fixture.Drawn(CustomizePalette.Skin, 7, 1, 17) == 21265 && Fixture.Drawn(CustomizePalette.Hair, 7, 1, 60) == 21624
+            && Fixture.Drawn(CustomizePalette.Hair, 16, 1, 255) == 4608 + 31 * 1280 + 256 + 510, "Drawn: skin in a tribe's first block, hair two a value from its second");
+        Check(Fixture.Drawn(CustomizePalette.Skin, 0, 0, 1) == null && Fixture.Drawn(CustomizePalette.Hair, 17, 0, 1) == null && Fixture.Drawn(CustomizePalette.Skin, 1, 2, 1) == null,
+            "Drawn: no skin or hair for tribe 0, tribe 17 or sex 2");
     }
 
     private static void CmpRefusesShortFile()

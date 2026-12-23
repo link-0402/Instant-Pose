@@ -721,7 +721,7 @@ internal static class GroupPoseScenarios
             var listed = state.Listing(Path.Combine(library, "Duos"), "", false)(CancellationToken.None);
             Assertions.Check(listed.Select(entry => entry.Name).SequenceEqual(["Alone", "Hug"]) && listed[1].Group && !listed[0].Group && listed[1].Own?.EndsWith("Hug.png") == true,
                 "it is listed beside the poses with its own thumbnail; scenes aren't");
-            Assertions.Check(listed[0].Shared == listed[1].Own, "a folder's only picture still shows for its poses");
+            Assertions.Check(listed[0].Own == null && listed[0].Shared == null, "its thumbnail isn't its neighbours', the folder's only picture or not");
             Assertions.Check(state.Listing(null, "hug", false)(CancellationToken.None) is [{ Group: true }], "the search finds it");
             state.SetFavourite(hug);
             Assertions.Check(state.IsFavourite(hug) && state.Listing(library, "", true)(CancellationToken.None) is [{ Name: "Hug" }], "it can be a favourite");

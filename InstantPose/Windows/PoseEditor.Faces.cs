@@ -97,6 +97,8 @@ internal sealed partial class PoseEditor
             Forget();
             return why;
         }
+        // As it was kept, maybe under another id.
+        worn = worn! with { Eyes = session.SavedFaces.Named(name) };
         session.Expressions.Restore(ActorIndex, Posing.ExpressionWeights.With(null, worn, Actor!.Body.RaceSexId, Actor.Body.Face));
         Finish();
         return null;
@@ -128,27 +130,9 @@ internal sealed partial class PoseEditor
     /// <summary>One gesture on the face partial begins, as <see cref="ExpressionBegin"/>'s.</summary>
     private bool FaceStart(string name)
     {
-        if (FieldEditing)
-            FieldEnd();
-        ModelEnd();
-        if (session.Gestures.Active != null)
+        if (!StartPart(FaceIndex ?? -1, name, FaceRefusal, "face"))
             return false;
-        if (FaceRefusal is { } why)
-        {
-            LastGesture = $"{name}: {why}";
-            return false;
-        }
-        if (!session.Gestures.Begin(new PartialKey(ActorIndex, SkeletonSlot.Body, FaceIndex!.Value)))
-        {
-            LastGesture = $"{name}: the face isn't ready yet.";
-            return false;
-        }
-        gesture = faceGesture = session.Gestures.Active!;
-        gestureName = name;
-        gestureBones = [];
-        ikDrag = null;
-        twinDrag = null;
-        twinMode = null;
+        faceGesture = gesture;
         return true;
     }
 }

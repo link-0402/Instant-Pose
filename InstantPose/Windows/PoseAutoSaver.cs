@@ -226,7 +226,7 @@ internal sealed class PoseAutoSaver(PoseSession session, ImportPreview import, C
     }
 
     /// <summary>Why this autosave takes no scene now, or null (<see cref="PoseAutoSaves.SceneSkipped"/>).</summary>
-    private string? SceneSkipped() => Scene is not { } scene ? "scene saving hasn't started yet" : PoseAutoSaves.SceneSkipped(SceneLoader?.Running == true, scene.Refusal);
+    private string? SceneSkipped() => Scene is not { } scene ? "scene saving hasn't started yet" : PoseAutoSaves.SceneSkipped(SceneLoader?.Settled == false, scene.Refusal);
 
     /// <summary>Builds the poses once every actor is copied (or after a while, without the ones that aren't), then writes them on a task.</summary>
     private void Capture()
@@ -240,8 +240,7 @@ internal sealed class PoseAutoSaver(PoseSession session, ImportPreview import, C
             return;
         }
         Watch();
-        var ready = capturing!.All(index => session.Tracker.Find(index) is not { } actor || ImportPreview.PoseKeys(actor).All(key =>
-            session.Captures.Latest(key) is { } capture && capture.Partial == actor.Slots[(int)key.Slot].Model.Partial(key.Partial))) &&
+        var ready = capturing!.All(index => session.Tracker.Find(index) is not { } actor || ImportPreview.PoseCopied(session, actor)) &&
             (sceneSkipped != null || Scene?.CopiesReady() != false);
         if (!ready && ++captureTicks <= CaptureFrames)
             return;

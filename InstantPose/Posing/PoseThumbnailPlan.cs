@@ -80,8 +80,8 @@ internal static class PoseThumbnailPlan
 
     /// <summary>
     /// Whether the pose shows no thumbnail of its own: no image named like it beside it and none held in the file. One that shows its
-    /// folder's counts as having one unless <paramref name="includeShared"/>, but not when that image is another pose's or group pose's own (a
-    /// folder whose only image belongs to one of them). A file too large for a pose or that can't be read is left out.
+    /// folder's counts as having one unless <paramref name="includeShared"/>, but not when that image is another pose's or group pose's own too
+    /// (one named like the folder). A file too large for a pose or that can't be read is left out.
     /// </summary>
     public static bool Lacks(PoseLibraryEntry pose, bool includeShared)
     {

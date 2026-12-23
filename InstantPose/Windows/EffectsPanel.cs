@@ -90,82 +90,28 @@ internal sealed class EffectsPanel(Action closeOnEscape)
         var s = fx.Ssgi;
         Ui.SectionHeader("Bounce lighting (SSGI)", s.Enabled ? "On" : "Off");
 
-        var next = s;
-        var changed = false;
-
-        var enabled = s.Enabled;
-        if (Ui.Checkbox("Enable screen-space GI##fx-gi-on", ref enabled))
-        {
-            next = next with { Enabled = enabled };
-            changed = true;
-        }
+        var edit = new EffectEdit<SsgiSettings>(s, closeOnEscape);
+        edit.Checkbox("Enable screen-space GI##fx-gi-on", s.Enabled, static (n, v) => n with { Enabled = v });
         Ui.Tooltip("Light bouncing off nearby surfaces and coloured studio walls.");
 
         if (!s.Enabled)
         {
-            if (changed)
-                problem = fx.SetSsgi(next);
+            if (edit.Changed)
+                problem = fx.SetSsgi(edit.Next);
             return;
         }
         DrawGBufferStatus(fx.Status, "fx-gi-gbuf", "bounce light");
 
-        var firstPreset = true;
-        foreach (var preset in SsgiPresets.Names)
-        {
-            var shortName = preset.Split(' ')[0];
-            if (!firstPreset)
-                UiHelpers.SameLineIfFits(UiHelpers.ButtonWidth(shortName));
-            firstPreset = false;
-            if (ImGui.SmallButton($"{shortName}##fx-gi-preset-{shortName}"))
-                problem = fx.ApplySsgiPreset(preset);
-        }
+        if (EffectRows.Presets(SsgiPresets.Names, "##fx-gi-preset-") is { } preset)
+            problem = fx.ApplySsgiPreset(preset);
 
-        var intensity = next.Intensity;
-        Ui.Label("Bounce intensity");
-        ImGui.SetNextItemWidth(-1);
-        if (ImGui.SliderFloat("##fx-gi-int", ref intensity, 0f, 3f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
-        {
-            next = next with { Intensity = intensity };
-            changed = true;
-        }
+        edit.Slider("Bounce intensity", "##fx-gi-int", edit.Next.Intensity, 0f, 3f, "%.2f", static (n, v) => n with { Intensity = v });
+        edit.Slider("Gather radius (m)", "##fx-gi-rad", edit.Next.RadiusMeters, 0.2f, 6f, "%.2f m", static (n, v) => n with { RadiusMeters = v });
+        edit.Slider("Bounce saturation", "##fx-gi-sat", edit.Next.Saturation, 0f, 2.5f, "%.2f", static (n, v) => n with { Saturation = v });
+        edit.Combo("Debug view", "##fx-gi-dbg", "##fx-gi-d", SsgiDebugNames, (int)edit.Next.DebugView, static (n, v) => n with { DebugView = (SsgiDebugView)v });
 
-        var rad = next.RadiusMeters;
-        Ui.Label("Gather radius (m)");
-        ImGui.SetNextItemWidth(-1);
-        if (ImGui.SliderFloat("##fx-gi-rad", ref rad, 0.2f, 6f, "%.2f m", ImGuiSliderFlags.AlwaysClamp))
-        {
-            next = next with { RadiusMeters = rad };
-            changed = true;
-        }
-
-        var sat = next.Saturation;
-        Ui.Label("Bounce saturation");
-        ImGui.SetNextItemWidth(-1);
-        if (ImGui.SliderFloat("##fx-gi-sat", ref sat, 0f, 2.5f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
-        {
-            next = next with { Saturation = sat };
-            changed = true;
-        }
-
-        var dbg = (int)next.DebugView;
-        Ui.Label("Debug view");
-        ImGui.SetNextItemWidth(-1);
-        if (ImGui.BeginCombo("##fx-gi-dbg", SsgiDebugNames[Math.Clamp(dbg, 0, SsgiDebugNames.Length - 1)]))
-        {
-            closeOnEscape();
-            for (var i = 0; i < SsgiDebugNames.Length; i++)
-            {
-                if (ImGui.Selectable($"{SsgiDebugNames[i]}##fx-gi-d{i}", i == dbg))
-                {
-                    next = next with { DebugView = (SsgiDebugView)i };
-                    changed = true;
-                }
-            }
-            ImGui.EndCombo();
-        }
-
-        if (changed)
-            problem = fx.SetSsgi(next);
+        if (edit.Changed)
+            problem = fx.SetSsgi(edit.Next);
     }
 
     /// <summary>The G-Buffer line under a section that can't draw without it (shader lights, SSGI); shown without the
@@ -188,44 +134,22 @@ internal sealed class EffectsPanel(Action closeOnEscape)
         if (!ImGui.TreeNode("Experimental engine captures###fx-experimental"))
             return;
 
-        var next = s;
-        var changed = false;
-
-        var capGbuf = next.CaptureGBuffer;
-        if (Ui.Checkbox("[Experimental] Capture G-Buffer MRTs##fx-eh-gbuf", ref capGbuf))
-        {
-            next = next with { CaptureGBuffer = capGbuf };
-            changed = true;
-        }
+        var edit = new EffectEdit<EngineHooksSettings>(s, closeOnEscape);
+        edit.Checkbox("[Experimental] Capture G-Buffer MRTs##fx-eh-gbuf", edit.Next.CaptureGBuffer, static (n, v) => n with { CaptureGBuffer = v });
         Ui.Tooltip("Captures FFXIV's opaque solid G-Buffer (Normals, Material/ORM, Albedo) for inspection and upcoming PBR shader lights / SSGI.");
 
-        if (next.CaptureGBuffer)
+        if (edit.Next.CaptureGBuffer)
         {
-            var gbufDbg = (int)next.GBufferDebugView;
-            Ui.Label("G-Buffer debug view");
-            ImGui.SetNextItemWidth(-1);
-            if (ImGui.BeginCombo("##fx-eh-gbuf-dbg", GBufferDebugNames[Math.Clamp(gbufDbg, 0, GBufferDebugNames.Length - 1)]))
-            {
-                closeOnEscape();
-                for (var i = 0; i < GBufferDebugNames.Length; i++)
-                {
-                    if (ImGui.Selectable($"{GBufferDebugNames[i]}##fx-eh-gbuf-dbg-{i}", i == gbufDbg))
-                    {
-                        next = next with { GBufferDebugView = (GBufferDebugView)i };
-                        changed = true;
-                    }
-                }
-                ImGui.EndCombo();
-            }
-
+            edit.Combo("G-Buffer debug view", "##fx-eh-gbuf-dbg", "##fx-eh-gbuf-dbg-", GBufferDebugNames, (int)edit.Next.GBufferDebugView,
+                static (n, v) => n with { GBufferDebugView = (GBufferDebugView)v });
             var gbufLine = st.GBufferActive
                 ? $"G-Buffer capture active ({st.GBufferWidth}x{st.GBufferHeight})."
                 : "G-Buffer capture waiting for opaque solid MRT pass...";
             Ui.HintWrapped(gbufLine);
         }
 
-        if (changed)
-            problem = fx.SetEngineHooks(next);
+        if (edit.Changed)
+            problem = fx.SetEngineHooks(edit.Next);
 
         ImGui.TreePop();
     }
@@ -235,72 +159,31 @@ internal sealed class EffectsPanel(Action closeOnEscape)
         var s = fx.DepthLighting;
         Ui.SectionHeader("Contact shadows & rim", s.Enabled ? "On" : "Off");
 
-        var next = s;
-        var changed = false;
-
-        var enabled = s.Enabled;
-        if (Ui.Checkbox("Enable contact shadows & rim##fx-dl-on", ref enabled))
-        {
-            next = next with { Enabled = enabled };
-            changed = true;
-        }
+        var edit = new EffectEdit<DepthLightingSettings>(s, closeOnEscape);
+        edit.Checkbox("Enable contact shadows & rim##fx-dl-on", s.Enabled, static (n, v) => n with { Enabled = v });
         Ui.Tooltip("Screen-space contact shadows (ambient occlusion) under feet, in folds and where props meet, and an editorial silhouette rim light. Each half has its own switch below.");
 
         if (!s.Enabled)
         {
-            if (changed)
-                problem = fx.SetDepthLighting(next);
+            if (edit.Changed)
+                problem = fx.SetDepthLighting(edit.Next);
             return;
         }
 
-        UiHelpers.SameLineIfFits(UiHelpers.ButtonWidth("Reset"));
-        if (ImGui.SmallButton("Reset##fx-dl-reset"))
-        {
-            next = DepthLightingSettings.Default with { Enabled = true };
-            changed = true;
-        }
+        edit.Reset("##fx-dl-reset", DepthLightingSettings.Default with { Enabled = true });
         Ui.Tooltip("Reset contact shadows and rim light to their defaults.");
 
-        DrawContactShadows(fx, ref next, ref changed);
-        DrawRimLight(fx, ref next, ref changed);
+        DrawContactShadows(fx, edit);
+        DrawRimLight(fx, edit);
 
         if (ImGui.TreeNode("Debug view###fx-dl-advanced"))
         {
-            var dbgIdx = (int)next.DebugView;
-            Ui.Label("Debug view", "Shows one stage on its own; no later effect is drawn over it.");
-            ImGui.SetNextItemWidth(-1);
-            if (ImGui.BeginCombo("##fx-dl-debug", DepthLightDebugNames[Math.Clamp(dbgIdx, 0, DepthLightDebugNames.Length - 1)]))
-            {
-                closeOnEscape();
-                for (var i = 0; i < DepthLightDebugNames.Length; i++)
-                {
-                    if (ImGui.Selectable($"{DepthLightDebugNames[i]}##fx-dl-dbg-{i}", i == dbgIdx))
-                    {
-                        next = next with { DebugView = (DepthLightDebugView)i };
-                        changed = true;
-                    }
-                }
-                ImGui.EndCombo();
-            }
-
-            var midIdx = (int)next.AoMidFrame;
-            Ui.Label("AO in the game's lighting (test)",
-                "Prototype: writes the AO into the game's own AO texture before the game lights the scene, so it darkens ambient " +
-                "light only and transparents, fog and effects draw over it. Replace takes the game's SSAO's place, Multiply adds to it.");
-            ImGui.SetNextItemWidth(-1);
-            if (ImGui.BeginCombo("##fx-dl-midframe", AoMidFrameNames[Math.Clamp(midIdx, 0, AoMidFrameNames.Length - 1)]))
-            {
-                closeOnEscape();
-                for (var i = 0; i < AoMidFrameNames.Length; i++)
-                {
-                    if (ImGui.Selectable($"{AoMidFrameNames[i]}##fx-dl-mid-{i}", i == midIdx))
-                    {
-                        next = next with { AoMidFrame = (AoMidFrameMode)i };
-                        changed = true;
-                    }
-                }
-                ImGui.EndCombo();
-            }
+            edit.Combo("Debug view", "##fx-dl-debug", "##fx-dl-dbg-", DepthLightDebugNames, (int)edit.Next.DebugView, static (n, v) => n with { DebugView = (DepthLightDebugView)v },
+                help: "Shows one stage on its own; no later effect is drawn over it.");
+            edit.Combo("AO in the game's lighting (test)", "##fx-dl-midframe", "##fx-dl-mid-", AoMidFrameNames, (int)edit.Next.AoMidFrame,
+                static (n, v) => n with { AoMidFrame = (AoMidFrameMode)v },
+                help: "Prototype: writes the AO into the game's own AO texture before the game lights the scene, so it darkens ambient " +
+                      "light only and transparents, fog and effects draw over it. Replace takes the game's SSAO's place, Multiply adds to it.");
             if (fx.Status.AoMidFrame is { Mode: not AoMidFrameMode.Off } mid)
             {
                 var tex = mid.GameAoWidth > 0 ? $"game AO {mid.GameAoWidth}x{mid.GameAoHeight} fmt {mid.GameAoFormat}" : "game AO not found yet";
@@ -310,8 +193,8 @@ internal sealed class EffectsPanel(Action closeOnEscape)
             ImGui.TreePop();
         }
 
-        if (changed)
-            problem = fx.SetDepthLighting(next);
+        if (edit.Changed)
+            problem = fx.SetDepthLighting(edit.Next);
     }
 
     private void DrawDropShadow(PoseSession session, PostFxController fx)
@@ -320,21 +203,14 @@ internal sealed class EffectsPanel(Action closeOnEscape)
         var host = session.PostFxHost;
         Ui.SectionHeader("Drop shadow", s.Enabled ? "On" : "Off");
 
-        var next = s;
-        var changed = false;
-
-        var enabled = s.Enabled;
-        if (Ui.Checkbox("Enable drop shadow##fx-ds-on", ref enabled))
-        {
-            next = next with { Enabled = enabled };
-            changed = true;
-        }
+        var edit = new EffectEdit<DropShadowSettings>(s, closeOnEscape);
+        edit.Checkbox("Enable drop shadow##fx-ds-on", s.Enabled, static (n, v) => n with { Enabled = v });
         Ui.Tooltip("A soft offset shadow of your actors, cast onto whatever is behind them.");
 
         if (!s.Enabled)
         {
-            if (changed)
-                problem = fx.SetDropShadow(next);
+            if (edit.Changed)
+                problem = fx.SetDropShadow(edit.Next);
             return;
         }
 
@@ -342,176 +218,60 @@ internal sealed class EffectsPanel(Action closeOnEscape)
             Ui.Banner("fx-ds-problem", Severity.Warning, dsErr);
         Ui.HintWrapped("Follows the picked actors, or the focus actor when none is picked.");
 
-        var color = next.Color;
-        Ui.Label("Colour");
-        ImGui.SetNextItemWidth(-1);
-        if (ImGui.ColorEdit3("##fx-ds-color", ref color))
-        {
-            next = next with { Color = color };
-            changed = true;
-        }
-
-        var opacity = next.Opacity;
-        Ui.Label("Opacity");
-        ImGui.SetNextItemWidth(-1);
-        if (ImGui.SliderFloat("##fx-ds-opacity", ref opacity, 0f, 1f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
-        {
-            next = next with { Opacity = opacity };
-            changed = true;
-        }
-
-        var angle = next.AngleDegrees;
-        Ui.Label("Angle", "The way the shadow falls on screen: 0° right, 90° down, 180° left, 270° up.");
-        ImGui.SetNextItemWidth(-1);
-        if (ImGui.SliderFloat("##fx-ds-angle", ref angle, 0f, 360f, "%.0f°", ImGuiSliderFlags.AlwaysClamp))
-        {
-            next = next with { AngleDegrees = angle };
-            changed = true;
-        }
-
-        var distance = next.DistanceMeters;
-        Ui.Label("Distance (m)");
-        ImGui.SetNextItemWidth(-1);
-        if (ImGui.SliderFloat("##fx-ds-distance", ref distance, 0f, 2f, "%.2f m", ImGuiSliderFlags.AlwaysClamp))
-        {
-            next = next with { DistanceMeters = distance };
-            changed = true;
-        }
-
-        var softness = next.SoftnessMeters;
-        Ui.Label("Softness (m)");
-        ImGui.SetNextItemWidth(-1);
-        if (ImGui.SliderFloat("##fx-ds-softness", ref softness, 0f, 0.5f, "%.3f m", ImGuiSliderFlags.AlwaysClamp))
-        {
-            next = next with { SoftnessMeters = softness };
-            changed = true;
-        }
-
-        var outline = next.OutlineMeters;
-        Ui.Label("Outline width (m)", "Grows the shadow evenly around the actor. With Distance 0 and Softness 0 it is a crisp outline.");
-        ImGui.SetNextItemWidth(-1);
-        if (ImGui.SliderFloat("##fx-ds-outline", ref outline, 0f, 0.30f, "%.3f m", ImGuiSliderFlags.AlwaysClamp))
-        {
-            next = next with { OutlineMeters = outline };
-            changed = true;
-        }
+        edit.Colour("Colour", "##fx-ds-color", edit.Next.Color, static (n, v) => n with { Color = v });
+        edit.Slider("Opacity", "##fx-ds-opacity", edit.Next.Opacity, 0f, 1f, "%.2f", static (n, v) => n with { Opacity = v });
+        edit.Slider("Angle", "##fx-ds-angle", edit.Next.AngleDegrees, 0f, 360f, "%.0f°", static (n, v) => n with { AngleDegrees = v },
+            help: "The way the shadow falls on screen: 0° right, 90° down, 180° left, 270° up.");
+        edit.Slider("Distance (m)", "##fx-ds-distance", edit.Next.DistanceMeters, 0f, 2f, "%.2f m", static (n, v) => n with { DistanceMeters = v });
+        edit.Slider("Softness (m)", "##fx-ds-softness", edit.Next.SoftnessMeters, 0f, 0.5f, "%.3f m", static (n, v) => n with { SoftnessMeters = v });
+        edit.Slider("Outline width (m)", "##fx-ds-outline", edit.Next.OutlineMeters, 0f, 0.30f, "%.3f m", static (n, v) => n with { OutlineMeters = v },
+            help: "Grows the shadow evenly around the actor. With Distance 0 and Softness 0 it is a crisp outline.");
 
         if (ImGui.TreeNode("Subject key###fx-ds-key"))
         {
-            var margin = next.MarginMeters;
-            Ui.Label("Margin (m)", "How far around the actor's bones still counts as the actor (hair, clothes, held items).");
-            ImGui.SetNextItemWidth(-1);
-            if (ImGui.SliderFloat("##fx-ds-margin", ref margin, 0f, 1f, "%.2f m", ImGuiSliderFlags.AlwaysClamp))
-            {
-                next = next with { MarginMeters = margin };
-                changed = true;
-            }
-
-            var floorOffset = next.FloorOffsetMeters;
-            Ui.Label("Floor offset (m)", "Where the actor is cut from the floor, above their feet; raise it if the floor casts a shadow too.");
-            ImGui.SetNextItemWidth(-1);
-            if (ImGui.SliderFloat("##fx-ds-floor", ref floorOffset, -0.5f, 0.5f, "%.2f m", ImGuiSliderFlags.AlwaysClamp))
-            {
-                next = next with { FloorOffsetMeters = floorOffset };
-                changed = true;
-            }
-
-            var behind = next.BehindSubjectOnly;
-            if (Ui.Checkbox("Only behind the subject##fx-ds-behind", ref behind))
-            {
-                next = next with { BehindSubjectOnly = behind };
-                changed = true;
-            }
+            edit.Slider("Margin (m)", "##fx-ds-margin", edit.Next.MarginMeters, 0f, 1f, "%.2f m", static (n, v) => n with { MarginMeters = v },
+                help: "How far around the actor's bones still counts as the actor (hair, clothes, held items).");
+            edit.Slider("Floor offset (m)", "##fx-ds-floor", edit.Next.FloorOffsetMeters, -0.5f, 0.5f, "%.2f m", static (n, v) => n with { FloorOffsetMeters = v },
+                help: "Where the actor is cut from the floor, above their feet; raise it if the floor casts a shadow too.");
+            edit.Checkbox("Only behind the subject##fx-ds-behind", edit.Next.BehindSubjectOnly, static (n, v) => n with { BehindSubjectOnly = v });
             Ui.Tooltip("Keep the shadow off anything nearer the camera than the actor.");
 
-            var matte = next.DebugView == DropShadowDebugView.Matte;
-            if (Ui.Checkbox("Show matte##fx-ds-matte", ref matte))
-            {
-                next = next with { DebugView = matte ? DropShadowDebugView.Matte : DropShadowDebugView.Final };
-                changed = true;
-            }
+            edit.Checkbox("Show matte##fx-ds-matte", edit.Next.DebugView == DropShadowDebugView.Matte,
+                static (n, v) => n with { DebugView = v ? DropShadowDebugView.Matte : DropShadowDebugView.Final });
             Ui.Tooltip("Show what counts as the actor in white, to tune the margin and floor offset.");
 
             ImGui.TreePop();
         }
 
-        if (changed)
-            problem = fx.SetDropShadow(next);
+        if (edit.Changed)
+            problem = fx.SetDropShadow(edit.Next);
     }
 
-    private void DrawContactShadows(PostFxController fx, ref DepthLightingSettings next, ref bool changed)
+    private void DrawContactShadows(PostFxController fx, EffectEdit<DepthLightingSettings> edit)
     {
-        var aoOn = next.AoEnabled;
-        if (Ui.Checkbox("Contact shadows (AO)##fx-dl-aoon", ref aoOn))
-        {
-            next = next with { AoEnabled = aoOn };
-            changed = true;
-        }
+        edit.Checkbox("Contact shadows (AO)##fx-dl-aoon", edit.Next.AoEnabled, static (n, v) => n with { AoEnabled = v });
         Ui.Tooltip("Darkens ambient light where surfaces crowd each other: creases, contact under feet and hands, folds of cloth. Drawn before shader lights and bounce light, so their light isn't darkened.");
-        if (!next.AoEnabled)
+        if (!edit.Next.AoEnabled)
             return;
 
         ImGui.Indent();
-        var firstPreset = true;
-        foreach (var name in DepthLightingPresets.AoNames)
-        {
-            if (!firstPreset)
-                UiHelpers.SameLineIfFits(UiHelpers.ButtonWidth(name));
-            firstPreset = false;
-            if (ImGui.SmallButton($"{name}##fx-dl-aopreset-{name}"))
-                problem = fx.ApplyDepthLightingPreset(name);
-            Ui.Tooltip(name switch
+        if (EffectRows.Presets(DepthLightingPresets.AoNames, "##fx-dl-aopreset-", static name => name switch
             {
                 "Contact" => "Tight contact shadows (0.25 m) with thin occluders: feet, hands, folds.",
                 "Studio" => "Balanced portrait AO (0.6 m).",
                 "Grounded" => "Room-scale grounding for interiors (1.2 m): furniture and walls darken the floor near them.",
                 _ => "Gentle AO at the highest quality, with strong highlight protection.",
-            });
-        }
+            }) is { } preset)
+            problem = fx.ApplyDepthLightingPreset(preset);
 
-        var aoStr = next.AoStrength;
-        Ui.Label("Strength", "1 is the measured occlusion; higher deepens it, lower softens it.");
-        ImGui.SetNextItemWidth(-1);
-        if (ImGui.SliderFloat("##fx-dl-aostr", ref aoStr, 0f, 2f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
-        {
-            next = next with { AoStrength = aoStr };
-            changed = true;
-        }
-
-        var aoRad = next.AoRadiusMeters;
-        Ui.Label("Radius (m)", "How far around a point other surfaces can shadow it, in metres.");
-        ImGui.SetNextItemWidth(-1);
-        if (ImGui.SliderFloat("##fx-dl-aorad", ref aoRad, 0.10f, 2.5f, "%.2f m", ImGuiSliderFlags.AlwaysClamp))
-        {
-            next = next with { AoRadiusMeters = aoRad };
-            changed = true;
-        }
-
-        var aoThick = next.AoThicknessMeters;
-        Ui.Label("Thickness (m)", "Lower values stop hair and fingers casting dark halos. Higher values darken more behind walls and furniture.");
-        ImGui.SetNextItemWidth(-1);
-        if (ImGui.SliderFloat("##fx-dl-aothick", ref aoThick, 0.02f, 1.5f, "%.2f m", ImGuiSliderFlags.AlwaysClamp | ImGuiSliderFlags.Logarithmic))
-        {
-            next = next with { AoThicknessMeters = aoThick };
-            changed = true;
-        }
-
-        var qIdx = (int)next.AoQuality;
-        Ui.Label("Quality", "Higher settings look cleaner and cost more FPS. A still camera sharpens the result at any setting.");
-        ImGui.SetNextItemWidth(-1);
-        if (ImGui.BeginCombo("##fx-dl-aoq", AoQualityNames[Math.Clamp(qIdx, 0, AoQualityNames.Length - 1)]))
-        {
-            closeOnEscape();
-            for (var i = 0; i < AoQualityNames.Length; i++)
-            {
-                if (ImGui.Selectable($"{AoQualityNames[i]}##fx-dl-aoq-{i}", i == qIdx))
-                {
-                    next = next with { AoQuality = (AoQuality)i };
-                    changed = true;
-                }
-            }
-            ImGui.EndCombo();
-        }
+        edit.Slider("Strength", "##fx-dl-aostr", edit.Next.AoStrength, 0f, 2f, "%.2f", static (n, v) => n with { AoStrength = v },
+            help: "1 is the measured occlusion; higher deepens it, lower softens it.");
+        edit.Slider("Radius (m)", "##fx-dl-aorad", edit.Next.AoRadiusMeters, 0.10f, 2.5f, "%.2f m", static (n, v) => n with { AoRadiusMeters = v },
+            help: "How far around a point other surfaces can shadow it, in metres.");
+        edit.Slider("Thickness (m)", "##fx-dl-aothick", edit.Next.AoThicknessMeters, 0.02f, 1.5f, "%.2f m", static (n, v) => n with { AoThicknessMeters = v }, logarithmic: true,
+            help: "Lower values stop hair and fingers casting dark halos. Higher values darken more behind walls and furniture.");
+        edit.Combo("Quality", "##fx-dl-aoq", "##fx-dl-aoq-", AoQualityNames, (int)edit.Next.AoQuality, static (n, v) => n with { AoQuality = (AoQuality)v },
+            help: "Higher settings look cleaner and cost more FPS. A still camera sharpens the result at any setting.");
 
         // Hooked: effects are drawing now (Disable unhooks outside GPose); FramesRendered alone never resets.
         if (fx.Status is { Hooked: true, FramesRendered: > 0, GBufferActive: false })
@@ -519,124 +279,43 @@ internal sealed class EffectsPanel(Action closeOnEscape)
 
         if (ImGui.TreeNode("More###fx-dl-ao-more"))
         {
-            var protect = next.AoProtectHighlights;
-            Ui.Label("Protect highlights", "Keep brightly lit spots from darkening.");
-            ImGui.SetNextItemWidth(-1);
-            if (ImGui.SliderFloat("##fx-dl-aoprot", ref protect, 0f, 1f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
-            {
-                next = next with { AoProtectHighlights = protect };
-                changed = true;
-            }
-
-            var bounce = next.AoColoredBounce;
-            if (Ui.Checkbox("Coloured bounce##fx-dl-aobounce", ref bounce))
-            {
-                next = next with { AoColoredBounce = bounce };
-                changed = true;
-            }
+            edit.Slider("Protect highlights", "##fx-dl-aoprot", edit.Next.AoProtectHighlights, 0f, 1f, "%.2f", static (n, v) => n with { AoProtectHighlights = v },
+                help: "Keep brightly lit spots from darkening.");
+            edit.Checkbox("Coloured bounce##fx-dl-aobounce", edit.Next.AoColoredBounce, static (n, v) => n with { AoColoredBounce = v });
             Ui.Tooltip("Light bouncing between bright surfaces lifts their shadows and tints them with the surface colour; dark surfaces keep the full shadow.");
 
-            var hair = next.AoHairAmount;
-            Ui.Label("On hair", "How much contact shadow hair receives where it is in front of the body. Hair strands make noisy depth, so less is cleaner.");
-            ImGui.SetNextItemWidth(-1);
-            if (ImGui.SliderFloat("##fx-dl-aohair", ref hair, 0f, 1f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
-            {
-                next = next with { AoHairAmount = hair };
-                changed = true;
-            }
-
-            var fadeStart = next.AoFadeStartMeters;
-            Ui.Label("Fade from (m)", "The AO starts fading out at this distance from the camera.");
-            ImGui.SetNextItemWidth(-1);
-            if (ImGui.SliderFloat("##fx-dl-aofade0", ref fadeStart, 0.5f, 500f, "%.1f m", ImGuiSliderFlags.Logarithmic | ImGuiSliderFlags.AlwaysClamp))
-            {
-                next = next with { AoFadeStartMeters = fadeStart, AoFadeEndMeters = MathF.Max(next.AoFadeEndMeters, fadeStart + 0.5f) };
-                changed = true;
-            }
-
-            var fadeEnd = next.AoFadeEndMeters;
-            Ui.Label("Gone by (m)", "Beyond this distance there is no AO.");
-            ImGui.SetNextItemWidth(-1);
-            if (ImGui.SliderFloat("##fx-dl-aofade1", ref fadeEnd, 1f, 1000f, "%.1f m", ImGuiSliderFlags.Logarithmic | ImGuiSliderFlags.AlwaysClamp))
-            {
-                next = next with { AoFadeEndMeters = fadeEnd, AoFadeStartMeters = MathF.Min(next.AoFadeStartMeters, MathF.Max(0.5f, fadeEnd - 0.5f)) };
-                changed = true;
-            }
-
+            edit.Slider("On hair", "##fx-dl-aohair", edit.Next.AoHairAmount, 0f, 1f, "%.2f", static (n, v) => n with { AoHairAmount = v },
+                help: "How much contact shadow hair receives where it is in front of the body. Hair strands make noisy depth, so less is cleaner.");
+            edit.Slider("Fade from (m)", "##fx-dl-aofade0", edit.Next.AoFadeStartMeters, 0.5f, 500f, "%.1f m",
+                static (n, v) => n with { AoFadeStartMeters = v, AoFadeEndMeters = MathF.Max(n.AoFadeEndMeters, v + 0.5f) }, logarithmic: true,
+                help: "The AO starts fading out at this distance from the camera.");
+            edit.Slider("Gone by (m)", "##fx-dl-aofade1", edit.Next.AoFadeEndMeters, 1f, 1000f, "%.1f m",
+                static (n, v) => n with { AoFadeEndMeters = v, AoFadeStartMeters = MathF.Min(n.AoFadeStartMeters, MathF.Max(0.5f, v - 0.5f)) }, logarithmic: true,
+                help: "Beyond this distance there is no AO.");
             ImGui.TreePop();
         }
         ImGui.Unindent();
     }
 
-    private void DrawRimLight(PostFxController fx, ref DepthLightingSettings next, ref bool changed)
+    private void DrawRimLight(PostFxController fx, EffectEdit<DepthLightingSettings> edit)
     {
-        var rimOn = next.RimEnabled;
-        if (Ui.Checkbox("Silhouette rim light##fx-dl-rimon", ref rimOn))
-        {
-            next = next with { RimEnabled = rimOn };
-            changed = true;
-        }
+        edit.Checkbox("Silhouette rim light##fx-dl-rimon", edit.Next.RimEnabled, static (n, v) => n with { RimEnabled = v });
         Ui.Tooltip("Adds a rim of light along silhouettes, from a direction you pick or the brightest light.");
-        if (!next.RimEnabled)
+        if (!edit.Next.RimEnabled)
             return;
 
         ImGui.Indent();
-        var firstPreset = true;
-        foreach (var name in DepthLightingPresets.RimNames)
-        {
-            var shortName = name.Split(' ')[0];
-            if (!firstPreset)
-                UiHelpers.SameLineIfFits(UiHelpers.ButtonWidth(shortName));
-            firstPreset = false;
-            if (ImGui.SmallButton($"{shortName}##fx-dl-rimpreset-{shortName}"))
-                problem = fx.ApplyDepthLightingPreset(name);
-            Ui.Tooltip($"Apply the {name} rim preset.");
-        }
+        if (EffectRows.Presets(DepthLightingPresets.RimNames, "##fx-dl-rimpreset-", static name => $"Apply the {name} rim preset.") is { } preset)
+            problem = fx.ApplyDepthLightingPreset(preset);
 
-        var rimInt = next.RimIntensity;
-        Ui.Label("Rim intensity");
-        ImGui.SetNextItemWidth(-1);
-        if (ImGui.SliderFloat("##fx-dl-rimint", ref rimInt, 0f, 4f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
-        {
-            next = next with { RimIntensity = rimInt };
-            changed = true;
-        }
-
-        var rimCol = next.RimColor;
-        Ui.Label("Rim colour");
-        ImGui.SetNextItemWidth(-1);
-        if (ImGui.ColorEdit3("##fx-dl-rimcol", ref rimCol))
-        {
-            next = next with { RimColor = rimCol };
-            changed = true;
-        }
-
-        var rimAng = next.RimAngleDegrees;
-        Ui.Label("Rim azimuth");
-        ImGui.SetNextItemWidth(-1);
-        if (ImGui.SliderFloat("##fx-dl-rimang", ref rimAng, 0f, 360f, "%.0f°", ImGuiSliderFlags.AlwaysClamp))
-        {
-            next = next with { RimAngleDegrees = rimAng };
-            changed = true;
-        }
+        edit.Slider("Rim intensity", "##fx-dl-rimint", edit.Next.RimIntensity, 0f, 4f, "%.2f", static (n, v) => n with { RimIntensity = v });
+        edit.Colour("Rim colour", "##fx-dl-rimcol", edit.Next.RimColor, static (n, v) => n with { RimColor = v });
+        edit.Slider("Rim azimuth", "##fx-dl-rimang", edit.Next.RimAngleDegrees, 0f, 360f, "%.0f°", static (n, v) => n with { RimAngleDegrees = v });
 
         if (ImGui.TreeNode("More###fx-dl-rim-more"))
         {
-            var rimPow = next.RimPower;
-            Ui.Label("Rim sharpness");
-            ImGui.SetNextItemWidth(-1);
-            if (ImGui.SliderFloat("##fx-dl-rimpow", ref rimPow, 1f, 8f, "%.1f", ImGuiSliderFlags.AlwaysClamp))
-            {
-                next = next with { RimPower = rimPow };
-                changed = true;
-            }
-
-            var linkBright = next.RimLinkBrightestLight;
-            if (Ui.Checkbox("Link rim direction to brightest light##fx-dl-rimlink", ref linkBright))
-            {
-                next = next with { RimLinkBrightestLight = linkBright };
-                changed = true;
-            }
+            edit.Slider("Rim sharpness", "##fx-dl-rimpow", edit.Next.RimPower, 1f, 8f, "%.1f", static (n, v) => n with { RimPower = v });
+            edit.Checkbox("Link rim direction to brightest light##fx-dl-rimlink", edit.Next.RimLinkBrightestLight, static (n, v) => n with { RimLinkBrightestLight = v });
             ImGui.TreePop();
         }
         ImGui.Unindent();
@@ -648,312 +327,88 @@ internal sealed class EffectsPanel(Action closeOnEscape)
         var host = session.PostFxHost;
         Ui.SectionHeader("Depth backdrop", s.Enabled ? "On" : "Off");
 
-        var next = s;
-        var changed = false;
-
-        var enabled = s.Enabled;
-        if (Ui.Checkbox("Enable depth backdrop##fx-bd-on", ref enabled))
-        {
-            next = next with { Enabled = enabled };
-            changed = true;
-        }
+        var edit = new EffectEdit<BackdropSettings>(s, closeOnEscape);
+        edit.Checkbox("Enable depth backdrop##fx-bd-on", s.Enabled, static (n, v) => n with { Enabled = v });
         Ui.Tooltip("Cut out your character behind any depth plane for instant studio backdrops, chroma keys, custom images, or split grading.");
 
         if (!s.Enabled)
         {
-            if (changed)
-                problem = fx.SetBackdrop(next);
+            if (edit.Changed)
+                problem = fx.SetBackdrop(edit.Next);
             return;
         }
 
         if (host.LastBackdropProblem is { } bdErr)
             Ui.Banner("fx-bd-problem", Severity.Warning, bdErr);
 
-        var firstPreset = true;
-        foreach (var name in BackdropPresets.Names)
-        {
-            var shortName = name.Split(' ')[0];
-            if (!firstPreset)
-                UiHelpers.SameLineIfFits(UiHelpers.ButtonWidth(shortName));
-            firstPreset = false;
-            if (ImGui.SmallButton($"{shortName}##fx-bd-preset-{name}"))
-                problem = fx.ApplyBackdropPreset(name);
-            Ui.Tooltip($"Apply the {name} backdrop preset without changing depth cutoff.");
-        }
-        UiHelpers.SameLineIfFits(UiHelpers.ButtonWidth("Reset"));
-        if (ImGui.SmallButton("Reset##fx-bd-reset"))
-        {
-            next = BackdropSettings.Default with { Enabled = true };
-            changed = true;
-        }
+        if (EffectRows.Presets(BackdropPresets.Names, "##fx-bd-preset-", static name => $"Apply the {name} backdrop preset without changing depth cutoff.", wholeId: true) is { } preset)
+            problem = fx.ApplyBackdropPreset(preset);
+        edit.Reset("##fx-bd-reset", BackdropSettings.Default with { Enabled = true });
 
-        Ui.Label("Mode");
-        ImGui.SetNextItemWidth(-1);
-        var modeIdx = (int)next.Mode;
-        if (ImGui.BeginCombo("##fx-bd-mode", BackdropModeNames[Math.Clamp(modeIdx, 0, BackdropModeNames.Length - 1)]))
-        {
-            closeOnEscape();
-            for (var i = 0; i < BackdropModeNames.Length; i++)
-            {
-                if (ImGui.Selectable($"{BackdropModeNames[i]}##fx-bd-mode-{i}", i == modeIdx))
-                {
-                    next = next with { Mode = (BackdropMode)i };
-                    changed = true;
-                }
-            }
-            ImGui.EndCombo();
-        }
-
-        var cutoff = next.CutoffMeters;
-        Ui.Label("Cutoff distance (m)");
-        ImGui.SetNextItemWidth(-1);
-        if (ImGui.SliderFloat("##fx-bd-cutoff", ref cutoff, 0.20f, 100f, "%.2f m", ImGuiSliderFlags.Logarithmic | ImGuiSliderFlags.AlwaysClamp))
-        {
-            next = next with { CutoffMeters = cutoff };
-            changed = true;
-        }
+        edit.Combo("Mode", "##fx-bd-mode", "##fx-bd-mode-", BackdropModeNames, (int)edit.Next.Mode, static (n, v) => n with { Mode = (BackdropMode)v });
+        edit.Slider("Cutoff distance (m)", "##fx-bd-cutoff", edit.Next.CutoffMeters, 0.20f, 100f, "%.2f m", static (n, v) => n with { CutoffMeters = v }, logarithmic: true);
 
         var snapDist = session.SnapBackdropCutoffMeters();
         if (Ui.IconTextButton(FontAwesomeIcon.Crosshairs, "Snap behind actor##fx-bd-snap",
                 snapDist is { } d ? $"Set cutoff 0.80 m behind the selected actor ({d:F2} m)." : "No actor or camera found.",
                 enabled: snapDist != null) && snapDist is { } snapped)
+            edit.Set(edit.Next with { CutoffMeters = snapped });
+
+        edit.Slider("Edge feather (m)", "##fx-bd-feather", edit.Next.FeatherMeters, 0.005f, 5.0f, "%.3f m", static (n, v) => n with { FeatherMeters = v });
+        edit.Slider("Opacity", "##fx-bd-opacity", edit.Next.Opacity, 0f, 1f, "%.2f", static (n, v) => n with { Opacity = v });
+
+        if (edit.Next.Mode is BackdropMode.Solid or BackdropMode.Gradient)
+            edit.Colour(edit.Next.Mode == BackdropMode.Solid ? "Colour" : "Top colour", "##fx-bd-topcol", edit.Next.TopColor, static (n, v) => n with { TopColor = v });
+
+        if (edit.Next.Mode == BackdropMode.Gradient)
+            edit.Colour("Bottom colour", "##fx-bd-botcol", edit.Next.BottomColor, static (n, v) => n with { BottomColor = v });
+
+        if (edit.Next.Mode == BackdropMode.CustomImage)
         {
-            next = next with { CutoffMeters = snapped };
-            changed = true;
+            edit.FileCombo("Backdrop image", "##fx-bd-img", "None", host.BackdropFiles, edit.Next.ImageFile, static (n, v) => n with { ImageFile = v },
+                help: "Put PNG, JPG or BMP images in the Backdrops folder.");
+            DrawFolderButtons(host, "fx-bd", "Backdrops", host.BackdropsFolder);
+
+            edit.Combo("Image fit", "##fx-bd-fit", "##fx-bd-fit-", BackdropFitNames, (int)edit.Next.FitMode, static (n, v) => n with { FitMode = (BackdropFitMode)v });
+            edit.Slider("Image zoom", "##fx-bd-imgscale", edit.Next.ImageScale, 0.25f, 4.0f, "%.2fx", static (n, v) => n with { ImageScale = v });
+            edit.Slider("Image exposure", "##fx-bd-imgexp", edit.Next.ImageExposure, -4f, 4f, "%.2f EV", static (n, v) => n with { ImageExposure = v });
         }
 
-        var feather = next.FeatherMeters;
-        Ui.Label("Edge feather (m)");
-        ImGui.SetNextItemWidth(-1);
-        if (ImGui.SliderFloat("##fx-bd-feather", ref feather, 0.005f, 5.0f, "%.3f m", ImGuiSliderFlags.AlwaysClamp))
+        if (edit.Next.Mode == BackdropMode.SplitGradeOnly)
         {
-            next = next with { FeatherMeters = feather };
-            changed = true;
-        }
-
-        var opacity = next.Opacity;
-        Ui.Label("Opacity");
-        ImGui.SetNextItemWidth(-1);
-        if (ImGui.SliderFloat("##fx-bd-opacity", ref opacity, 0f, 1f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
-        {
-            next = next with { Opacity = opacity };
-            changed = true;
-        }
-
-        if (next.Mode is BackdropMode.Solid or BackdropMode.Gradient)
-        {
-            var topCol = next.TopColor;
-            Ui.Label(next.Mode == BackdropMode.Solid ? "Colour" : "Top colour");
-            ImGui.SetNextItemWidth(-1);
-            if (ImGui.ColorEdit3("##fx-bd-topcol", ref topCol))
-            {
-                next = next with { TopColor = topCol };
-                changed = true;
-            }
-        }
-
-        if (next.Mode == BackdropMode.Gradient)
-        {
-            var botCol = next.BottomColor;
-            Ui.Label("Bottom colour");
-            ImGui.SetNextItemWidth(-1);
-            if (ImGui.ColorEdit3("##fx-bd-botcol", ref botCol))
-            {
-                next = next with { BottomColor = botCol };
-                changed = true;
-            }
-        }
-
-        if (next.Mode == BackdropMode.CustomImage)
-        {
-            var currentImg = next.ImageFile ?? "None";
-            Ui.Label("Backdrop image", "Put PNG, JPG or BMP images in the Backdrops folder.");
-            ImGui.SetNextItemWidth(-1);
-            if (ImGui.BeginCombo("##fx-bd-img", currentImg))
-            {
-                closeOnEscape();
-                if (ImGui.Selectable("None##fx-bd-img-none", next.ImageFile == null))
-                {
-                    next = next with { ImageFile = null };
-                    changed = true;
-                }
-                foreach (var f in host.BackdropFiles)
-                {
-                    if (ImGui.Selectable($"{f}##fx-bd-img-{f}", string.Equals(f, next.ImageFile, StringComparison.OrdinalIgnoreCase)))
-                    {
-                        next = next with { ImageFile = f };
-                        changed = true;
-                    }
-                }
-                ImGui.EndCombo();
-            }
-            if (Ui.IconTextButton(FontAwesomeIcon.Sync, "Refresh##fx-bd-refresh", "Rescan Backdrops folder."))
-                host.RefreshAssetLists();
-            if (host.BackdropsFolder != null)
-            {
-                UiHelpers.SameLineIfFits(UiHelpers.IconTextButtonWidth(FontAwesomeIcon.FolderOpen, "Open folder"));
-                if (Ui.IconTextButton(FontAwesomeIcon.FolderOpen, "Open folder##fx-bd-folder", "Open the Backdrops folder in Explorer."))
-                    OpenFolder(host.BackdropsFolder);
-            }
-
-            var fitIdx = (int)next.FitMode;
-            Ui.Label("Image fit");
-            ImGui.SetNextItemWidth(-1);
-            if (ImGui.BeginCombo("##fx-bd-fit", BackdropFitNames[Math.Clamp(fitIdx, 0, BackdropFitNames.Length - 1)]))
-            {
-                closeOnEscape();
-                for (var i = 0; i < BackdropFitNames.Length; i++)
-                {
-                    if (ImGui.Selectable($"{BackdropFitNames[i]}##fx-bd-fit-{i}", i == fitIdx))
-                    {
-                        next = next with { FitMode = (BackdropFitMode)i };
-                        changed = true;
-                    }
-                }
-                ImGui.EndCombo();
-            }
-
-            var imgScale = next.ImageScale;
-            Ui.Label("Image zoom");
-            ImGui.SetNextItemWidth(-1);
-            if (ImGui.SliderFloat("##fx-bd-imgscale", ref imgScale, 0.25f, 4.0f, "%.2fx", ImGuiSliderFlags.AlwaysClamp))
-            {
-                next = next with { ImageScale = imgScale };
-                changed = true;
-            }
-
-            var imgExp = next.ImageExposure;
-            Ui.Label("Image exposure");
-            ImGui.SetNextItemWidth(-1);
-            if (ImGui.SliderFloat("##fx-bd-imgexp", ref imgExp, -4f, 4f, "%.2f EV", ImGuiSliderFlags.AlwaysClamp))
-            {
-                next = next with { ImageExposure = imgExp };
-                changed = true;
-            }
-        }
-
-        if (next.Mode == BackdropMode.SplitGradeOnly)
-        {
-            var bgExp = next.BgExposure;
-            Ui.Label("Background exposure");
-            ImGui.SetNextItemWidth(-1);
-            if (ImGui.SliderFloat("##fx-bd-bgexp", ref bgExp, -4f, 4f, "%.2f EV", ImGuiSliderFlags.AlwaysClamp))
-            {
-                next = next with { BgExposure = bgExp };
-                changed = true;
-            }
-
-            var bgSat = next.BgSaturation;
-            Ui.Label("Background saturation");
-            ImGui.SetNextItemWidth(-1);
-            if (ImGui.SliderFloat("##fx-bd-bgsat", ref bgSat, 0f, 2f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
-            {
-                next = next with { BgSaturation = bgSat };
-                changed = true;
-            }
+            edit.Slider("Background exposure", "##fx-bd-bgexp", edit.Next.BgExposure, -4f, 4f, "%.2f EV", static (n, v) => n with { BgExposure = v });
+            edit.Slider("Background saturation", "##fx-bd-bgsat", edit.Next.BgSaturation, 0f, 2f, "%.2f", static (n, v) => n with { BgSaturation = v });
         }
 
         if (ImGui.TreeNode("Advanced###fx-bd-advanced"))
         {
-            var inv = next.InvertMask;
-            if (Ui.Checkbox("Invert mask (replace foreground)##fx-bd-invert", ref inv))
+            edit.Checkbox("Invert mask (replace foreground)##fx-bd-invert", edit.Next.InvertMask, static (n, v) => n with { InvertMask = v });
+            edit.Slider("Edge decontamination", "##fx-bd-spill", edit.Next.SpillSuppression, 0f, 1f, "%.2f", static (n, v) => n with { SpillSuppression = v });
+
+            if (edit.Next.Mode == BackdropMode.Gradient)
             {
-                next = next with { InvertMask = inv };
-                changed = true;
+                edit.Slider("Gradient horizon", "##fx-bd-horizon", edit.Next.Horizon, 0f, 1f, "%.2f", static (n, v) => n with { Horizon = v });
+                edit.Slider("Radial studio spot", "##fx-bd-radial", edit.Next.RadialAmount, 0f, 1f, "%.2f", static (n, v) => n with { RadialAmount = v });
             }
 
-            var spill = next.SpillSuppression;
-            Ui.Label("Edge decontamination");
-            ImGui.SetNextItemWidth(-1);
-            if (ImGui.SliderFloat("##fx-bd-spill", ref spill, 0f, 1f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
+            if (edit.Next.Mode == BackdropMode.CustomImage)
             {
-                next = next with { SpillSuppression = spill };
-                changed = true;
+                edit.Slider2("Image pan", "##fx-bd-pan", edit.Next.ImagePan, -1f, 1f, "%.2f", static (n, v) => n with { ImagePan = v });
+                edit.Checkbox("Follow camera Dutch roll##fx-bd-roll", edit.Next.FollowCameraRoll, static (n, v) => n with { FollowCameraRoll = v });
             }
 
-            if (next.Mode == BackdropMode.Gradient)
+            if (edit.Next.Mode is BackdropMode.SplitGradeOnly or BackdropMode.CustomImage)
             {
-                var horizon = next.Horizon;
-                Ui.Label("Gradient horizon");
-                ImGui.SetNextItemWidth(-1);
-                if (ImGui.SliderFloat("##fx-bd-horizon", ref horizon, 0f, 1f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
-                {
-                    next = next with { Horizon = horizon };
-                    changed = true;
-                }
-
-                var radial = next.RadialAmount;
-                Ui.Label("Radial studio spot");
-                ImGui.SetNextItemWidth(-1);
-                if (ImGui.SliderFloat("##fx-bd-radial", ref radial, 0f, 1f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
-                {
-                    next = next with { RadialAmount = radial };
-                    changed = true;
-                }
+                edit.Slider("Background temp", "##fx-bd-bgtemp", edit.Next.BgTemperature, -1f, 1f, "%.2f", static (n, v) => n with { BgTemperature = v });
+                edit.Slider("Background tint", "##fx-bd-bgtint", edit.Next.BgTint, -1f, 1f, "%.2f", static (n, v) => n with { BgTint = v });
             }
 
-            if (next.Mode == BackdropMode.CustomImage)
-            {
-                var pan = next.ImagePan;
-                Ui.Label("Image pan");
-                ImGui.SetNextItemWidth(-1);
-                if (ImGui.SliderFloat2("##fx-bd-pan", ref pan, -1f, 1f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
-                {
-                    next = next with { ImagePan = pan };
-                    changed = true;
-                }
-
-                var roll = next.FollowCameraRoll;
-                if (Ui.Checkbox("Follow camera Dutch roll##fx-bd-roll", ref roll))
-                {
-                    next = next with { FollowCameraRoll = roll };
-                    changed = true;
-                }
-            }
-
-            if (next.Mode is BackdropMode.SplitGradeOnly or BackdropMode.CustomImage)
-            {
-                var bgTemp = next.BgTemperature;
-                Ui.Label("Background temp");
-                ImGui.SetNextItemWidth(-1);
-                if (ImGui.SliderFloat("##fx-bd-bgtemp", ref bgTemp, -1f, 1f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
-                {
-                    next = next with { BgTemperature = bgTemp };
-                    changed = true;
-                }
-
-                var bgTint = next.BgTint;
-                Ui.Label("Background tint");
-                ImGui.SetNextItemWidth(-1);
-                if (ImGui.SliderFloat("##fx-bd-bgtint", ref bgTint, -1f, 1f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
-                {
-                    next = next with { BgTint = bgTint };
-                    changed = true;
-                }
-            }
-
-            var dbgIdx = (int)next.DebugView;
-            Ui.Label("Debug view");
-            ImGui.SetNextItemWidth(-1);
-            if (ImGui.BeginCombo("##fx-bd-debug", BackdropDebugNames[Math.Clamp(dbgIdx, 0, BackdropDebugNames.Length - 1)]))
-            {
-                closeOnEscape();
-                for (var i = 0; i < BackdropDebugNames.Length; i++)
-                {
-                    if (ImGui.Selectable($"{BackdropDebugNames[i]}##fx-bd-dbg-{i}", i == dbgIdx))
-                    {
-                        next = next with { DebugView = (BackdropDebugView)i };
-                        changed = true;
-                    }
-                }
-                ImGui.EndCombo();
-            }
-
+            edit.Combo("Debug view", "##fx-bd-debug", "##fx-bd-dbg-", BackdropDebugNames, (int)edit.Next.DebugView, static (n, v) => n with { DebugView = (BackdropDebugView)v });
             ImGui.TreePop();
         }
 
-        if (changed)
-            problem = fx.SetBackdrop(next);
+        if (edit.Changed)
+            problem = fx.SetBackdrop(edit.Next);
     }
 
     private void DrawParticles(PoseSession session, PostFxController fx)
@@ -962,231 +417,51 @@ internal sealed class EffectsPanel(Action closeOnEscape)
         var host = session.PostFxHost;
         Ui.SectionHeader("Atmospheric particles", s.Enabled ? "On" : "Off");
 
-        var next = s;
-        var changed = false;
-
-        var enabled = s.Enabled;
-        if (Ui.Checkbox("Enable GPU particles##fx-pt-on", ref enabled))
-        {
-            next = next with { Enabled = enabled };
-            changed = true;
-        }
+        var edit = new EffectEdit<ParticleSettings>(s, closeOnEscape);
+        edit.Checkbox("Enable GPU particles##fx-pt-on", s.Enabled, static (n, v) => n with { Enabled = v });
         Ui.Tooltip("Depth-occluded instanced floating dust motes, petals, snow, embers, rain streaks, or bokeh orbs.");
 
         if (!s.Enabled)
         {
-            if (changed)
-                problem = fx.SetParticles(next);
+            if (edit.Changed)
+                problem = fx.SetParticles(edit.Next);
             return;
         }
 
         if (host.LastParticleProblem is { } ptErr)
             Ui.Banner("fx-pt-problem", Severity.Warning, ptErr);
 
-        var firstPreset = true;
-        foreach (var name in ParticlePresets.Names)
-        {
-            var shortName = name.Split(' ')[0];
-            if (!firstPreset)
-                UiHelpers.SameLineIfFits(UiHelpers.ButtonWidth(shortName));
-            firstPreset = false;
-            if (ImGui.SmallButton($"{shortName}##fx-pt-preset-{shortName}"))
-                problem = fx.ApplyParticlePreset(name);
-            Ui.Tooltip($"Apply the {name} particle preset.");
-        }
-        UiHelpers.SameLineIfFits(UiHelpers.ButtonWidth("Reset"));
-        if (ImGui.SmallButton("Reset##fx-pt-reset"))
-        {
-            next = ParticleSettings.Default with { Enabled = true };
-            changed = true;
-        }
+        if (EffectRows.Presets(ParticlePresets.Names, "##fx-pt-preset-", static name => $"Apply the {name} particle preset.") is { } preset)
+            problem = fx.ApplyParticlePreset(preset);
+        edit.Reset("##fx-pt-reset", ParticleSettings.Default with { Enabled = true });
 
-        var styleIdx = (int)next.Style;
-        Ui.Label("Style");
-        ImGui.SetNextItemWidth(-1);
-        if (ImGui.BeginCombo("##fx-pt-style", ParticleStyleNames[Math.Clamp(styleIdx, 0, ParticleStyleNames.Length - 1)]))
-        {
-            closeOnEscape();
-            for (var i = 0; i < ParticleStyleNames.Length; i++)
-            {
-                if (ImGui.Selectable($"{ParticleStyleNames[i]}##fx-pt-style-{i}", i == styleIdx))
-                {
-                    next = next with { Style = (ParticleStyle)i };
-                    changed = true;
-                }
-            }
-            ImGui.EndCombo();
-        }
+        edit.Combo("Style", "##fx-pt-style", "##fx-pt-style-", ParticleStyleNames, (int)edit.Next.Style, static (n, v) => n with { Style = (ParticleStyle)v });
+        edit.SliderInt("Particle count", "##fx-pt-count", edit.Next.Count, 16, 1024, static (n, v) => n with { Count = v });
+        edit.Slider("Particle size (m)", "##fx-pt-size", edit.Next.Size, 0.008f, 0.30f, "%.3f m", static (n, v) => n with { Size = v });
+        edit.Slider("Opacity", "##fx-pt-opacity", edit.Next.Opacity, 0f, 1f, "%.2f", static (n, v) => n with { Opacity = v });
+        edit.Slider("Motion speed", "##fx-pt-speed", edit.Next.Speed, 0f, 4f, "%.2f", static (n, v) => n with { Speed = v });
+        edit.Checkbox("Freeze motion (GPose pause)##fx-pt-freeze", edit.Next.FreezeTime, static (n, v) => n with { FreezeTime = v });
 
-        var count = next.Count;
-        Ui.Label("Particle count");
-        ImGui.SetNextItemWidth(-1);
-        if (ImGui.SliderInt("##fx-pt-count", ref count, 16, 1024))
-        {
-            next = next with { Count = count };
-            changed = true;
-        }
-
-        var size = next.Size;
-        Ui.Label("Particle size (m)");
-        ImGui.SetNextItemWidth(-1);
-        if (ImGui.SliderFloat("##fx-pt-size", ref size, 0.008f, 0.30f, "%.3f m", ImGuiSliderFlags.AlwaysClamp))
-        {
-            next = next with { Size = size };
-            changed = true;
-        }
-
-        var opacity = next.Opacity;
-        Ui.Label("Opacity");
-        ImGui.SetNextItemWidth(-1);
-        if (ImGui.SliderFloat("##fx-pt-opacity", ref opacity, 0f, 1f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
-        {
-            next = next with { Opacity = opacity };
-            changed = true;
-        }
-
-        var speed = next.Speed;
-        Ui.Label("Motion speed");
-        ImGui.SetNextItemWidth(-1);
-        if (ImGui.SliderFloat("##fx-pt-speed", ref speed, 0f, 4f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
-        {
-            next = next with { Speed = speed };
-            changed = true;
-        }
-
-        var freeze = next.FreezeTime;
-        if (Ui.Checkbox("Freeze motion (GPose pause)##fx-pt-freeze", ref freeze))
-        {
-            next = next with { FreezeTime = freeze };
-            changed = true;
-        }
-
-        if (next.FreezeTime)
-        {
-            var phase = next.TimePhase;
-            Ui.Label("Scrub phase");
-            ImGui.SetNextItemWidth(-1);
-            if (ImGui.SliderFloat("##fx-pt-phase", ref phase, 0f, 20f, "%.2f s", ImGuiSliderFlags.AlwaysClamp))
-            {
-                next = next with { TimePhase = phase };
-                changed = true;
-            }
-        }
+        if (edit.Next.FreezeTime)
+            edit.Slider("Scrub phase", "##fx-pt-phase", edit.Next.TimePhase, 0f, 20f, "%.2f s", static (n, v) => n with { TimePhase = v });
 
         if (ImGui.TreeNode("Advanced###fx-pt-advanced"))
         {
-            var anchorIdx = (int)next.Anchor;
-            Ui.Label("Anchor box around");
-            ImGui.SetNextItemWidth(-1);
-            if (ImGui.BeginCombo("##fx-pt-anchor", ParticleAnchorNames[Math.Clamp(anchorIdx, 0, ParticleAnchorNames.Length - 1)]))
-            {
-                closeOnEscape();
-                for (var i = 0; i < ParticleAnchorNames.Length; i++)
-                {
-                    if (ImGui.Selectable($"{ParticleAnchorNames[i]}##fx-pt-anchor-{i}", i == anchorIdx))
-                    {
-                        next = next with { Anchor = (ParticleAnchor)i };
-                        changed = true;
-                    }
-                }
-                ImGui.EndCombo();
-            }
+            edit.Combo("Anchor box around", "##fx-pt-anchor", "##fx-pt-anchor-", ParticleAnchorNames, (int)edit.Next.Anchor, static (n, v) => n with { Anchor = (ParticleAnchor)v });
+            edit.Colour("Primary colour", "##fx-pt-col1", edit.Next.Color, static (n, v) => n with { Color = v });
+            edit.Colour("Secondary colour", "##fx-pt-col2", edit.Next.SecondaryColor, static (n, v) => n with { SecondaryColor = v });
+            edit.Slider("Brightness", "##fx-pt-bright", edit.Next.Brightness, 0.1f, 6f, "%.2f", static (n, v) => n with { Brightness = v });
+            edit.Checkbox("Additive glow blend##fx-pt-add", edit.Next.Additive, static (n, v) => n with { Additive = v });
+            edit.Slider("Depth fade softness (m)", "##fx-pt-dsoft", edit.Next.DepthSoftness, 0.02f, 2f, "%.2f m", static (n, v) => n with { DepthSoftness = v });
+            edit.FileCombo("Custom sprite PNG", "##fx-pt-sprite", "Procedural", host.SpriteFiles, edit.Next.SpriteFile, static (n, v) => n with { SpriteFile = v });
+            DrawFolderButtons(host, "fx-pt", "Sprites", host.SpritesFolder);
 
-            var col = next.Color;
-            Ui.Label("Primary colour");
-            ImGui.SetNextItemWidth(-1);
-            if (ImGui.ColorEdit3("##fx-pt-col1", ref col))
-            {
-                next = next with { Color = col };
-                changed = true;
-            }
-
-            var col2 = next.SecondaryColor;
-            Ui.Label("Secondary colour");
-            ImGui.SetNextItemWidth(-1);
-            if (ImGui.ColorEdit3("##fx-pt-col2", ref col2))
-            {
-                next = next with { SecondaryColor = col2 };
-                changed = true;
-            }
-
-            var bright = next.Brightness;
-            Ui.Label("Brightness");
-            ImGui.SetNextItemWidth(-1);
-            if (ImGui.SliderFloat("##fx-pt-bright", ref bright, 0.1f, 6f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
-            {
-                next = next with { Brightness = bright };
-                changed = true;
-            }
-
-            var add = next.Additive;
-            if (Ui.Checkbox("Additive glow blend##fx-pt-add", ref add))
-            {
-                next = next with { Additive = add };
-                changed = true;
-            }
-
-            var dSoft = next.DepthSoftness;
-            Ui.Label("Depth fade softness (m)");
-            ImGui.SetNextItemWidth(-1);
-            if (ImGui.SliderFloat("##fx-pt-dsoft", ref dSoft, 0.02f, 2f, "%.2f m", ImGuiSliderFlags.AlwaysClamp))
-            {
-                next = next with { DepthSoftness = dSoft };
-                changed = true;
-            }
-
-            var spriteCur = next.SpriteFile ?? "Procedural";
-            Ui.Label("Custom sprite PNG");
-            ImGui.SetNextItemWidth(-1);
-            if (ImGui.BeginCombo("##fx-pt-sprite", spriteCur))
-            {
-                closeOnEscape();
-                if (ImGui.Selectable("Procedural##fx-pt-sprite-none", next.SpriteFile == null))
-                {
-                    next = next with { SpriteFile = null };
-                    changed = true;
-                }
-                foreach (var f in host.SpriteFiles)
-                {
-                    if (ImGui.Selectable($"{f}##fx-pt-sprite-{f}", string.Equals(f, next.SpriteFile, StringComparison.OrdinalIgnoreCase)))
-                    {
-                        next = next with { SpriteFile = f };
-                        changed = true;
-                    }
-                }
-                ImGui.EndCombo();
-            }
-            if (Ui.IconTextButton(FontAwesomeIcon.Sync, "Refresh##fx-pt-refresh", "Rescan Sprites folder."))
-                host.RefreshAssetLists();
-            if (host.SpritesFolder != null)
-            {
-                UiHelpers.SameLineIfFits(UiHelpers.IconTextButtonWidth(FontAwesomeIcon.FolderOpen, "Open folder"));
-                if (Ui.IconTextButton(FontAwesomeIcon.FolderOpen, "Open folder##fx-pt-folder", "Open the Sprites folder in Explorer."))
-                    OpenFolder(host.SpritesFolder);
-            }
-
-            var dbgIdx = (int)next.DebugView;
-            Ui.Label("Debug view");
-            ImGui.SetNextItemWidth(-1);
-            if (ImGui.BeginCombo("##fx-pt-debug", ParticleDebugNames[Math.Clamp(dbgIdx, 0, ParticleDebugNames.Length - 1)]))
-            {
-                closeOnEscape();
-                for (var i = 0; i < ParticleDebugNames.Length; i++)
-                {
-                    if (ImGui.Selectable($"{ParticleDebugNames[i]}##fx-pt-dbg-{i}", i == dbgIdx))
-                    {
-                        next = next with { DebugView = (ParticleDebugView)i };
-                        changed = true;
-                    }
-                }
-                ImGui.EndCombo();
-            }
-
+            edit.Combo("Debug view", "##fx-pt-debug", "##fx-pt-dbg-", ParticleDebugNames, (int)edit.Next.DebugView, static (n, v) => n with { DebugView = (ParticleDebugView)v });
             ImGui.TreePop();
         }
 
-        if (changed)
-            problem = fx.SetParticles(next);
+        if (edit.Changed)
+            problem = fx.SetParticles(edit.Next);
     }
 
     private void DrawBloomFlare(PostFxController fx)
@@ -1194,200 +469,50 @@ internal sealed class EffectsPanel(Action closeOnEscape)
         var s = fx.BloomFlare;
         Ui.SectionHeader("Bloom & anamorphic flares", s.Enabled ? "On" : "Off");
 
-        var next = s;
-        var changed = false;
-
-        var enabled = s.Enabled;
-        if (Ui.Checkbox("Enable bloom & flares##fx-bloom-on", ref enabled))
-        {
-            next = next with { Enabled = enabled };
-            changed = true;
-        }
+        var edit = new EffectEdit<BloomFlareSettings>(s, closeOnEscape);
+        edit.Checkbox("Enable bloom & flares##fx-bloom-on", s.Enabled, static (n, v) => n with { Enabled = v });
         Ui.Tooltip("Glow around bright areas, soft diffusion, and streaks from your lights.");
 
         if (!s.Enabled)
         {
-            if (changed)
-                problem = fx.SetBloomFlare(next);
+            if (edit.Changed)
+                problem = fx.SetBloomFlare(edit.Next);
             return;
         }
 
-        var firstPreset = true;
-        foreach (var name in BloomFlarePresets.Names)
-        {
-            var shortName = name.Split(' ')[0];
-            if (!firstPreset)
-                UiHelpers.SameLineIfFits(UiHelpers.ButtonWidth(shortName));
-            firstPreset = false;
-            if (ImGui.SmallButton($"{shortName}##fx-bloom-preset-{shortName}"))
-                problem = fx.ApplyBloomFlarePreset(name);
-            Ui.Tooltip($"Apply the {name} bloom and flare look.");
-        }
-        UiHelpers.SameLineIfFits(UiHelpers.ButtonWidth("Reset"));
-        if (ImGui.SmallButton("Reset##fx-bloom-reset"))
-        {
-            next = BloomFlareSettings.Default with { Enabled = true };
-            changed = true;
-        }
+        if (EffectRows.Presets(BloomFlarePresets.Names, "##fx-bloom-preset-", static name => $"Apply the {name} bloom and flare look.") is { } preset)
+            problem = fx.ApplyBloomFlarePreset(preset);
+        edit.Reset("##fx-bloom-reset", BloomFlareSettings.Default with { Enabled = true });
 
-        var intensity = next.Intensity;
-        Ui.Label("Bloom intensity");
-        ImGui.SetNextItemWidth(-1);
-        if (ImGui.SliderFloat("##fx-bloom-int", ref intensity, 0f, 3f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
+        edit.Slider("Bloom intensity", "##fx-bloom-int", edit.Next.Intensity, 0f, 3f, "%.2f", static (n, v) => n with { Intensity = v });
+        edit.Slider("Threshold", "##fx-bloom-thresh", edit.Next.Threshold, 0f, 3f, "%.2f", static (n, v) => n with { Threshold = v });
+        edit.Slider("Spread radius", "##fx-bloom-radius", edit.Next.Radius, 0.25f, 2.5f, "%.2f", static (n, v) => n with { Radius = v });
+        edit.Slider("35mm warm halation", "##fx-bloom-hal", edit.Next.Halation, 0f, 2f, "%.2f", static (n, v) => n with { Halation = v });
+        edit.Slider("Pro-Mist glow", "##fx-bloom-promist", edit.Next.ProMist, 0f, 1f, "%.2f", static (n, v) => n with { ProMist = v });
+        edit.Checkbox("Light-linked anamorphic streaks##fx-bloom-flares", edit.Next.EnableFlares, static (n, v) => n with { EnableFlares = v });
+
+        if (edit.Next.EnableFlares)
         {
-            next = next with { Intensity = intensity };
-            changed = true;
-        }
-
-        var threshold = next.Threshold;
-        Ui.Label("Threshold");
-        ImGui.SetNextItemWidth(-1);
-        if (ImGui.SliderFloat("##fx-bloom-thresh", ref threshold, 0f, 3f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
-        {
-            next = next with { Threshold = threshold };
-            changed = true;
-        }
-
-        var radius = next.Radius;
-        Ui.Label("Spread radius");
-        ImGui.SetNextItemWidth(-1);
-        if (ImGui.SliderFloat("##fx-bloom-radius", ref radius, 0.25f, 2.5f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
-        {
-            next = next with { Radius = radius };
-            changed = true;
-        }
-
-        var halation = next.Halation;
-        Ui.Label("35mm warm halation");
-        ImGui.SetNextItemWidth(-1);
-        if (ImGui.SliderFloat("##fx-bloom-hal", ref halation, 0f, 2f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
-        {
-            next = next with { Halation = halation };
-            changed = true;
-        }
-
-        var proMist = next.ProMist;
-        Ui.Label("Pro-Mist glow");
-        ImGui.SetNextItemWidth(-1);
-        if (ImGui.SliderFloat("##fx-bloom-promist", ref proMist, 0f, 1f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
-        {
-            next = next with { ProMist = proMist };
-            changed = true;
-        }
-
-        var flares = next.EnableFlares;
-        if (Ui.Checkbox("Light-linked anamorphic streaks##fx-bloom-flares", ref flares))
-        {
-            next = next with { EnableFlares = flares };
-            changed = true;
-        }
-
-        if (next.EnableFlares)
-        {
-            var flareInt = next.FlareIntensity;
-            Ui.Label("Streak intensity");
-            ImGui.SetNextItemWidth(-1);
-            if (ImGui.SliderFloat("##fx-bloom-fint", ref flareInt, 0f, 3f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
-            {
-                next = next with { FlareIntensity = flareInt };
-                changed = true;
-            }
-
-            var flareLen = next.FlareLength;
-            Ui.Label("Streak length");
-            ImGui.SetNextItemWidth(-1);
-            if (ImGui.SliderFloat("##fx-bloom-flen", ref flareLen, 0.05f, 1.5f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
-            {
-                next = next with { FlareLength = flareLen };
-                changed = true;
-            }
-
-            var ghosts = next.FlareGhosts;
-            Ui.Label("Lens ghosts");
-            ImGui.SetNextItemWidth(-1);
-            if (ImGui.SliderFloat("##fx-bloom-ghosts", ref ghosts, 0f, 2f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
-            {
-                next = next with { FlareGhosts = ghosts };
-                changed = true;
-            }
+            edit.Slider("Streak intensity", "##fx-bloom-fint", edit.Next.FlareIntensity, 0f, 3f, "%.2f", static (n, v) => n with { FlareIntensity = v });
+            edit.Slider("Streak length", "##fx-bloom-flen", edit.Next.FlareLength, 0.05f, 1.5f, "%.2f", static (n, v) => n with { FlareLength = v });
+            edit.Slider("Lens ghosts", "##fx-bloom-ghosts", edit.Next.FlareGhosts, 0f, 2f, "%.2f", static (n, v) => n with { FlareGhosts = v });
         }
 
         if (ImGui.TreeNode("Advanced###fx-bloom-advanced"))
         {
-            var knee = next.SoftKnee;
-            Ui.Label("Soft threshold knee");
-            ImGui.SetNextItemWidth(-1);
-            if (ImGui.SliderFloat("##fx-bloom-knee", ref knee, 0.05f, 1f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
-            {
-                next = next with { SoftKnee = knee };
-                changed = true;
-            }
-
-            var thick = next.FlareThickness;
-            Ui.Label("Streak thickness");
-            ImGui.SetNextItemWidth(-1);
-            if (ImGui.SliderFloat("##fx-bloom-fthick", ref thick, 0.003f, 0.08f, "%.3f", ImGuiSliderFlags.AlwaysClamp))
-            {
-                next = next with { FlareThickness = thick };
-                changed = true;
-            }
-
-            var ang = next.FlareAngleDegrees;
-            Ui.Label("Streak angle");
-            ImGui.SetNextItemWidth(-1);
-            if (ImGui.SliderFloat("##fx-bloom-fang", ref ang, -90f, 90f, "%.0f°", ImGuiSliderFlags.AlwaysClamp))
-            {
-                next = next with { FlareAngleDegrees = ang };
-                changed = true;
-            }
-
-            var useLightCol = next.FlareUseLightColor;
-            if (Ui.Checkbox("Inherit placed light colour##fx-bloom-fcol", ref useLightCol))
-            {
-                next = next with { FlareUseLightColor = useLightCol };
-                changed = true;
-            }
-
-            var fTint = next.FlareTint;
-            Ui.Label("Flare tint");
-            ImGui.SetNextItemWidth(-1);
-            if (ImGui.ColorEdit3("##fx-bloom-ftint", ref fTint))
-            {
-                next = next with { FlareTint = fTint };
-                changed = true;
-            }
-
-            var tol = next.FlareOcclusionTolerance;
-            Ui.Label("Depth occlusion bias (m)");
-            ImGui.SetNextItemWidth(-1);
-            if (ImGui.SliderFloat("##fx-bloom-ftol", ref tol, 0.02f, 2.0f, "%.2f m", ImGuiSliderFlags.AlwaysClamp))
-            {
-                next = next with { FlareOcclusionTolerance = tol };
-                changed = true;
-            }
-
-            var dbgIdx = (int)next.DebugView;
-            Ui.Label("Debug view");
-            ImGui.SetNextItemWidth(-1);
-            if (ImGui.BeginCombo("##fx-bloom-debug", BloomDebugNames[Math.Clamp(dbgIdx, 0, BloomDebugNames.Length - 1)]))
-            {
-                closeOnEscape();
-                for (var i = 0; i < BloomDebugNames.Length; i++)
-                {
-                    if (ImGui.Selectable($"{BloomDebugNames[i]}##fx-bloom-dbg-{i}", i == dbgIdx))
-                    {
-                        next = next with { DebugView = (BloomDebugView)i };
-                        changed = true;
-                    }
-                }
-                ImGui.EndCombo();
-            }
-
+            edit.Slider("Soft threshold knee", "##fx-bloom-knee", edit.Next.SoftKnee, 0.05f, 1f, "%.2f", static (n, v) => n with { SoftKnee = v });
+            edit.Slider("Streak thickness", "##fx-bloom-fthick", edit.Next.FlareThickness, 0.003f, 0.08f, "%.3f", static (n, v) => n with { FlareThickness = v });
+            edit.Slider("Streak angle", "##fx-bloom-fang", edit.Next.FlareAngleDegrees, -90f, 90f, "%.0f°", static (n, v) => n with { FlareAngleDegrees = v });
+            edit.Checkbox("Inherit placed light colour##fx-bloom-fcol", edit.Next.FlareUseLightColor, static (n, v) => n with { FlareUseLightColor = v });
+            edit.Colour("Flare tint", "##fx-bloom-ftint", edit.Next.FlareTint, static (n, v) => n with { FlareTint = v });
+            edit.Slider("Depth occlusion bias (m)", "##fx-bloom-ftol", edit.Next.FlareOcclusionTolerance, 0.02f, 2.0f, "%.2f m",
+                static (n, v) => n with { FlareOcclusionTolerance = v });
+            edit.Combo("Debug view", "##fx-bloom-debug", "##fx-bloom-dbg-", BloomDebugNames, (int)edit.Next.DebugView, static (n, v) => n with { DebugView = (BloomDebugView)v });
             ImGui.TreePop();
         }
 
-        if (changed)
-            problem = fx.SetBloomFlare(next);
+        if (edit.Changed)
+            problem = fx.SetBloomFlare(edit.Next);
     }
 
     private void DrawColorGrade(PoseSession session, PostFxController fx)
@@ -1396,296 +521,73 @@ internal sealed class EffectsPanel(Action closeOnEscape)
         var host = session.PostFxHost;
         Ui.SectionHeader("Color grading & LUTs", s.Enabled ? "On" : "Off");
 
-        var next = s;
-        var changed = false;
-
-        var enabled = s.Enabled;
-        if (Ui.Checkbox("Enable color grading##fx-grade-on", ref enabled))
-        {
-            next = next with { Enabled = enabled };
-            changed = true;
-        }
+        var edit = new EffectEdit<ColorGradeSettings>(s, closeOnEscape);
+        edit.Checkbox("Enable color grading##fx-grade-on", s.Enabled, static (n, v) => n with { Enabled = v });
         Ui.Tooltip("Colour grading, LUTs, chromatic aberration, film grain and vignette. The HUD keeps its colours.");
 
         if (!s.Enabled)
         {
-            if (changed)
-                problem = fx.SetColorGrade(next);
+            if (edit.Changed)
+                problem = fx.SetColorGrade(edit.Next);
             return;
         }
 
         if (host.LastGradeProblem is { } lutErr)
             Ui.Banner("fx-grade-problem", Severity.Warning, lutErr);
 
-        var firstPreset = true;
-        foreach (var name in ColorGradePresets.Names)
-        {
-            var shortName = name.Split(' ')[0];
-            if (!firstPreset)
-                UiHelpers.SameLineIfFits(UiHelpers.ButtonWidth(shortName));
-            firstPreset = false;
-            if (ImGui.SmallButton($"{shortName}##fx-grade-preset-{shortName}"))
-                problem = fx.ApplyColorGradePreset(name);
-            Ui.Tooltip($"Apply {name} color grade without clearing your selected .cube LUT.");
-        }
-        UiHelpers.SameLineIfFits(UiHelpers.ButtonWidth("Reset"));
-        if (ImGui.SmallButton("Reset##fx-grade-reset"))
-        {
-            next = ColorGradeSettings.Default with { Enabled = true };
-            changed = true;
-        }
+        if (EffectRows.Presets(ColorGradePresets.Names, "##fx-grade-preset-", static name => $"Apply {name} color grade without clearing your selected .cube LUT.") is { } preset)
+            problem = fx.ApplyColorGradePreset(preset);
+        edit.Reset("##fx-grade-reset", ColorGradeSettings.Default with { Enabled = true });
 
         // 3D .cube LUT selector
-        var currentLut = next.LutFile ?? "None";
-        Ui.Label("3D LUT (.cube)", host.LastLutLoaded ? $"Loaded, size {host.LastLutSize}." : "Put .cube files in the LUTs folder.");
-        ImGui.SetNextItemWidth(-1);
-        if (ImGui.BeginCombo("##fx-grade-lut", currentLut))
-        {
-            closeOnEscape();
-            if (ImGui.Selectable("None##fx-grade-lut-none", next.LutFile == null))
-            {
-                next = next with { LutFile = null };
-                changed = true;
-            }
-            foreach (var f in host.LutFiles)
-            {
-                if (ImGui.Selectable($"{f}##fx-grade-lut-{f}", string.Equals(f, next.LutFile, StringComparison.OrdinalIgnoreCase)))
-                {
-                    next = next with { LutFile = f };
-                    changed = true;
-                }
-            }
-            ImGui.EndCombo();
-        }
-        if (Ui.IconTextButton(FontAwesomeIcon.Sync, "Refresh##fx-grade-refresh", "Rescan LUTs folder."))
-            host.RefreshAssetLists();
-        if (host.LutsFolder != null)
-        {
-            UiHelpers.SameLineIfFits(UiHelpers.IconTextButtonWidth(FontAwesomeIcon.FolderOpen, "Open folder"));
-            if (Ui.IconTextButton(FontAwesomeIcon.FolderOpen, "Open folder##fx-grade-folder", "Open the LUTs folder in Explorer."))
-                OpenFolder(host.LutsFolder);
-        }
+        edit.FileCombo("3D LUT (.cube)", "##fx-grade-lut", "None", host.LutFiles, edit.Next.LutFile, static (n, v) => n with { LutFile = v },
+            help: host.LastLutLoaded ? $"Loaded, size {host.LastLutSize}." : "Put .cube files in the LUTs folder.");
+        DrawFolderButtons(host, "fx-grade", "LUTs", host.LutsFolder);
 
-        if (next.LutFile != null)
-        {
-            var lutStr = next.LutStrength;
-            Ui.Label("LUT strength");
-            ImGui.SetNextItemWidth(-1);
-            if (ImGui.SliderFloat("##fx-grade-lutstr", ref lutStr, 0f, 1f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
-            {
-                next = next with { LutStrength = lutStr };
-                changed = true;
-            }
-        }
+        if (edit.Next.LutFile != null)
+            edit.Slider("LUT strength", "##fx-grade-lutstr", edit.Next.LutStrength, 0f, 1f, "%.2f", static (n, v) => n with { LutStrength = v });
 
-        var exp = next.ExposureEv;
-        Ui.Label("Exposure (EV)");
-        ImGui.SetNextItemWidth(-1);
-        if (ImGui.SliderFloat("##fx-grade-exp", ref exp, -4f, 4f, "%.2f EV", ImGuiSliderFlags.AlwaysClamp))
-        {
-            next = next with { ExposureEv = exp };
-            changed = true;
-        }
-
-        var temp = next.Temperature;
-        Ui.Label("Temperature");
-        ImGui.SetNextItemWidth(-1);
-        if (ImGui.SliderFloat("##fx-grade-temp", ref temp, -1f, 1f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
-        {
-            next = next with { Temperature = temp };
-            changed = true;
-        }
-
-        var tint = next.Tint;
-        Ui.Label("Tint");
-        ImGui.SetNextItemWidth(-1);
-        if (ImGui.SliderFloat("##fx-grade-tint", ref tint, -1f, 1f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
-        {
-            next = next with { Tint = tint };
-            changed = true;
-        }
-
-        var contrast = next.Contrast;
-        Ui.Label("Contrast");
-        ImGui.SetNextItemWidth(-1);
-        if (ImGui.SliderFloat("##fx-grade-contrast", ref contrast, -1f, 1f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
-        {
-            next = next with { Contrast = contrast };
-            changed = true;
-        }
-
-        var vibrance = next.Vibrance;
-        Ui.Label("Vibrance");
-        ImGui.SetNextItemWidth(-1);
-        if (ImGui.SliderFloat("##fx-grade-vib", ref vibrance, -1f, 1f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
-        {
-            next = next with { Vibrance = vibrance };
-            changed = true;
-        }
-
-        var sat = next.Saturation;
-        Ui.Label("Saturation");
-        ImGui.SetNextItemWidth(-1);
-        if (ImGui.SliderFloat("##fx-grade-sat", ref sat, -1f, 1f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
-        {
-            next = next with { Saturation = sat };
-            changed = true;
-        }
-
-        var tmIdx = (int)next.Tonemap;
-        Ui.Label("Filmic tonemap");
-        ImGui.SetNextItemWidth(-1);
-        if (ImGui.BeginCombo("##fx-grade-tm", TonemapNames[Math.Clamp(tmIdx, 0, TonemapNames.Length - 1)]))
-        {
-            closeOnEscape();
-            for (var i = 0; i < TonemapNames.Length; i++)
-            {
-                if (ImGui.Selectable($"{TonemapNames[i]}##fx-grade-tm-{i}", i == tmIdx))
-                {
-                    next = next with { Tonemap = (TonemapMode)i };
-                    changed = true;
-                }
-            }
-            ImGui.EndCombo();
-        }
-
-        var grain = next.GrainAmount;
-        Ui.Label("Film grain");
-        ImGui.SetNextItemWidth(-1);
-        if (ImGui.SliderFloat("##fx-grade-grain", ref grain, 0f, 1f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
-        {
-            next = next with { GrainAmount = grain };
-            changed = true;
-        }
-
-        var vig = next.VignetteAmount;
-        Ui.Label("Vignette");
-        ImGui.SetNextItemWidth(-1);
-        if (ImGui.SliderFloat("##fx-grade-vig", ref vig, 0f, 1f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
-        {
-            next = next with { VignetteAmount = vig };
-            changed = true;
-        }
+        edit.Slider("Exposure (EV)", "##fx-grade-exp", edit.Next.ExposureEv, -4f, 4f, "%.2f EV", static (n, v) => n with { ExposureEv = v });
+        edit.Slider("Temperature", "##fx-grade-temp", edit.Next.Temperature, -1f, 1f, "%.2f", static (n, v) => n with { Temperature = v });
+        edit.Slider("Tint", "##fx-grade-tint", edit.Next.Tint, -1f, 1f, "%.2f", static (n, v) => n with { Tint = v });
+        edit.Slider("Contrast", "##fx-grade-contrast", edit.Next.Contrast, -1f, 1f, "%.2f", static (n, v) => n with { Contrast = v });
+        edit.Slider("Vibrance", "##fx-grade-vib", edit.Next.Vibrance, -1f, 1f, "%.2f", static (n, v) => n with { Vibrance = v });
+        edit.Slider("Saturation", "##fx-grade-sat", edit.Next.Saturation, -1f, 1f, "%.2f", static (n, v) => n with { Saturation = v });
+        edit.Combo("Filmic tonemap", "##fx-grade-tm", "##fx-grade-tm-", TonemapNames, (int)edit.Next.Tonemap, static (n, v) => n with { Tonemap = (TonemapMode)v });
+        edit.Slider("Film grain", "##fx-grade-grain", edit.Next.GrainAmount, 0f, 1f, "%.2f", static (n, v) => n with { GrainAmount = v });
+        edit.Slider("Vignette", "##fx-grade-vig", edit.Next.VignetteAmount, 0f, 1f, "%.2f", static (n, v) => n with { VignetteAmount = v });
 
         if (ImGui.TreeNode("Advanced###fx-grade-advanced"))
         {
-            var sh = next.Shadows;
-            Ui.Label("Shadows");
-            ImGui.SetNextItemWidth(-1);
-            if (ImGui.SliderFloat("##fx-grade-shadows", ref sh, -1f, 1f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
-            {
-                next = next with { Shadows = sh };
-                changed = true;
-            }
-
-            var mid = next.Midtones;
-            Ui.Label("Midtones");
-            ImGui.SetNextItemWidth(-1);
-            if (ImGui.SliderFloat("##fx-grade-mids", ref mid, -1f, 1f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
-            {
-                next = next with { Midtones = mid };
-                changed = true;
-            }
-
-            var hi = next.Highlights;
-            Ui.Label("Highlights");
-            ImGui.SetNextItemWidth(-1);
-            if (ImGui.SliderFloat("##fx-grade-hi", ref hi, -1f, 1f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
-            {
-                next = next with { Highlights = hi };
-                changed = true;
-            }
-
-            var splitStr = next.SplitStrength;
-            Ui.Label("Split toning strength");
-            ImGui.SetNextItemWidth(-1);
-            if (ImGui.SliderFloat("##fx-grade-splitstr", ref splitStr, 0f, 1f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
-            {
-                next = next with { SplitStrength = splitStr };
-                changed = true;
-            }
-
-            var shTint = next.ShadowTint;
-            Ui.Label("Shadow tint");
-            ImGui.SetNextItemWidth(-1);
-            if (ImGui.ColorEdit3("##fx-grade-shtint", ref shTint))
-            {
-                next = next with { ShadowTint = shTint };
-                changed = true;
-            }
-
-            var hiTint = next.HighlightTint;
-            Ui.Label("Highlight tint");
-            ImGui.SetNextItemWidth(-1);
-            if (ImGui.ColorEdit3("##fx-grade-hitint", ref hiTint))
-            {
-                next = next with { HighlightTint = hiTint };
-                changed = true;
-            }
-
-            var ca = next.ChromaticAberration;
-            Ui.Label("Chromatic aberration");
-            ImGui.SetNextItemWidth(-1);
-            if (ImGui.SliderFloat("##fx-grade-ca", ref ca, 0f, 3f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
-            {
-                next = next with { ChromaticAberration = ca };
-                changed = true;
-            }
-
-            var grainFreeze = next.GrainFreeze;
-            if (Ui.Checkbox("Freeze grain seed##fx-grade-gfreeze", ref grainFreeze))
-            {
-                next = next with { GrainFreeze = grainFreeze };
-                changed = true;
-            }
-
-            var grainColored = next.GrainColored;
-            if (Ui.Checkbox("Color film grain##fx-grade-gcolor", ref grainColored))
-            {
-                next = next with { GrainColored = grainColored };
-                changed = true;
-            }
-
-            var vigRound = next.VignetteRoundness;
-            Ui.Label("Vignette roundness");
-            ImGui.SetNextItemWidth(-1);
-            if (ImGui.SliderFloat("##fx-grade-viground", ref vigRound, 0f, 1f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
-            {
-                next = next with { VignetteRoundness = vigRound };
-                changed = true;
-            }
-
-            var vigFeather = next.VignetteFeather;
-            Ui.Label("Vignette feather");
-            ImGui.SetNextItemWidth(-1);
-            if (ImGui.SliderFloat("##fx-grade-vigfeather", ref vigFeather, 0.05f, 1f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
-            {
-                next = next with { VignetteFeather = vigFeather };
-                changed = true;
-            }
-
-            var dbgIdx = (int)next.DebugView;
-            Ui.Label("Debug view");
-            ImGui.SetNextItemWidth(-1);
-            if (ImGui.BeginCombo("##fx-grade-debug", GradeDebugNames[Math.Clamp(dbgIdx, 0, GradeDebugNames.Length - 1)]))
-            {
-                closeOnEscape();
-                for (var i = 0; i < GradeDebugNames.Length; i++)
-                {
-                    if (ImGui.Selectable($"{GradeDebugNames[i]}##fx-grade-dbg-{i}", i == dbgIdx))
-                    {
-                        next = next with { DebugView = (ColorGradeDebugView)i };
-                        changed = true;
-                    }
-                }
-                ImGui.EndCombo();
-            }
-
+            edit.Slider("Shadows", "##fx-grade-shadows", edit.Next.Shadows, -1f, 1f, "%.2f", static (n, v) => n with { Shadows = v });
+            edit.Slider("Midtones", "##fx-grade-mids", edit.Next.Midtones, -1f, 1f, "%.2f", static (n, v) => n with { Midtones = v });
+            edit.Slider("Highlights", "##fx-grade-hi", edit.Next.Highlights, -1f, 1f, "%.2f", static (n, v) => n with { Highlights = v });
+            edit.Slider("Split toning strength", "##fx-grade-splitstr", edit.Next.SplitStrength, 0f, 1f, "%.2f", static (n, v) => n with { SplitStrength = v });
+            edit.Colour("Shadow tint", "##fx-grade-shtint", edit.Next.ShadowTint, static (n, v) => n with { ShadowTint = v });
+            edit.Colour("Highlight tint", "##fx-grade-hitint", edit.Next.HighlightTint, static (n, v) => n with { HighlightTint = v });
+            edit.Slider("Chromatic aberration", "##fx-grade-ca", edit.Next.ChromaticAberration, 0f, 3f, "%.2f", static (n, v) => n with { ChromaticAberration = v });
+            edit.Checkbox("Freeze grain seed##fx-grade-gfreeze", edit.Next.GrainFreeze, static (n, v) => n with { GrainFreeze = v });
+            edit.Checkbox("Color film grain##fx-grade-gcolor", edit.Next.GrainColored, static (n, v) => n with { GrainColored = v });
+            edit.Slider("Vignette roundness", "##fx-grade-viground", edit.Next.VignetteRoundness, 0f, 1f, "%.2f", static (n, v) => n with { VignetteRoundness = v });
+            edit.Slider("Vignette feather", "##fx-grade-vigfeather", edit.Next.VignetteFeather, 0.05f, 1f, "%.2f", static (n, v) => n with { VignetteFeather = v });
+            edit.Combo("Debug view", "##fx-grade-debug", "##fx-grade-dbg-", GradeDebugNames, (int)edit.Next.DebugView, static (n, v) => n with { DebugView = (ColorGradeDebugView)v });
             ImGui.TreePop();
         }
 
-        if (changed)
-            problem = fx.SetColorGrade(next);
+        if (edit.Changed)
+            problem = fx.SetColorGrade(edit.Next);
+    }
+
+    /// <summary>Under a combo of a folder's files: Refresh reads the folder again, Open folder shows it in Explorer.</summary>
+    private static void DrawFolderButtons(PostFxHost host, string id, string name, string? folder)
+    {
+        if (Ui.IconTextButton(FontAwesomeIcon.Sync, $"Refresh##{id}-refresh", $"Rescan {name} folder."))
+            host.RefreshAssetLists();
+        if (folder == null)
+            return;
+        UiHelpers.SameLineIfFits(UiHelpers.IconTextButtonWidth(FontAwesomeIcon.FolderOpen, "Open folder"));
+        if (Ui.IconTextButton(FontAwesomeIcon.FolderOpen, $"Open folder##{id}-folder", $"Open the {name} folder in Explorer."))
+            OpenFolder(folder);
     }
 
     private static void OpenFolder(string folder)
@@ -1706,21 +608,14 @@ internal sealed class EffectsPanel(Action closeOnEscape)
         var host = session.PostFxHost;
         Ui.SectionHeader("Bokeh depth of field", s.Enabled ? "On" : "Off");
 
-        var next = s;
-        var changed = false;
-
-        var enabled = s.Enabled;
-        if (Ui.Checkbox("Enable bokeh DoF##fx-dof-on", ref enabled))
-        {
-            next = next with { Enabled = enabled };
-            changed = true;
-        }
+        var edit = new EffectEdit<DofSettings>(s, closeOnEscape);
+        edit.Checkbox("Enable bokeh DoF##fx-dof-on", s.Enabled, static (n, v) => n with { Enabled = v });
         Ui.Tooltip("Physical thin-lens optical DoF with bone-locked Eye AF, polygonal bokeh, and hair-strand depth.");
 
         if (!s.Enabled)
         {
-            if (changed)
-                problem = fx.SetDof(next);
+            if (edit.Changed)
+                problem = fx.SetDof(edit.Next);
             return;
         }
 
@@ -1731,77 +626,41 @@ internal sealed class EffectsPanel(Action closeOnEscape)
                     (s.FocusMode == DofFocusMode.TargetEyeAF ? (host.LastEyeTargetResolved ? " (Eye AF locked)" : " (manual fallback)") : string.Empty));
         Ui.HintWrapped("Tip: turn off FFXIV's own Depth of Field in GPose Camera Settings to avoid double blur.");
 
-        var firstPreset = true;
-        foreach (var name in DofPresets.Names)
-        {
-            var shortName = name.Split(' ')[0];
-            if (!firstPreset)
-                UiHelpers.SameLineIfFits(UiHelpers.ButtonWidth(shortName));
-            firstPreset = false;
-            if (ImGui.SmallButton($"{shortName}##fx-dof-preset-{shortName}"))
-                problem = fx.ApplyDofPreset(name);
-            Ui.Tooltip($"Apply {name} optical settings without changing focus mode or target.");
-        }
-        UiHelpers.SameLineIfFits(UiHelpers.ButtonWidth("Reset"));
-        if (ImGui.SmallButton("Reset##fx-dof-reset"))
-        {
-            next = DofSettings.Default with { Enabled = true };
-            changed = true;
-        }
+        if (EffectRows.Presets(DofPresets.Names, "##fx-dof-preset-", static name => $"Apply {name} optical settings without changing focus mode or target.") is { } preset)
+            problem = fx.ApplyDofPreset(preset);
+        edit.Reset("##fx-dof-reset", DofSettings.Default with { Enabled = true });
 
-        Ui.Label("Focus mode");
-        ImGui.SetNextItemWidth(-1);
-        var modeIdx = (int)s.FocusMode;
-        if (ImGui.BeginCombo("##fx-dof-mode", DofFocusNames[Math.Clamp(modeIdx, 0, DofFocusNames.Length - 1)]))
-        {
-            closeOnEscape();
-            for (var i = 0; i < DofFocusNames.Length; i++)
-            {
-                if (ImGui.Selectable($"{DofFocusNames[i]}##fx-dof-mode-{i}", i == modeIdx))
-                {
-                    next = next with { FocusMode = (DofFocusMode)i };
-                    changed = true;
-                }
-            }
-            ImGui.EndCombo();
-        }
+        edit.Combo("Focus mode", "##fx-dof-mode", "##fx-dof-mode-", DofFocusNames, (int)s.FocusMode, static (n, v) => n with { FocusMode = (DofFocusMode)v });
 
-        switch (next.FocusMode)
+        switch (edit.Next.FocusMode)
         {
             case DofFocusMode.TargetEyeAF:
                 var actors = session.Tracker.Actors.ToList();
-                var currentActor = next.TargetActorIndex is { } pickedIdx ? actors.FirstOrDefault(a => a.ObjectIndex == pickedIdx) : null;
+                var currentActor = edit.Next.TargetActorIndex is { } pickedIdx ? actors.FirstOrDefault(a => a.ObjectIndex == pickedIdx) : null;
                 var actorLabel = currentActor != null ? session.ShownName(currentActor) : "Auto (selected / GPose target)";
                 Ui.Label("Lock onto actor");
                 ImGui.SetNextItemWidth(-1);
                 if (ImGui.BeginCombo("##fx-dof-actor", actorLabel))
                 {
                     closeOnEscape();
-                    if (ImGui.Selectable("Auto (selected / GPose target)##fx-dof-actor-auto", next.TargetActorIndex == null))
-                    {
-                        next = next with { TargetActorIndex = null };
-                        changed = true;
-                    }
+                    if (ImGui.Selectable("Auto (selected / GPose target)##fx-dof-actor-auto", edit.Next.TargetActorIndex == null))
+                        edit.Set(edit.Next with { TargetActorIndex = null });
                     foreach (var a in actors)
                     {
-                        if (ImGui.Selectable($"{session.ShownName(a)} ({a.ObjectIndex})##fx-dof-actor-{a.ObjectIndex}", a.ObjectIndex == next.TargetActorIndex))
-                        {
-                            next = next with { TargetActorIndex = a.ObjectIndex };
-                            changed = true;
-                        }
+                        if (ImGui.Selectable($"{session.ShownName(a)} ({a.ObjectIndex})##fx-dof-actor-{a.ObjectIndex}", a.ObjectIndex == edit.Next.TargetActorIndex))
+                            edit.Set(edit.Next with { TargetActorIndex = a.ObjectIndex });
                     }
                     ImGui.EndCombo();
                 }
                 break;
 
             case DofFocusMode.WorldSpot:
-                var worldPos = next.WorldPos;
-                if (!next.HasWorldPos && session.CameraControl.ViewPose is { } camStart)
+                var worldPos = edit.Next.WorldPos;
+                if (!edit.Next.HasWorldPos && session.CameraControl.ViewPose is { } camStart)
                 {
                     worldPos = camStart.Position + Vector3.Transform(Vector3.UnitZ * 3f, Camera.PoseGizmo.Rotation(
                         Matrix4x4.CreateFromYawPitchRoll(camStart.Yaw, -camStart.Pitch, 0f)));
-                    next = next with { WorldPos = worldPos, HasWorldPos = true };
-                    changed = true;
+                    edit.Set(edit.Next with { WorldPos = worldPos, HasWorldPos = true });
                 }
                 Ui.Label("Focus spot");
                 if (places != null)
@@ -1818,195 +677,52 @@ internal sealed class EffectsPanel(Action closeOnEscape)
                 }
                 ImGui.SetNextItemWidth(-1);
                 if (ImGui.DragFloat3("##fx-dof-worldpos", ref worldPos, 0.02f, -5000f, 5000f, "%.2f"))
-                {
-                    next = next with { WorldPos = worldPos, HasWorldPos = true };
-                    changed = true;
-                }
+                    edit.Set(edit.Next with { WorldPos = worldPos, HasWorldPos = true });
                 if (Ui.IconTextButton(FontAwesomeIcon.Video, "In front of camera##fx-dof-atcam", "Place the 3D focus point 2.5 m in front of the camera.",
                         enabled: session.CameraControl.ViewPose is not null) && session.CameraControl.ViewPose is { } pose)
                 {
                     var p = pose.Position + Vector3.Transform(Vector3.UnitZ * 2.5f, Camera.PoseGizmo.Rotation(
                         Matrix4x4.CreateFromYawPitchRoll(pose.Yaw, -pose.Pitch, 0f)));
-                    next = next with { WorldPos = p, HasWorldPos = true };
-                    changed = true;
+                    edit.Set(edit.Next with { WorldPos = p, HasWorldPos = true });
                 }
                 break;
 
             case DofFocusMode.ScreenPoint:
-                var sp = next.ScreenPos;
-                Ui.Label("Focus screen X / Y");
-                ImGui.SetNextItemWidth(-1);
-                if (ImGui.SliderFloat2("##fx-dof-screen", ref sp, 0f, 1f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
-                {
-                    next = next with { ScreenPos = sp };
-                    changed = true;
-                }
+                edit.Slider2("Focus screen X / Y", "##fx-dof-screen", edit.Next.ScreenPos, 0f, 1f, "%.2f", static (n, v) => n with { ScreenPos = v });
                 break;
 
             case DofFocusMode.Manual:
-                var manualDist = next.ManualDistance;
-                Ui.Label("Focus distance (m)");
-                ImGui.SetNextItemWidth(-1);
-                if (ImGui.SliderFloat("##fx-dof-manual", ref manualDist, 0.10f, 100f, "%.2f m", ImGuiSliderFlags.Logarithmic | ImGuiSliderFlags.AlwaysClamp))
-                {
-                    next = next with { ManualDistance = manualDist };
-                    changed = true;
-                }
+                edit.Slider("Focus distance (m)", "##fx-dof-manual", edit.Next.ManualDistance, 0.10f, 100f, "%.2f m", static (n, v) => n with { ManualDistance = v }, logarithmic: true);
                 break;
         }
 
-        var aperture = next.Aperture;
-        Ui.Label("Aperture (f-stop)", "Lower f-stop gives shallower depth of field.");
-        ImGui.SetNextItemWidth(-1);
-        if (ImGui.SliderFloat("##fx-dof-aperture", ref aperture, 1.0f, 16.0f, "f/%.1f", ImGuiSliderFlags.AlwaysClamp))
-        {
-            next = next with { Aperture = aperture };
-            changed = true;
-        }
+        edit.Slider("Aperture (f-stop)", "##fx-dof-aperture", edit.Next.Aperture, 1.0f, 16.0f, "f/%.1f", static (n, v) => n with { Aperture = v },
+            help: "Lower f-stop gives shallower depth of field.");
+        edit.Slider("Max blur radius", "##fx-dof-maxblur", edit.Next.MaxBlurRadius, 4f, 48f, "%.0f px", static (n, v) => n with { MaxBlurRadius = v });
 
-        var maxBlur = next.MaxBlurRadius;
-        Ui.Label("Max blur radius");
-        ImGui.SetNextItemWidth(-1);
-        if (ImGui.SliderFloat("##fx-dof-maxblur", ref maxBlur, 4f, 48f, "%.0f px", ImGuiSliderFlags.AlwaysClamp))
-        {
-            next = next with { MaxBlurRadius = maxBlur };
-            changed = true;
-        }
-
-        if (next.FocusMode != DofFocusMode.Manual && next.FocusMode != DofFocusMode.ScreenPoint)
-        {
-            var focusOff = next.FocusOffset;
-            Ui.Label("Focus trim (m)", "Fine-tune focus slightly closer (-) or further (+) than the locked eyes.");
-            ImGui.SetNextItemWidth(-1);
-            if (ImGui.SliderFloat("##fx-dof-offset", ref focusOff, -2.0f, 2.0f, "%.2f m", ImGuiSliderFlags.AlwaysClamp))
-            {
-                next = next with { FocusOffset = focusOff };
-                changed = true;
-            }
-        }
+        if (edit.Next.FocusMode != DofFocusMode.Manual && edit.Next.FocusMode != DofFocusMode.ScreenPoint)
+            edit.Slider("Focus trim (m)", "##fx-dof-offset", edit.Next.FocusOffset, -2.0f, 2.0f, "%.2f m", static (n, v) => n with { FocusOffset = v },
+                help: "Fine-tune focus slightly closer (-) or further (+) than the locked eyes.");
 
         if (ImGui.TreeNode("Advanced###fx-dof-advanced"))
         {
-            var sensorIdx = (int)next.Sensor;
-            Ui.Label("Sensor size");
-            ImGui.SetNextItemWidth(-1);
-            if (ImGui.BeginCombo("##fx-dof-sensor", DofSensorNames[Math.Clamp(sensorIdx, 0, DofSensorNames.Length - 1)]))
-            {
-                closeOnEscape();
-                for (var i = 0; i < DofSensorNames.Length; i++)
-                {
-                    if (ImGui.Selectable($"{DofSensorNames[i]}##fx-dof-sensor-{i}", i == sensorIdx))
-                    {
-                        next = next with { Sensor = (DofSensorPreset)i };
-                        changed = true;
-                    }
-                }
-                ImGui.EndCombo();
-            }
-
-            var smooth = next.FocusSmoothing;
-            Ui.Label("Focus damping");
-            ImGui.SetNextItemWidth(-1);
-            if (ImGui.SliderFloat("##fx-dof-smooth", ref smooth, 0f, 1f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
-            {
-                next = next with { FocusSmoothing = smooth };
-                changed = true;
-            }
-
-            var deadZone = next.FocusDeadZone;
-            Ui.Label("Sharp zone (m)");
-            ImGui.SetNextItemWidth(-1);
-            if (ImGui.SliderFloat("##fx-dof-deadzone", ref deadZone, 0f, 0.5f, "%.2f m", ImGuiSliderFlags.AlwaysClamp))
-            {
-                next = next with { FocusDeadZone = deadZone };
-                changed = true;
-            }
-
-            var nearScale = next.NearScale;
-            Ui.Label("Foreground blur");
-            ImGui.SetNextItemWidth(-1);
-            if (ImGui.SliderFloat("##fx-dof-near", ref nearScale, 0f, 2f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
-            {
-                next = next with { NearScale = nearScale };
-                changed = true;
-            }
-
-            var farScale = next.FarScale;
-            Ui.Label("Background blur");
-            ImGui.SetNextItemWidth(-1);
-            if (ImGui.SliderFloat("##fx-dof-far", ref farScale, 0f, 2f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
-            {
-                next = next with { FarScale = farScale };
-                changed = true;
-            }
-
-            var hlBoost = next.HighlightBoost;
-            Ui.Label("Bokeh bloom");
-            ImGui.SetNextItemWidth(-1);
-            if (ImGui.SliderFloat("##fx-dof-hlboost", ref hlBoost, 0f, 5f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
-            {
-                next = next with { HighlightBoost = hlBoost };
-                changed = true;
-            }
-
-            var hlThresh = next.HighlightThreshold;
-            Ui.Label("Bokeh threshold");
-            ImGui.SetNextItemWidth(-1);
-            if (ImGui.SliderFloat("##fx-dof-hlthresh", ref hlThresh, 0.1f, 2f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
-            {
-                next = next with { HighlightThreshold = hlThresh };
-                changed = true;
-            }
-
-            var blades = next.ApertureBlades;
-            Ui.Label("Aperture blades", "0 = round, 5-9 = polygonal.");
-            ImGui.SetNextItemWidth(-1);
-            if (ImGui.SliderInt("##fx-dof-blades", ref blades, 0, 9))
-            {
-                next = next with { ApertureBlades = blades is > 0 and < 5 ? 5 : blades };
-                changed = true;
-            }
-
-            var curve = next.BladeCurvature;
-            Ui.Label("Blade roundness");
-            ImGui.SetNextItemWidth(-1);
-            if (ImGui.SliderFloat("##fx-dof-curve", ref curve, 0f, 1f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
-            {
-                next = next with { BladeCurvature = curve };
-                changed = true;
-            }
-
-            var anamorphic = next.AnamorphicRatio;
-            Ui.Label("Anamorphic squeeze");
-            ImGui.SetNextItemWidth(-1);
-            if (ImGui.SliderFloat("##fx-dof-anamorphic", ref anamorphic, 1f, 2f, "%.2fx", ImGuiSliderFlags.AlwaysClamp))
-            {
-                next = next with { AnamorphicRatio = anamorphic };
-                changed = true;
-            }
-
-            var dbgIdx = (int)next.DebugView;
-            Ui.Label("Debug view");
-            ImGui.SetNextItemWidth(-1);
-            if (ImGui.BeginCombo("##fx-dof-debug", DofDebugNames[Math.Clamp(dbgIdx, 0, DofDebugNames.Length - 1)]))
-            {
-                closeOnEscape();
-                for (var i = 0; i < DofDebugNames.Length; i++)
-                {
-                    if (ImGui.Selectable($"{DofDebugNames[i]}##fx-dof-dbg-{i}", i == dbgIdx))
-                    {
-                        next = next with { DebugView = (DofDebugView)i };
-                        changed = true;
-                    }
-                }
-                ImGui.EndCombo();
-            }
-
+            edit.Combo("Sensor size", "##fx-dof-sensor", "##fx-dof-sensor-", DofSensorNames, (int)edit.Next.Sensor, static (n, v) => n with { Sensor = (DofSensorPreset)v });
+            edit.Slider("Focus damping", "##fx-dof-smooth", edit.Next.FocusSmoothing, 0f, 1f, "%.2f", static (n, v) => n with { FocusSmoothing = v });
+            edit.Slider("Sharp zone (m)", "##fx-dof-deadzone", edit.Next.FocusDeadZone, 0f, 0.5f, "%.2f m", static (n, v) => n with { FocusDeadZone = v });
+            edit.Slider("Foreground blur", "##fx-dof-near", edit.Next.NearScale, 0f, 2f, "%.2f", static (n, v) => n with { NearScale = v });
+            edit.Slider("Background blur", "##fx-dof-far", edit.Next.FarScale, 0f, 2f, "%.2f", static (n, v) => n with { FarScale = v });
+            edit.Slider("Bokeh bloom", "##fx-dof-hlboost", edit.Next.HighlightBoost, 0f, 5f, "%.2f", static (n, v) => n with { HighlightBoost = v });
+            edit.Slider("Bokeh threshold", "##fx-dof-hlthresh", edit.Next.HighlightThreshold, 0.1f, 2f, "%.2f", static (n, v) => n with { HighlightThreshold = v });
+            edit.SliderInt("Aperture blades", "##fx-dof-blades", edit.Next.ApertureBlades, 0, 9, static (n, v) => n with { ApertureBlades = v is > 0 and < 5 ? 5 : v },
+                help: "0 = round, 5-9 = polygonal.");
+            edit.Slider("Blade roundness", "##fx-dof-curve", edit.Next.BladeCurvature, 0f, 1f, "%.2f", static (n, v) => n with { BladeCurvature = v });
+            edit.Slider("Anamorphic squeeze", "##fx-dof-anamorphic", edit.Next.AnamorphicRatio, 1f, 2f, "%.2fx", static (n, v) => n with { AnamorphicRatio = v });
+            edit.Combo("Debug view", "##fx-dof-debug", "##fx-dof-dbg-", DofDebugNames, (int)edit.Next.DebugView, static (n, v) => n with { DebugView = (DofDebugView)v });
             ImGui.TreePop();
         }
 
-        if (changed)
-            problem = fx.SetDof(next);
+        if (edit.Changed)
+            problem = fx.SetDof(edit.Next);
     }
 
     /// <summary>Copy and Paste effects. An older copy's fog is put on too, unless another GPose Together member has control of the scene.</summary>
@@ -2096,20 +812,9 @@ internal sealed class EffectsPanel(Action closeOnEscape)
             presetRenameText = preset.Name;
             ImGui.OpenPopup("rename-fx-preset");
         }
-        if (presetRenaming == preset.Name && ImGui.BeginPopup("rename-fx-preset"))
-        {
-            closeOnEscape();
-            if (ImGui.IsWindowAppearing())
-                ImGui.SetKeyboardFocusHere();
-            ImGui.SetNextItemWidth(200 * Theme.Current.Metrics.Scale);
-            var done = ImGui.InputTextWithHint("##rename-fx-preset-text", preset.Name, ref presetRenameText, PostFxPresetStore.MaxName, ImGuiInputTextFlags.EnterReturnsTrue);
-            if (ImGui.Button("Rename##rename-fx-preset-apply") || done)
-            {
-                problem = store.Rename(preset.Name, presetRenameText);
-                ImGui.CloseCurrentPopup();
-            }
-            ImGui.EndPopup();
-        }
+        if (presetRenaming == preset.Name &&
+            UiHelpers.RenamePopup("rename-fx-preset", preset.Name, ref presetRenameText, PostFxPresetStore.MaxName, closeOnEscape))
+            problem = store.Rename(preset.Name, presetRenameText);
 
         ImGui.SameLine();
         if (Ui.IconButton("delete", FontAwesomeIcon.Trash, "Delete", danger: true))
@@ -2126,92 +831,44 @@ internal sealed class EffectsPanel(Action closeOnEscape)
         var status = fx.Status;
         Ui.SectionHeader("God rays", s.Enabled ? "On" : "Off");
 
-        var next = s;
-        var changed = false;
-
-        var enabled = s.Enabled;
-        if (Ui.Checkbox("Enable god rays##fx-godrays-on", ref enabled))
-        {
-            next = next with { Enabled = enabled };
-            changed = true;
-        }
+        var edit = new EffectEdit<GodRaySettings>(s, closeOnEscape);
+        edit.Checkbox("Enable god rays##fx-godrays-on", s.Enabled, static (n, v) => n with { Enabled = v });
         Ui.Tooltip("Shafts of light from the sun or a light.");
 
         if (!s.Enabled)
         {
-            if (changed)
-                problem = fx.SetGodRays(next);
+            if (edit.Changed)
+                problem = fx.SetGodRays(edit.Next);
             return;
         }
 
         // Mood presets in a compact wrapping row.
-        var firstPreset = true;
-        foreach (var name in GodRayPresets.Names)
-        {
-            var shortName = name.Split(' ')[0];
-            if (!firstPreset)
-                UiHelpers.SameLineIfFits(UiHelpers.IconTextButtonWidth(FontAwesomeIcon.Sun, shortName));
-            firstPreset = false;
-            if (ImGui.SmallButton($"{shortName}##fx-godrays-preset-{shortName}"))
-                problem = fx.ApplyGodRayPreset(name);
-            Ui.Tooltip($"Apply the {name} mood preset without changing the source position.");
-        }
-        UiHelpers.SameLineIfFits(UiHelpers.IconTextButtonWidth(FontAwesomeIcon.UndoAlt, "Reset"));
-        if (ImGui.SmallButton("Reset##fx-godrays-reset"))
-        {
-            next = GodRaySettings.Default with { Enabled = true };
-            changed = true;
-        }
+        if (EffectRows.Presets(GodRayPresets.Names, "##fx-godrays-preset-", static name => $"Apply the {name} mood preset without changing the source position.",
+                width: static name => UiHelpers.IconTextButtonWidth(FontAwesomeIcon.Sun, name)) is { } preset)
+            problem = fx.ApplyGodRayPreset(preset);
+        edit.Reset("##fx-godrays-reset", GodRaySettings.Default with { Enabled = true }, width: UiHelpers.IconTextButtonWidth(FontAwesomeIcon.UndoAlt, "Reset"));
 
-        Ui.Label("Source");
-        ImGui.SetNextItemWidth(-1);
-        var modeIdx = (int)s.SourceMode;
-        if (ImGui.BeginCombo("##fx-godrays-mode", GodRaySourceNames[Math.Clamp(modeIdx, 0, GodRaySourceNames.Length - 1)]))
-        {
-            closeOnEscape();
-            for (var i = 0; i < GodRaySourceNames.Length; i++)
-            {
-                if (ImGui.Selectable($"{GodRaySourceNames[i]}##fx-godrays-mode-{i}", i == modeIdx))
-                {
-                    next = next with { SourceMode = (GodRaySourceMode)i };
-                    changed = true;
-                }
-            }
-            ImGui.EndCombo();
-        }
+        edit.Combo("Source", "##fx-godrays-mode", "##fx-godrays-mode-", GodRaySourceNames, (int)s.SourceMode, static (n, v) => n with { SourceMode = (GodRaySourceMode)v });
 
-        switch (next.SourceMode)
+        switch (edit.Next.SourceMode)
         {
             case GodRaySourceMode.Directional:
-                var angle = next.AngleDegrees;
-                Ui.Label("Angle", "0° is straight above; 90° is right; 315° is top-left.");
-                ImGui.SetNextItemWidth(-1);
-                if (ImGui.SliderFloat("##fx-godrays-angle", ref angle, 0f, 360f, "%.0f°", ImGuiSliderFlags.AlwaysClamp))
-                {
-                    next = next with { AngleDegrees = angle };
-                    changed = true;
-                }
+                edit.Slider("Angle", "##fx-godrays-angle", edit.Next.AngleDegrees, 0f, 360f, "%.0f°", static (n, v) => n with { AngleDegrees = v },
+                    help: "0° is straight above; 90° is right; 315° is top-left.");
                 break;
 
             case GodRaySourceMode.Screen:
-                var screenPos = next.ScreenPos;
-                Ui.Label("Screen X / Y", "Normalised screen coordinates (0.5, 0.15 is top-centre).");
-                ImGui.SetNextItemWidth(-1);
-                if (ImGui.SliderFloat2("##fx-godrays-screen", ref screenPos, -0.5f, 1.5f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
-                {
-                    next = next with { ScreenPos = screenPos };
-                    changed = true;
-                }
+                edit.Slider2("Screen X / Y", "##fx-godrays-screen", edit.Next.ScreenPos, -0.5f, 1.5f, "%.2f", static (n, v) => n with { ScreenPos = v },
+                    help: "Normalised screen coordinates (0.5, 0.15 is top-centre).");
                 break;
 
             case GodRaySourceMode.WorldSpot:
-                var worldPos = next.WorldPos;
-                if (!next.HasWorldPos && session.CameraControl.ViewPose is { } camStart)
+                var worldPos = edit.Next.WorldPos;
+                if (!edit.Next.HasWorldPos && session.CameraControl.ViewPose is { } camStart)
                 {
                     worldPos = camStart.Position + Vector3.Transform(Vector3.UnitZ * 3f, Camera.PoseGizmo.Rotation(
                         Matrix4x4.CreateFromYawPitchRoll(camStart.Yaw, -camStart.Pitch, 0f)));
-                    next = next with { WorldPos = worldPos, HasWorldPos = true };
-                    changed = true;
+                    edit.Set(edit.Next with { WorldPos = worldPos, HasWorldPos = true });
                 }
                 Ui.Label("Spot position");
                 if (places != null)
@@ -2228,21 +885,15 @@ internal sealed class EffectsPanel(Action closeOnEscape)
                 }
                 ImGui.SetNextItemWidth(-1);
                 if (ImGui.DragFloat3("##fx-godrays-worldpos", ref worldPos, 0.02f, -5000f, 5000f, "%.2f"))
-                {
-                    next = next with { WorldPos = worldPos, HasWorldPos = true };
-                    changed = true;
-                }
+                    edit.Set(edit.Next with { WorldPos = worldPos, HasWorldPos = true });
                 if (Ui.IconTextButton(FontAwesomeIcon.Video, "At camera##fx-godrays-atcam", "Place the god ray spot in front of the camera.",
                         enabled: session.CameraControl.ViewPose is not null) && session.CameraControl.ViewPose is { } pose)
-                {
-                    next = next with { WorldPos = pose.Position, HasWorldPos = true };
-                    changed = true;
-                }
+                    edit.Set(edit.Next with { WorldPos = pose.Position, HasWorldPos = true });
                 break;
 
             case GodRaySourceMode.Light:
                 var lights = session.Lights.Views;
-                var pickedLight = lights.FirstOrDefault(l => l.Id == next.LinkedLightId);
+                var pickedLight = lights.FirstOrDefault(l => l.Id == edit.Next.LinkedLightId);
                 Ui.Label("Linked light");
                 ImGui.SetNextItemWidth(-1);
                 if (ImGui.BeginCombo("##fx-godrays-light", pickedLight?.Label ?? (lights.Count == 0 ? "No lights" : "Pick a light")))
@@ -2250,211 +901,47 @@ internal sealed class EffectsPanel(Action closeOnEscape)
                     closeOnEscape();
                     foreach (var light in lights)
                     {
-                        if (ImGui.Selectable($"{light.Label}##fx-godrays-light-{light.Id}", light.Id == next.LinkedLightId))
-                        {
-                            next = next with { LinkedLightId = light.Id };
-                            changed = true;
-                        }
+                        if (ImGui.Selectable($"{light.Label}##fx-godrays-light-{light.Id}", light.Id == edit.Next.LinkedLightId))
+                            edit.Set(edit.Next with { LinkedLightId = light.Id });
                     }
                     ImGui.EndCombo();
                 }
                 break;
         }
 
-        var intensity = next.Intensity;
-        Ui.Label("Intensity");
-        ImGui.SetNextItemWidth(-1);
-        if (ImGui.SliderFloat("##fx-godrays-intensity", ref intensity, 0f, 5f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
-        {
-            next = next with { Intensity = intensity };
-            changed = true;
-        }
-
-        var tint = next.Tint;
-        Ui.Label("Colour");
-        ImGui.SetNextItemWidth(-1);
-        if (ImGui.ColorEdit3("##fx-godrays-tint", ref tint))
-        {
-            next = next with { Tint = tint };
-            changed = true;
-        }
-
-        var density = next.Density;
-        Ui.Label("Length");
-        ImGui.SetNextItemWidth(-1);
-        if (ImGui.SliderFloat("##fx-godrays-density", ref density, 0.10f, 1.50f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
-        {
-            next = next with { Density = density };
-            changed = true;
-        }
-
-        var decay = next.Decay;
-        Ui.Label("Decay");
-        ImGui.SetNextItemWidth(-1);
-        if (ImGui.SliderFloat("##fx-godrays-decay", ref decay, 0.85f, 0.999f, "%.3f", ImGuiSliderFlags.AlwaysClamp))
-        {
-            next = next with { Decay = decay };
-            changed = true;
-        }
-
-        var threshold = next.Threshold;
-        Ui.Label("Threshold");
-        ImGui.SetNextItemWidth(-1);
-        if (ImGui.SliderFloat("##fx-godrays-threshold", ref threshold, 0f, 1f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
-        {
-            next = next with { Threshold = threshold };
-            changed = true;
-        }
-
-        var softness = next.Softness;
-        Ui.Label("Softness");
-        ImGui.SetNextItemWidth(-1);
-        if (ImGui.SliderFloat("##fx-godrays-softness", ref softness, 0.01f, 0.50f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
-        {
-            next = next with { Softness = softness };
-            changed = true;
-        }
-
-        var useDepth = next.UseDepth;
-        if (Ui.Checkbox("Sky depth mask (outdoors)##fx-godrays-depth", ref useDepth))
-        {
-            next = next with { UseDepth = useDepth };
-            changed = true;
-        }
+        edit.Slider("Intensity", "##fx-godrays-intensity", edit.Next.Intensity, 0f, 5f, "%.2f", static (n, v) => n with { Intensity = v });
+        edit.Colour("Colour", "##fx-godrays-tint", edit.Next.Tint, static (n, v) => n with { Tint = v });
+        edit.Slider("Length", "##fx-godrays-density", edit.Next.Density, 0.10f, 1.50f, "%.2f", static (n, v) => n with { Density = v });
+        edit.Slider("Decay", "##fx-godrays-decay", edit.Next.Decay, 0.85f, 0.999f, "%.3f", static (n, v) => n with { Decay = v });
+        edit.Slider("Threshold", "##fx-godrays-threshold", edit.Next.Threshold, 0f, 1f, "%.2f", static (n, v) => n with { Threshold = v });
+        edit.Slider("Softness", "##fx-godrays-softness", edit.Next.Softness, 0.01f, 0.50f, "%.2f", static (n, v) => n with { Softness = v });
+        edit.Checkbox("Sky depth mask (outdoors)##fx-godrays-depth", edit.Next.UseDepth, static (n, v) => n with { UseDepth = v });
         Ui.Tooltip("Restrict directional/screen emitters to distant sky depth (best outdoors) and apply foreground occlusion. Leave unchecked indoors without open sky, or use World spot / Light mode.");
 
-        var fgOcc = next.ForegroundOcclusion;
+        var fgOcc = edit.Next.ForegroundOcclusion;
         Ui.Label("Foreground occlusion");
         ImGui.SetNextItemWidth(-1);
-        using (Ui.Disabled(!next.UseDepth && next.SourceMode is not (GodRaySourceMode.WorldSpot or GodRaySourceMode.Light)))
+        using (Ui.Disabled(!edit.Next.UseDepth && edit.Next.SourceMode is not (GodRaySourceMode.WorldSpot or GodRaySourceMode.Light)))
         {
             if (ImGui.SliderFloat("##fx-godrays-fg", ref fgOcc, 0f, 1f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
-            {
-                next = next with { ForegroundOcclusion = fgOcc };
-                changed = true;
-            }
+                edit.Set(edit.Next with { ForegroundOcclusion = fgOcc });
         }
 
         if (ImGui.TreeNode("Advanced###fx-godrays-advanced"))
         {
-            var samples = next.Samples;
-            Ui.Label("Samples");
-            ImGui.SetNextItemWidth(-1);
-            if (ImGui.SliderInt("##fx-godrays-samples", ref samples, 16, 128))
-            {
-                next = next with { Samples = samples };
-                changed = true;
-            }
-
-            var jitter = next.UseJitter;
-            if (Ui.Checkbox("Dither jitter##fx-godrays-jitter", ref jitter))
-            {
-                next = next with { UseJitter = jitter };
-                changed = true;
-            }
-
-            var radius = next.SourceRadius;
-            Ui.Label("Source radius");
-            ImGui.SetNextItemWidth(-1);
-            if (ImGui.SliderFloat("##fx-godrays-radius", ref radius, 0.05f, 2f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
-            {
-                next = next with { SourceRadius = radius };
-                changed = true;
-            }
-
-            var falloff = next.Falloff;
-            Ui.Label("Falloff");
-            ImGui.SetNextItemWidth(-1);
-            if (ImGui.SliderFloat("##fx-godrays-falloff", ref falloff, 0f, 3f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
-            {
-                next = next with { Falloff = falloff };
-                changed = true;
-            }
-
-            var weight = next.Weight;
-            Ui.Label("Weight");
-            ImGui.SetNextItemWidth(-1);
-            if (ImGui.SliderFloat("##fx-godrays-weight", ref weight, 0f, 1f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
-            {
-                next = next with { Weight = weight };
-                changed = true;
-            }
-
-            var coreGrad = next.CoreGradient;
-            Ui.Label("Core gradient");
-            ImGui.SetNextItemWidth(-1);
-            if (ImGui.SliderFloat("##fx-godrays-core", ref coreGrad, 0f, 1f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
-            {
-                next = next with { CoreGradient = coreGrad };
-                changed = true;
-            }
-
-            var screenBlend = next.ScreenBlend;
-            if (Ui.Checkbox("Filmic screen blend##fx-godrays-screenblend", ref screenBlend))
-            {
-                next = next with { ScreenBlend = screenBlend };
-                changed = true;
-            }
-
-            var skyDepth = next.SkyDepth;
-            Ui.Label("Sky depth");
-            ImGui.SetNextItemWidth(-1);
-            if (ImGui.SliderFloat("##fx-godrays-skydepth", ref skyDepth, 0.50f, 1f, "%.3f", ImGuiSliderFlags.AlwaysClamp))
-            {
-                next = next with { SkyDepth = skyDepth };
-                changed = true;
-            }
-
-            var depthSoft = next.DepthSoftness;
-            Ui.Label("Depth softness");
-            ImGui.SetNextItemWidth(-1);
-            if (ImGui.SliderFloat("##fx-godrays-depthsoft", ref depthSoft, 0.001f, 0.10f, "%.3f", ImGuiSliderFlags.AlwaysClamp))
-            {
-                next = next with { DepthSoftness = depthSoft };
-                changed = true;
-            }
-
-            var occRange = next.OcclusionRange;
-            Ui.Label("Occlusion range");
-            ImGui.SetNextItemWidth(-1);
-            if (ImGui.SliderFloat("##fx-godrays-occrange", ref occRange, 0.01f, 1f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
-            {
-                next = next with { OcclusionRange = occRange };
-                changed = true;
-            }
-
-            var sharp = next.BilateralSharpness;
-            Ui.Label("Edge sharpness");
-            ImGui.SetNextItemWidth(-1);
-            if (ImGui.SliderFloat("##fx-godrays-sharp", ref sharp, 0f, 100f, "%.0f", ImGuiSliderFlags.AlwaysClamp))
-            {
-                next = next with { BilateralSharpness = sharp };
-                changed = true;
-            }
-
-            var autoFade = next.AutoFadeOffScreen;
-            if (Ui.Checkbox("Auto-fade off-screen##fx-godrays-autofade", ref autoFade))
-            {
-                next = next with { AutoFadeOffScreen = autoFade };
-                changed = true;
-            }
-
-            var dbgIdx = (int)next.DebugView;
-            Ui.Label("Debug view");
-            ImGui.SetNextItemWidth(-1);
-            if (ImGui.BeginCombo("##fx-godrays-debug", GodRayDebugNames[Math.Clamp(dbgIdx, 0, GodRayDebugNames.Length - 1)]))
-            {
-                closeOnEscape();
-                for (var i = 0; i < GodRayDebugNames.Length; i++)
-                {
-                    if (ImGui.Selectable($"{GodRayDebugNames[i]}##fx-godrays-dbg-{i}", i == dbgIdx))
-                    {
-                        next = next with { DebugView = (GodRayDebugView)i };
-                        changed = true;
-                    }
-                }
-                ImGui.EndCombo();
-            }
+            edit.SliderInt("Samples", "##fx-godrays-samples", edit.Next.Samples, 16, 128, static (n, v) => n with { Samples = v });
+            edit.Checkbox("Dither jitter##fx-godrays-jitter", edit.Next.UseJitter, static (n, v) => n with { UseJitter = v });
+            edit.Slider("Source radius", "##fx-godrays-radius", edit.Next.SourceRadius, 0.05f, 2f, "%.2f", static (n, v) => n with { SourceRadius = v });
+            edit.Slider("Falloff", "##fx-godrays-falloff", edit.Next.Falloff, 0f, 3f, "%.2f", static (n, v) => n with { Falloff = v });
+            edit.Slider("Weight", "##fx-godrays-weight", edit.Next.Weight, 0f, 1f, "%.2f", static (n, v) => n with { Weight = v });
+            edit.Slider("Core gradient", "##fx-godrays-core", edit.Next.CoreGradient, 0f, 1f, "%.2f", static (n, v) => n with { CoreGradient = v });
+            edit.Checkbox("Filmic screen blend##fx-godrays-screenblend", edit.Next.ScreenBlend, static (n, v) => n with { ScreenBlend = v });
+            edit.Slider("Sky depth", "##fx-godrays-skydepth", edit.Next.SkyDepth, 0.50f, 1f, "%.3f", static (n, v) => n with { SkyDepth = v });
+            edit.Slider("Depth softness", "##fx-godrays-depthsoft", edit.Next.DepthSoftness, 0.001f, 0.10f, "%.3f", static (n, v) => n with { DepthSoftness = v });
+            edit.Slider("Occlusion range", "##fx-godrays-occrange", edit.Next.OcclusionRange, 0.01f, 1f, "%.2f", static (n, v) => n with { OcclusionRange = v });
+            edit.Slider("Edge sharpness", "##fx-godrays-sharp", edit.Next.BilateralSharpness, 0f, 100f, "%.0f", static (n, v) => n with { BilateralSharpness = v });
+            edit.Checkbox("Auto-fade off-screen##fx-godrays-autofade", edit.Next.AutoFadeOffScreen, static (n, v) => n with { AutoFadeOffScreen = v });
+            edit.Combo("Debug view", "##fx-godrays-debug", "##fx-godrays-dbg-", GodRayDebugNames, (int)edit.Next.DebugView, static (n, v) => n with { DebugView = (GodRayDebugView)v });
 
             var passKind = status.Bypass ? "Bypassed" : status.PreUiActive ? "Pre-UI" : (status.FramesRendered > 0 ? "Present fallback" : "waiting");
             var depthText = status.HasDepth ? (status.DepthFellBack ? "solid depth" : "hair depth") : "no depth";
@@ -2466,7 +953,7 @@ internal sealed class EffectsPanel(Action closeOnEscape)
             ImGui.TreePop();
         }
 
-        if (changed)
-            problem = fx.SetGodRays(next);
+        if (edit.Changed)
+            problem = fx.SetGodRays(edit.Next);
     }
 }

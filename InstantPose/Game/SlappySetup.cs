@@ -49,6 +49,9 @@ internal sealed class SlappySetup(ISlappy slappy, Func<bool> inGPose, Func<long>
     /// <summary>Whether a scene's links are still going on.</summary>
     public bool Restoring => restore != null;
 
+    /// <summary>Whether the last scene's restore ended with something not put back, until another scene loads.</summary>
+    public bool RestoreLost { get; private set; }
+
     // ---- Timing ----
 
     /// <summary>
@@ -79,6 +82,7 @@ internal sealed class SlappySetup(ISlappy slappy, Func<bool> inGPose, Func<long>
     private void Forget()
     {
         shown = false;
+        RestoreLost |= restore != null;
         restore = null;
         aligned = null;
         ours.Clear();
@@ -114,6 +118,7 @@ internal sealed class SlappySetup(ISlappy slappy, Func<bool> inGPose, Func<long>
         if (!done)
             return;
         SceneNote = restore.Note;
+        RestoreLost = SceneNote != null;
         restore = null;
         Tell();
     }
@@ -341,15 +346,19 @@ internal sealed class SlappySetup(ISlappy slappy, Func<bool> inGPose, Func<long>
 
     /// <summary>
     /// Puts a loaded scene's links and settings back over the next ticks, on the actors loaded for its own (<paramref name="live"/>, by the scene's
-    /// ids), each once <paramref name="ready"/>: still there and drawn with an adult body. Nothing without IPC v2.
+    /// ids), each once <paramref name="ready"/>: still there and drawn with an adult body. Why it can't (no IPC v2, or no GPose), or null.
     /// </summary>
-    public void Restore(SceneSlappy scene, IReadOnlyDictionary<Guid, ActorId> live, Func<ActorId, bool> ready)
+    public string? Restore(SceneSlappy scene, IReadOnlyDictionary<Guid, ActorId> live, Func<ActorId, bool> ready)
     {
         SceneNote = null;
-        if (slappy.Availability != SlappyAvailability.Setup || !inGPose())
-            return;
+        RestoreLost = false;
+        if (!inGPose())
+            return "GPose ended";
+        if (slappy.Availability != SlappyAvailability.Setup)
+            return slappy.Availability == SlappyAvailability.NotInstalled ? "it isn't installed or turned on" : "it needs an update";
         restore = new SlappyRestore(slappy, scene, live, ready);
         Tell();
+        return null;
     }
 
     /// <summary>Another scene starts loading: what the last one still had to put back is dropped; the links already on stay.</summary>
@@ -357,6 +366,7 @@ internal sealed class SlappySetup(ISlappy slappy, Func<bool> inGPose, Func<long>
     {
         restore = null;
         SceneNote = null;
+        RestoreLost = false;
         Tell();
     }
 

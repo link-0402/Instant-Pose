@@ -145,13 +145,6 @@ internal sealed class PostFxController(IPostFxHost host)
         return host.Status.Problem;
     }
 
-    public string? ApplyHeightFogPreset(string name)
-    {
-        if (HeightFogPresets.Apply(HeightFog, name) is not { } next)
-            return $"Unknown height fog preset '{name}'.";
-        return SetHeightFog(next);
-    }
-
     public string? SetParticles(ParticleSettings next)
     {
         var clean = next.Sanitize();

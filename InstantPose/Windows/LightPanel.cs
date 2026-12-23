@@ -234,20 +234,8 @@ internal sealed class LightPanel(ITextureProvider textures, Action closeOnEscape
                 presetRenameText = record.Name;
                 ImGui.OpenPopup("rename-light-preset");
             }
-            if (presetRenaming == record.Name && ImGui.BeginPopup("rename-light-preset"))
-            {
-                closeOnEscape();
-                if (ImGui.IsWindowAppearing())
-                    ImGui.SetKeyboardFocusHere();
-                ImGui.SetNextItemWidth(200 * Theme.Current.Metrics.Scale);
-                var done = ImGui.InputTextWithHint("##rename-light-preset-text", record.Name, ref presetRenameText, LightPresetStore.MaxName, ImGuiInputTextFlags.EnterReturnsTrue);
-                if (ImGui.Button("Rename##rename-light-preset-apply") || done)
-                {
-                    problem = store.Rename(record.Name, presetRenameText);
-                    ImGui.CloseCurrentPopup();
-                }
-                ImGui.EndPopup();
-            }
+            if (presetRenaming == record.Name && UiHelpers.RenamePopup("rename-light-preset", record.Name, ref presetRenameText, LightPresetStore.MaxName, closeOnEscape))
+                problem = store.Rename(record.Name, presetRenameText);
             ImGui.SameLine();
             if (Ui.IconButton("delete", FontAwesomeIcon.Trash, "Delete", danger: true))
                 ImGui.OpenPopup("delete-light-preset");

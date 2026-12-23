@@ -87,9 +87,6 @@ internal sealed class StatusSync(IStatusSyncTarget target, SyncIds ids, Func<lon
     /// <summary>The actors holding statuses this sync added.</summary>
     public int Placed => placed.Values.Count(on => on.Applied.Count > 0);
 
-    /// <summary>The owner's list last received for the id, or none.</summary>
-    public IReadOnlyList<ushort> WantedOf(Guid id) => wanted.TryGetValue(id, out var list) ? list : [];
-
     /// <summary>The statuses this sync added and keeps for the id.</summary>
     public IReadOnlyCollection<ushort> AppliedOf(Guid id) => [.. placed.Values.Where(on => on.For == id).SelectMany(on => on.Applied.Keys).Order()];
 

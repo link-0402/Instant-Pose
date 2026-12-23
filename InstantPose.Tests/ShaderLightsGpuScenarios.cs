@@ -49,7 +49,7 @@ internal static unsafe class ShaderLightsGpuScenarios
             HasDepth = true, ReversedZ = true, CaptureGBuffer = true,
             ShaderLightsActive = true,
             ShaderLights = ShaderLightsMath.Build(ShaderLightsSettings.Default with { Enabled = true, DebugView = dbg, Lights = [light] },
-                W, H, 0.1f, 1000f, Vector2.One, Vector2.One, true, true, true, false, (view, proj)),
+                new EffectView(W, H, 0.1f, 1000f, Vector2.One, true, true, false, (view, proj)), Vector2.One, true),
         };
         var lighting = Frame(ShaderLightDebugView.LightingOnly);
         var final = Frame(ShaderLightDebugView.Final);
@@ -214,7 +214,7 @@ internal static unsafe class ShaderLightsGpuScenarios
                 Intensity = 6.0f, Range = 3.2f, CastShadows = false,
             };
             var slSettings = ShaderLightsSettings.Default with { Enabled = true, DebugView = ShaderLightDebugView.LightingOnly, Lights = [lightLeft] };
-            var builtSl = ShaderLightsMath.Build(slSettings, W, H, 0.1f, 1000f, Vector2.One, Vector2.One, true, true, true, false, (view, proj));
+            var builtSl = ShaderLightsMath.Build(slSettings, new EffectView(W, H, 0.1f, 1000f, Vector2.One, true, true, false, (view, proj)), Vector2.One, true);
             var frame1 = new PostFxFrameData
             {
                 Width = W, Height = H, NearPlane = 0.1f, FarPlane = 1000f, DepthScale = Vector2.One,
@@ -241,7 +241,7 @@ internal static unsafe class ShaderLightsGpuScenarios
                 Enabled = true, ShadowStrength = 1.0f, ShadowDistance = 2.0f,
                 DebugView = ShaderLightDebugView.ShadowsOnly, Lights = [shadowLight],
             };
-            var builtSh = ShaderLightsMath.Build(slShadow, W, H, 0.1f, 1000f, Vector2.One, Vector2.One, true, true, true, false, (view, proj));
+            var builtSh = ShaderLightsMath.Build(slShadow, new EffectView(W, H, 0.1f, 1000f, Vector2.One, true, true, false, (view, proj)), Vector2.One, true);
             Assertions.Check(pipeline.Render(context, colorTex, depthTex, frame1 with { ShaderLights = builtSh }, captures),
                 "ShaderLights WARP ShadowsOnly renders cleanly");
             var pxSh = ReadBack(context, colorTex, staging, W, H);
@@ -265,7 +265,7 @@ internal static unsafe class ShaderLightsGpuScenarios
             depthTex = CreateDepthTexture(device, W, H, flatDepth);
 
             var dlSettings = DepthLightingSettings.Default with { Enabled = true, DebugView = DepthLightDebugView.NormalsOnly };
-            var builtDl = DepthLightingMath.Build(dlSettings, W, H, 0.1f, 1000f, Vector2.One, true, true, false, (view, proj));
+            var builtDl = DepthLightingMath.Build(dlSettings, new EffectView(W, H, 0.1f, 1000f, Vector2.One, true, true, false, (view, proj)));
             var frameDl = new PostFxFrameData
             {
                 Width = W, Height = H, NearPlane = 0.1f, FarPlane = 1000f, DepthScale = Vector2.One,
@@ -392,7 +392,7 @@ internal static unsafe class ShaderLightsGpuScenarios
                 Intensity = 12.0f, Range = 8.0f, CastShadows = false,
             };
             var sl = ShaderLightsSettings.Default with { Enabled = true, DebugView = ShaderLightDebugView.LightingOnly, Lights = [light] };
-            var built = ShaderLightsMath.Build(sl, W, H, 0.1f, 1000f, Vector2.One, Vector2.One, true, true, true, false, (view, proj));
+            var built = ShaderLightsMath.Build(sl, new EffectView(W, H, 0.1f, 1000f, Vector2.One, true, true, false, (view, proj)), Vector2.One, true);
             var frame = new PostFxFrameData
             {
                 Width = W, Height = H, NearPlane = 0.1f, FarPlane = 1000f, DepthScale = Vector2.One,

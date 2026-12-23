@@ -1,4 +1,3 @@
-using System.Runtime.InteropServices;
 using InstantPose.Game;
 
 namespace InstantPose.Graphics;
@@ -10,9 +9,8 @@ internal sealed unsafe class BloomFlarePass : IPostFxPass
 {
     private const int MipCount = 6;
 
-    private nint device;
+    private readonly PassObjects gpu = new(BloomFlareShaderSource.Hlsl, "InstantPoseBloomFlare.hlsl");
     private bool disposed;
-    private bool compiled;
     private nint psPrefilter;
     private nint psDownsample;
     private nint psUpsample;
@@ -21,9 +19,7 @@ internal sealed unsafe class BloomFlarePass : IPostFxPass
 
     private uint targetWidth;
     private uint targetHeight;
-    private readonly nint[] mipTex = new nint[MipCount];
-    private readonly nint[] mipRtv = new nint[MipCount];
-    private readonly nint[] mipSrv = new nint[MipCount];
+    private readonly RenderTarget[] mips = new RenderTarget[MipCount];
     private readonly uint[] mipW = new uint[MipCount];
     private readonly uint[] mipH = new uint[MipCount];
 
@@ -77,7 +73,7 @@ internal sealed unsafe class BloomFlarePass : IPostFxPass
         cb.MipTexelSize = new System.Numerics.Vector2(1f / Math.Max(1u, ctx.Width), 1f / Math.Max(1u, ctx.Height));
         D3D11Interop.ContextUpdateSubresource(context, cbuffer, 0, 0, (nint)(&cb), 0, 0);
         var vp0 = new D3D11Interop.D3D11Viewport { Width = mipW[0], Height = mipH[0], MaxDepth = 1f };
-        var rt = mipRtv[0];
+        var rt = mips[0].Rtv;
         D3D11Interop.ContextRSSetViewports(context, 1, &vp0);
         D3D11Interop.ContextOMSetRenderTargets(context, 1, &rt, 0);
         srvs[0] = ctx.InputSrv;
@@ -97,8 +93,8 @@ internal sealed unsafe class BloomFlarePass : IPostFxPass
             cb.MipTexelSize = new System.Numerics.Vector2(1f / mipW[k - 1], 1f / mipH[k - 1]);
             D3D11Interop.ContextUpdateSubresource(context, cbuffer, 0, 0, (nint)(&cb), 0, 0);
             var vp = new D3D11Interop.D3D11Viewport { Width = mipW[k], Height = mipH[k], MaxDepth = 1f };
-            rt = mipRtv[k];
-            srvs[0] = mipSrv[k - 1];
+            rt = mips[k].Rtv;
+            srvs[0] = mips[k - 1].Srv;
             D3D11Interop.ContextRSSetViewports(context, 1, &vp);
             D3D11Interop.ContextOMSetRenderTargets(context, 1, &rt, 0);
             D3D11Interop.ContextPSSetShaderResources(context, 0, 4, srvs);
@@ -116,8 +112,8 @@ internal sealed unsafe class BloomFlarePass : IPostFxPass
             cb.MipTexelSize = new System.Numerics.Vector2(1f / mipW[k], 1f / mipH[k]);
             D3D11Interop.ContextUpdateSubresource(context, cbuffer, 0, 0, (nint)(&cb), 0, 0);
             var vp = new D3D11Interop.D3D11Viewport { Width = mipW[k - 1], Height = mipH[k - 1], MaxDepth = 1f };
-            rt = mipRtv[k - 1];
-            srvs[0] = mipSrv[k];
+            rt = mips[k - 1].Rtv;
+            srvs[0] = mips[k].Srv;
             D3D11Interop.ContextRSSetViewports(context, 1, &vp);
             D3D11Interop.ContextOMSetRenderTargets(context, 1, &rt, 0);
             D3D11Interop.ContextPSSetShaderResources(context, 0, 4, srvs);
@@ -135,8 +131,8 @@ internal sealed unsafe class BloomFlarePass : IPostFxPass
         rt = ctx.OutputRtv;
         srvs[0] = ctx.InputSrv;
         srvs[1] = ctx.DepthSrv;
-        srvs[2] = mipSrv[0];
-        srvs[3] = mipSrv[Math.Min(1, MipCount - 1)];
+        srvs[2] = mips[0].Srv;
+        srvs[3] = mips[Math.Min(1, MipCount - 1)].Srv;
         D3D11Interop.ContextRSSetViewports(context, 1, &fullVp);
         D3D11Interop.ContextOMSetRenderTargets(context, 1, &rt, 0);
         D3D11Interop.ContextPSSetShaderResources(context, 0, 4, srvs);
@@ -151,9 +147,7 @@ internal sealed unsafe class BloomFlarePass : IPostFxPass
     {
         for (var i = 0; i < MipCount; i++)
         {
-            D3D11Interop.SafeRelease(ref mipSrv[i]);
-            D3D11Interop.SafeRelease(ref mipRtv[i]);
-            D3D11Interop.SafeRelease(ref mipTex[i]);
+            mips[i].Release();
             mipW[i] = 0;
             mipH[i] = 0;
         }
@@ -167,55 +161,26 @@ internal sealed unsafe class BloomFlarePass : IPostFxPass
             return;
         disposed = true;
         ReleaseTargets();
-        D3D11Interop.SafeRelease(ref psPrefilter);
-        D3D11Interop.SafeRelease(ref psDownsample);
-        D3D11Interop.SafeRelease(ref psUpsample);
-        D3D11Interop.SafeRelease(ref psCombine);
-        D3D11Interop.SafeRelease(ref cbuffer);
-        D3D11Interop.SafeRelease(ref device);
-        compiled = false;
+        gpu.Dispose();
     }
 
     private bool EnsureCompiled(in PostFxExecContext ctx)
     {
-        if (compiled)
-            return true;
-        if (device == 0)
+        if (gpu.Start(ctx.Device))
         {
-            D3D11Interop.AddRef(ctx.Device);
-            device = ctx.Device;
+            psPrefilter = gpu.PixelShader("PS_BloomPrefilter");
+            psDownsample = gpu.PixelShader("PS_BloomDownsample");
+            psUpsample = gpu.PixelShader("PS_BloomUpsample");
+            psCombine = gpu.PixelShader("PS_BloomCombine");
+            cbuffer = gpu.ConstantBuffer<BloomFlareFrameParams>("BloomFlare cb");
+            Problem = gpu.Finish();
         }
-
-        Problem = null;
-        if (!ctx.CompilePixelShader(BloomFlareShaderSource.Hlsl, "InstantPoseBloomFlare.hlsl", "PS_BloomPrefilter", out psPrefilter, out var err) ||
-            !ctx.CompilePixelShader(BloomFlareShaderSource.Hlsl, "InstantPoseBloomFlare.hlsl", "PS_BloomDownsample", out psDownsample, out err) ||
-            !ctx.CompilePixelShader(BloomFlareShaderSource.Hlsl, "InstantPoseBloomFlare.hlsl", "PS_BloomUpsample", out psUpsample, out err) ||
-            !ctx.CompilePixelShader(BloomFlareShaderSource.Hlsl, "InstantPoseBloomFlare.hlsl", "PS_BloomCombine", out psCombine, out err))
-        {
-            Problem = err;
-            return false;
-        }
-
-        var cbDesc = new D3D11Interop.D3D11BufferDesc
-        {
-            ByteWidth = (uint)Marshal.SizeOf<BloomFlareFrameParams>(),
-            Usage = D3D11Interop.D3D11UsageDefault,
-            BindFlags = D3D11Interop.D3D11BindConstantBuffer,
-        };
-        var hr = D3D11Interop.DeviceCreateBuffer(device, cbDesc, null, out cbuffer);
-        if (hr < 0)
-        {
-            Problem = $"CreateBuffer (BloomFlare cb) failed: 0x{hr:X8}";
-            return false;
-        }
-
-        compiled = true;
-        return true;
+        return gpu.Ready;
     }
 
     private bool EnsureTargets(uint width, uint height)
     {
-        if (targetWidth == width && targetHeight == height && mipSrv[0] != 0)
+        if (targetWidth == width && targetHeight == height && mips[0].Srv != 0)
             return true;
 
         ReleaseTargets();
@@ -225,9 +190,10 @@ internal sealed unsafe class BloomFlarePass : IPostFxPass
         {
             mipW[i] = w;
             mipH[i] = h;
-            if (!CreateHdrTarget(w, h, out mipTex[i], out mipRtv[i], out mipSrv[i]))
+            if (mips[i].Create(gpu.Device, w, h, D3D11Interop.DxgiFormatR16G16B16A16Float, "Bloom mip") is { } problem)
             {
                 ReleaseTargets();
+                Problem = problem;
                 return false;
             }
             w = Math.Max(1u, w / 2u);
@@ -236,58 +202,6 @@ internal sealed unsafe class BloomFlarePass : IPostFxPass
 
         targetWidth = width;
         targetHeight = height;
-        return true;
-    }
-
-    private bool CreateHdrTarget(uint width, uint height, out nint tex, out nint rtv, out nint srv)
-    {
-        tex = 0;
-        rtv = 0;
-        srv = 0;
-        var desc = new D3D11Interop.D3D11Texture2DDesc
-        {
-            Width = width,
-            Height = height,
-            MipLevels = 1,
-            ArraySize = 1,
-            Format = D3D11Interop.DxgiFormatR16G16B16A16Float,
-            SampleDesc = new D3D11Interop.DxgiSampleDesc { Count = 1, Quality = 0 },
-            Usage = D3D11Interop.D3D11UsageDefault,
-            BindFlags = D3D11Interop.D3D11BindRenderTarget | D3D11Interop.D3D11BindShaderResource,
-        };
-        var hr = D3D11Interop.DeviceCreateTexture2D(device, desc, null, out tex);
-        if (hr < 0)
-        {
-            Problem = $"CreateTexture2D (Bloom mip) failed: 0x{hr:X8}";
-            return false;
-        }
-
-        var rtvDesc = new D3D11Interop.D3D11RenderTargetViewDesc
-        {
-            Format = D3D11Interop.DxgiFormatR16G16B16A16Float,
-            ViewDimension = D3D11Interop.D3D11RtvDimensionTexture2D,
-        };
-        hr = D3D11Interop.DeviceCreateRenderTargetView(device, tex, &rtvDesc, out rtv);
-        if (hr < 0)
-        {
-            Problem = $"CreateRenderTargetView (Bloom mip) failed: 0x{hr:X8}";
-            return false;
-        }
-
-        var srvDesc = new D3D11Interop.D3D11ShaderResourceViewDesc
-        {
-            Format = D3D11Interop.DxgiFormatR16G16B16A16Float,
-            ViewDimension = D3D11Interop.D3D11SrvDimensionTexture2D,
-            MostDetailedMip = 0,
-            MipLevels = 1,
-        };
-        hr = D3D11Interop.DeviceCreateShaderResourceView(device, tex, &srvDesc, out srv);
-        if (hr < 0)
-        {
-            Problem = $"CreateShaderResourceView (Bloom mip) failed: 0x{hr:X8}";
-            return false;
-        }
-
         return true;
     }
 }

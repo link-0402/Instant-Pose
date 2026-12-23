@@ -128,22 +128,23 @@ ParticleVSOut VS_Particle(uint vertexId : SV_VertexID, uint instanceId : SV_Inst
     float2 c = corners[vertexId % 6u];
     float sizeMul = lerp(0.65, 1.45, h1.y);
     float halfS = Shape0.x * sizeMul;
-    float2 qScale = float2(halfS, halfS);
+    float2 offset = c * halfS;
 
     if (Flags0.x == STYLE_RAIN)
     {
-        qScale = float2(halfS * 0.22, halfS * 4.2);
+        offset = c * float2(halfS * 0.22, halfS * 4.2);
     }
     else if (Flags0.x == STYLE_PETALS)
     {
+        // Only where the corner lands turns, not its place in the picture (QuadUv), so the picture turns with the quad.
         float spin = t * 1.8 + h1.x * 6.283;
         float ca = cos(spin), sa = sin(spin);
-        c = float2(c.x * ca - c.y * sa, c.x * sa + c.y * ca);
-        qScale = float2(halfS * 1.15, halfS * 0.72);
+        float2 p = c * float2(halfS * 1.15, halfS * 0.72);
+        offset = float2(p.x * ca - p.y * sa, p.x * sa + p.y * ca);
     }
 
-    float px = vx + c.x * qScale.x;
-    float py = vy + c.y * qScale.y;
+    float px = vx + offset.x;
+    float py = vy + offset.y;
 
     o.Pos = float4(px * CamRightProjX.w, py * CamUpProjY.w, 0.5 * vz, vz);
     o.QuadUv = c * 0.5 + 0.5;

@@ -216,8 +216,6 @@ internal static class PoseMap
     /// <summary>A Viera's ear pairs (j_zera to j_zerd); each ear type's pair sits in the same spots on the picture.</summary>
     private static readonly ImmutableArray<char> VieraEarTypes = ['a', 'b', 'c', 'd'];
 
-    public static readonly ImmutableArray<PoseSection> FaceSections = [HumanHead, MiqoteHead, HrothgarHead, VieraHead];
-
     public static readonly ImmutableArray<PoseSection> Sections = [Body, Armor, Hands, Toes, Groin, Tail];
 
     // A body skeleton's file, such as chara/human/c0801/skeleton/base/b0001/skl_c0801b0001.sklb: its race is in its own name.

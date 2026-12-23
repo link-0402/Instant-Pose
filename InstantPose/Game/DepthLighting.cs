@@ -318,59 +318,38 @@ internal static class DepthLightingMath
     /// <summary>The rim pass's constants.</summary>
     public static DepthLightingFrameParams Build(
         DepthLightingSettings settings,
-        uint width,
-        uint height,
-        float nearPlane,
-        float farPlane,
-        Vector2 depthScale,
-        bool hasDepth,
-        bool reversedZ,
-        bool isOrtho,
-        (Matrix4x4 View, Matrix4x4 Projection)? camera,
+        in EffectView view,
         FogLightInput? brightestLight = null)
     {
         var s = settings.Sanitize();
-        var w = Math.Max(1u, width);
-        var h = Math.Max(1u, height);
-        var (safeNear, safeFar, dScale) = SafePlanes(nearPlane, farPlane, depthScale);
-        var (projM11, _, invProjX, invProjY) = Projection(camera, w, h);
-
-        static Vector3 SrgbToLin(Vector3 c) => new(
-            MathF.Pow(Math.Clamp(c.X, 0f, 1f), 2.2f),
-            MathF.Pow(Math.Clamp(c.Y, 0f, 1f), 2.2f),
-            MathF.Pow(Math.Clamp(c.Z, 0f, 1f), 2.2f));
-
         var rimDirView = AngleToViewDirection(s.RimAngleDegrees, s.RimElevationDegrees);
-        var rimColorLin = SrgbToLin(s.RimColor);
-        if (s.RimLinkBrightestLight && brightestLight is { } bl && camera is { View: var v })
+        var rimColorLin = EffectView.SrgbToLin(s.RimColor);
+        if (s.RimLinkBrightestLight && brightestLight is { } bl && view.Camera is { View: var v })
         {
-            var camPos = GameCameraPos(v);
-            var worldDir = bl.Position - camPos;
+            var worldDir = bl.Position - view.CamPos;
             var viewDir = Vector3.TransformNormal(worldDir, v);
             var len = viewDir.Length();
             if (float.IsFinite(len) && len > 1e-4f)
                 rimDirView = viewDir / len;
-            rimColorLin = SrgbToLin(bl.Color) * 0.7f + rimColorLin * 0.3f;
+            rimColorLin = EffectView.SrgbToLin(bl.Color) * 0.7f + rimColorLin * 0.3f;
         }
 
         var flags = DepthLightFlags.None;
-        if (reversedZ) flags |= DepthLightFlags.ReversedZ;
-        if (hasDepth) flags |= DepthLightFlags.HasDepth;
-        if (isOrtho) flags |= DepthLightFlags.IsOrtho;
+        if (view.ReversedZ) flags |= DepthLightFlags.ReversedZ;
+        if (view.HasDepth) flags |= DepthLightFlags.HasDepth;
+        if (view.IsOrtho) flags |= DepthLightFlags.IsOrtho;
         if (s.RimEnabled && s.RimIntensity > 0f) flags |= DepthLightFlags.RimEnabled;
-
-        var (camRight, camUp, camForward) = CameraBasis(camera);
 
         return new DepthLightingFrameParams
         {
-            ScreenSize = new Vector2(w, h),
-            InvScreenSize = new Vector2(1f / w, 1f / h),
-            DepthScale = dScale,
-            InvProjX = invProjX,
-            InvProjY = invProjY,
-            NearPlane = safeNear,
-            FarPlane = safeFar,
-            ProjM11 = projM11,
+            ScreenSize = view.Size,
+            InvScreenSize = view.InvSize,
+            DepthScale = view.DepthScale,
+            InvProjX = view.InvProjX,
+            InvProjY = view.InvProjY,
+            NearPlane = view.Near,
+            FarPlane = view.Far,
+            ProjM11 = view.ProjM11,
             NormalSharpness = 18.0f,
             RimIntensity = s.Enabled && s.RimEnabled ? s.RimIntensity : 0f,
             RimPower = s.RimPower,
@@ -381,56 +360,43 @@ internal static class DepthLightingMath
             RimDirView = rimDirView,
             Flags = (uint)flags,
             DebugView = (uint)s.DebugView,
-            CamRight = camRight,
+            CamRight = view.CamRight,
             GBufScaleX = 1f,
-            CamUp = camUp,
+            CamUp = view.CamUp,
             GBufScaleY = 1f,
-            CamForward = camForward,
+            CamForward = view.CamForward,
         };
     }
 
     /// <summary>The AO pass's constants; the pass adds the target sizes, the G-Buffer scales and the temporal state.</summary>
     public static AoFrameParams BuildAo(
         DepthLightingSettings settings,
-        uint width,
-        uint height,
-        float nearPlane,
-        float farPlane,
-        Vector2 depthScale,
-        bool hasDepth,
-        bool reversedZ,
-        bool isOrtho,
-        (Matrix4x4 View, Matrix4x4 Projection)? camera)
+        in EffectView view)
     {
         var s = settings.Sanitize();
-        var w = Math.Max(1u, width);
-        var h = Math.Max(1u, height);
-        var (safeNear, safeFar, dScale) = SafePlanes(nearPlane, farPlane, depthScale);
-        var (projM11, projM22, invProjX, invProjY) = Projection(camera, w, h);
         var (slices, steps, halfRes) = AoQualityShape(s.AoQuality);
 
         var flags = AoFlags.None;
-        if (reversedZ) flags |= AoFlags.ReversedZ;
-        if (hasDepth) flags |= AoFlags.HasDepth;
-        if (isOrtho) flags |= AoFlags.IsOrtho;
+        if (view.ReversedZ) flags |= AoFlags.ReversedZ;
+        if (view.HasDepth) flags |= AoFlags.HasDepth;
+        if (view.IsOrtho) flags |= AoFlags.IsOrtho;
         if (halfRes) flags |= AoFlags.HalfRes;
 
-        var (camRight, camUp, camForward) = CameraBasis(camera);
         var on = s.Enabled && (s.AoEnabled || DepthLightingSettings.IsAoView(s.DebugView));
 
         return new AoFrameParams
         {
-            OutSize = new Vector2(w, h),
-            InvOutSize = new Vector2(1f / w, 1f / h),
-            AoSize = new Vector2(w, h),
-            InvAoSize = new Vector2(1f / w, 1f / h),
-            DepthScale = dScale,
-            InvProjX = invProjX,
-            InvProjY = invProjY,
-            NearPlane = safeNear,
-            FarPlane = safeFar,
-            ProjM11 = projM11,
-            ProjM22 = projM22,
+            OutSize = view.Size,
+            InvOutSize = view.InvSize,
+            AoSize = view.Size,
+            InvAoSize = view.InvSize,
+            DepthScale = view.DepthScale,
+            InvProjX = view.InvProjX,
+            InvProjY = view.InvProjY,
+            NearPlane = view.Near,
+            FarPlane = view.Far,
+            ProjM11 = view.ProjM11,
+            ProjM22 = view.ProjM22,
             Strength = on ? s.AoStrength : 0f,
             RadiusMeters = s.AoRadiusMeters,
             ThicknessMeters = s.AoThicknessMeters,
@@ -443,11 +409,11 @@ internal static class DepthLightingMath
             Steps = steps,
             Flags = (uint)flags,
             DebugView = (uint)s.DebugView,
-            CamRight = camRight,
+            CamRight = view.CamRight,
             GBufScaleX = 1f,
-            CamUp = camUp,
+            CamUp = view.CamUp,
             GBufScaleY = 1f,
-            CamForward = camForward,
+            CamForward = view.CamForward,
             HairGBufScaleX = 1f,
             NoiseIndex = 0f,
             TemporalBlend = 1f,
@@ -455,51 +421,4 @@ internal static class DepthLightingMath
             HairGBufScaleY = 1f,
         };
     }
-
-    private static (float Near, float Far, Vector2 DepthScale) SafePlanes(float nearPlane, float farPlane, Vector2 depthScale)
-    {
-        var safeNear = float.IsFinite(nearPlane) && nearPlane > 1e-4f ? nearPlane : 0.1f;
-        var safeFar = float.IsFinite(farPlane) && farPlane > safeNear ? farPlane : 1000f;
-        var dScale = new Vector2(
-            float.IsFinite(depthScale.X) && depthScale.X > 0.01f ? Math.Clamp(depthScale.X, 0.05f, 1f) : 1f,
-            float.IsFinite(depthScale.Y) && depthScale.Y > 0.01f ? Math.Clamp(depthScale.Y, 0.05f, 1f) : 1f);
-        return (safeNear, safeFar, dScale);
-    }
-
-    private static (float M11, float M22, float InvProjX, float InvProjY) Projection((Matrix4x4 View, Matrix4x4 Projection)? camera, uint w, uint h)
-    {
-        var m11 = 1.732f;
-        var m22 = m11 * ((float)w / h);
-        if (camera is { Projection: var proj })
-        {
-            if (float.IsFinite(proj.M11) && MathF.Abs(proj.M11) > 1e-4f)
-                m11 = proj.M11;
-            if (float.IsFinite(proj.M22) && MathF.Abs(proj.M22) > 1e-4f)
-                m22 = proj.M22;
-        }
-        return (m11, m22, 1f / m11, 1f / m22);
-    }
-
-    private static (Vector3 Right, Vector3 Up, Vector3 Forward) CameraBasis((Matrix4x4 View, Matrix4x4 Projection)? camera)
-    {
-        var camRight = Vector3.UnitX;
-        var camUp = Vector3.UnitY;
-        var camForward = -Vector3.UnitZ;
-        if (camera is { View: var cv } && Matrix4x4.Invert(cv, out var invCam))
-        {
-            camRight = SafeNorm(new Vector3(invCam.M11, invCam.M12, invCam.M13), Vector3.UnitX);
-            camUp = SafeNorm(new Vector3(invCam.M21, invCam.M22, invCam.M23), Vector3.UnitY);
-            camForward = SafeNorm(new Vector3(-invCam.M31, -invCam.M32, -invCam.M33), -Vector3.UnitZ);
-        }
-        return (camRight, camUp, camForward);
-    }
-
-    private static Vector3 SafeNorm(Vector3 v, Vector3 fallback)
-    {
-        var len = v.Length();
-        return float.IsFinite(len) && len > 1e-5f ? v / len : fallback;
-    }
-
-    private static Vector3 GameCameraPos(Matrix4x4 view) =>
-        Matrix4x4.Invert(view, out var inv) ? inv.Translation : Vector3.Zero;
 }

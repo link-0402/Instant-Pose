@@ -41,7 +41,7 @@ internal static class BodyRegions
         ("iv_asi_", "Foot", true),
         ("j_oya_", "Hand", true), ("j_hito_", "Hand", true), ("j_naka_", "Hand", true), ("j_kusu_", "Hand", true), ("j_ko_", "Hand", true),
         ("iv_oya_", "Hand", true), ("iv_hito_", "Hand", true), ("iv_naka_", "Hand", true), ("iv_kusu_", "Hand", true), ("iv_ko_", "Hand", true),
-        ("j_sippo", "Tail", false),
+        ("j_sippo", "Tail", false), ("n_sippo", "Tail", false),
     ];
 
     /// <summary>

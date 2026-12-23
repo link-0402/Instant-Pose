@@ -27,7 +27,6 @@ internal static class WorldLockScenarios
         Scenarios.Run(TimeSetUnlocked);
         Scenarios.Run(WeatherLockRelease);
         Scenarios.Run(ReleasePlanFirst);
-        Scenarios.Run(IndividualRoute);
         Scenarios.Run(Refusals);
         Scenarios.Run(RestoreEndsLocks);
         Scenarios.Run(ReleaseWritesZoneWeather);
@@ -89,14 +88,13 @@ internal static class WorldLockScenarios
     // 8 is in the sheet but not in the zone's list (the in-game black screen of 2026-12-04).
     private static readonly HashSet<byte> Sheet = [2, 3, 4, 7, 8, 50];
 
-    /// <summary>A game with a running clock, the override pair, a weather and the weather manager's pick; every write in order.</summary>
+    /// <summary>A game with a running clock, the override pair and a weather; every write in order.</summary>
     private sealed class FakeGame : IWorldGame
     {
         public readonly List<string> Log;
         public long? Clock = WorldLockScenarios.Clock;
         public WorldTime? Time = new(0, false);
         public WorldWeather? Weather = new(2, 0.5f);
-        public WorldWeatherPick? Pick = new(0, 0, 0);
 
         public FakeGame(List<string> log) => Log = log;
 
@@ -143,14 +141,6 @@ internal static class WorldLockScenarios
 
         public void QueueFestivals(WorldFestival[] slots) => Log.Add("festivals queued");
 
-        public WorldWeatherPick? ReadWeatherPick() => Pick;
-
-        public void WriteWeatherPick(WorldWeatherPick pick)
-        {
-            Log.Add($"pick {pick.WeatherOverride} {pick.IndividualWeatherId} {pick.IndividualFlag}");
-            Pick = pick;
-        }
-
         public EnvLayout? ReadSections() => default(EnvLayout);
 
         public void WriteSections(in EnvLayout values, WorldParts sections) => Log.Add($"sections {sections}");
@@ -166,10 +156,10 @@ internal static class WorldLockScenarios
         public WorldPlan Plan = WorldPlan.None;
         public bool GPosing = true;
 
-        public Fixture(WeatherRoute? route = null)
+        public Fixture()
         {
             Game = new FakeGame(Log);
-            Baseline = new WorldBaseline(Game, () => Apply(WorldPlan.None), () => GPosing, null, route);
+            Baseline = new WorldBaseline(Game, () => Apply(WorldPlan.None), () => GPosing);
             Locks = new WorldLocks(Game, Baseline, () => Plan, Apply, () => GPosing, Sheet.Contains);
         }
 
@@ -179,7 +169,7 @@ internal static class WorldLockScenarios
             Plan = next;
         }
 
-        /// <summary>The game's writes only (time and pick), without the plan's.</summary>
+        /// <summary>The game's writes only, without the plan's.</summary>
         public string[] Writes => [.. Log.Where(line => !line.StartsWith("plan ", StringComparison.Ordinal))];
     }
 
@@ -282,7 +272,6 @@ internal static class WorldLockScenarios
             "time lock: the override written with its flag, once; the pair as found kept");
         f.Game.Clock += 500;
         Assertions.Check(f.Locks.LockTime() == null && f.Writes.Length == 1 && f.Locks.HeldTime == Clock, "time lock: locked already, nothing written again");
-        Assertions.Check(!f.Plan.NeedsTime, "time lock: the time hook stays off (TimeByHook)");
     }
 
     static void TimeReleaseGivesFound()
@@ -343,7 +332,7 @@ internal static class WorldLockScenarios
         f.Plan = f.Plan with { WaterFrozen = true };
         Assertions.Check(f.Locks.LockWeather() == null && f.Plan.Weather == 2 && f.Locks.WeatherLocked && f.Locks.HeldWeather == 2 && f.Plan.NeedsUpdate,
             "weather: locked at the weather shown, held in the plan, the update hook needed");
-        Assertions.Check(f.Baseline.Weather == new WorldWeather(2, 0.5f) && f.Baseline.WeatherPick == null, "weather: the weather shown kept for the report, no pick on this route");
+        Assertions.Check(f.Baseline.Weather == new WorldWeather(2, 0.5f), "weather: the weather shown kept for the report");
         Assertions.Check(f.Locks.SetWeather(7) == null && f.Plan.Weather == 7 && f.Baseline.Weather == new WorldWeather(2, 0.5f), "weather: a pick holds it, the found weather kept");
         f.Locks.LockTime();
         var result = f.Locks.ReleaseWeather("test");
@@ -365,29 +354,6 @@ internal static class WorldLockScenarios
         f.Log.Clear();
         f.Locks.ReleaseWeather("test");
         Assertions.Check(f.Log.SequenceEqual(["plan weather=none time=none", "weather 3"]), "order: the weather out of the plan, then the zone's written back");
-    }
-
-    static void IndividualRoute()
-    {
-        var f = new Fixture(WeatherRoute.IndividualWeather);
-        f.Game.Pick = new WorldWeatherPick(4, 9, 0);
-        Assertions.Check(f.Locks.SetWeather(50) == null && f.Baseline.WeatherPick == new WorldWeatherPick(4, 9, 0), "individual: the weather manager's pick kept as found");
-        // The detour hands the manager the held weather each frame.
-        f.Game.Pick = new WorldWeatherPick(50, 50, 1);
-        var result = f.Locks.ReleaseWeather("test");
-        Assertions.Check(f.Writes.SequenceEqual(["pick 4 9 0"]) && f.Game.Pick == new WorldWeatherPick(4, 9, 0), "individual: the pick written back exactly");
-        Assertions.Check(result == new WorldRestore(WorldParts.Weather, WorldParts.None, WorldParts.None) && f.Baseline.WeatherPick == null, "individual: written, not let go");
-
-        var g = new Fixture(WeatherRoute.IndividualWeather);
-        g.Game.Pick = null;
-        Assertions.Check(g.Locks.SetWeather(50) != null && !g.Locks.WeatherLocked && g.Plan.Weather == null, "individual: no pick to keep, no lock");
-
-        var h = new Fixture(WeatherRoute.IndividualWeather);
-        h.Game.Pick = new WorldWeatherPick(1, 2, 0);
-        h.Locks.LockWeather();
-        h.Game.Pick = new WorldWeatherPick(2, 2, 1);
-        h.Baseline.Restore(WorldExit.ZoneChanged, "zone");
-        Assertions.Check(h.Game.Pick == new WorldWeatherPick(1, 2, 0) && h.Plan.Weather == null, "individual: a zone change puts the pick back too");
     }
 
     static void Refusals()

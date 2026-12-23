@@ -143,8 +143,6 @@ internal static class EditScenarios
         Assertions.Check(PhysicsSite.Classify(nopsAt, originalBefore) == PhysicsSiteBytes.Unknown, "half frozen is unknown");
         Assertions.Check(PhysicsSite.Classify([0x0F, 0x11, 0x48, 0x18], originalBefore) == PhysicsSiteBytes.Unknown, "changed code is unknown");
         Assertions.Check(PhysicsSite.Classify([0x90, 0x90], nopsBefore) == PhysicsSiteBytes.Unknown, "a short read is unknown");
-        Assertions.Check(PhysicsSite.CanFreeze(PhysicsSiteBytes.Original) && !PhysicsSite.CanFreeze(PhysicsSiteBytes.Frozen)
-            && !PhysicsSite.CanFreeze(PhysicsSiteBytes.Unknown), "patch only the game's bytes; another plugin's NOPs are left alone");
         Assertions.Check(PhysicsSite.CanRevert(PhysicsSiteBytes.Ours), "our NOPs still there: restore");
         Assertions.Check(!PhysicsSite.CanRevert(PhysicsSiteBytes.Frozen), "someone else's NOPs: don't restore");
         Assertions.Check(!PhysicsSite.CanRevert(PhysicsSiteBytes.Original) && !PhysicsSite.CanRevert(PhysicsSiteBytes.Unknown),

@@ -54,21 +54,7 @@ internal sealed partial class PosingOverlay
         var operation = target.Turns ? ImGuizmoOperation.Translate | ImGuizmoOperation.Rotate : ImGuizmoOperation.Translate;
         var snap = GizmoSnap.Values(target.Turns ? GizmoOperation.Universal : GizmoOperation.Translate, keys.Ctrl, keys.Shift, editor.AllowHoldSnap);
 
-        ImGuizmo.SetID(PlaceGizmoId);
-        ImGuizmo.BeginFrame();
-        ImGuizmo.SetDrawlist();
-        ImGuizmo.SetRect(viewport.Pos.X, viewport.Pos.Y, viewport.Size.X, viewport.Size.Y);
-        ImGuizmo.SetOrthographic(PoseGizmo.IsOrtho(projection));
-        ImGuizmo.AllowAxisFlip(editor.AllowAxisFlip);
-        ImGuizmo.Enable(free);
-        var moved = snap is { } steps
-            ? ImGuizmo.Manipulate(ref view, ref projection, operation, ImGuizmoMode.World, ref matrix, ref steps.X)
-            : ImGuizmo.Manipulate(ref view, ref projection, operation, ImGuizmoMode.World, ref matrix);
-        var dragging = ImGuizmo.IsUsing();
-        var over = ImGuizmo.IsOver();
-        ImGuizmo.Enable(true);
-        ImGuizmo.AllowAxisFlip(true);
-        ImGuizmo.SetID(NoGizmoId);
+        var moved = Manipulate(PlaceGizmoId, viewport, ref view, ref projection, operation, ImGuizmoMode.World, free, snap, ref matrix, out var dragging, out var over);
 
         // The game must not turn its camera with the drag.
         if (dragging || over)
@@ -121,5 +107,30 @@ internal sealed partial class PosingOverlay
         ended.End?.Invoke();
         if (abandon)
             Abandon(PlaceGizmoId);
+    }
+
+    /// <summary>
+    /// One ImGuizmo with its own id over the whole view, greyed and still unless <paramref name="free"/>, ImGuizmo's state put back after it.
+    /// True when it moved <paramref name="matrix"/>.
+    /// </summary>
+    private bool Manipulate(int id, ImGuiViewportPtr viewport, ref Matrix4x4 view, ref Matrix4x4 projection, ImGuizmoOperation operation, ImGuizmoMode mode,
+        bool free, Vector3? snap, ref Matrix4x4 matrix, out bool dragging, out bool over)
+    {
+        ImGuizmo.SetID(id);
+        ImGuizmo.BeginFrame();
+        ImGuizmo.SetDrawlist();
+        ImGuizmo.SetRect(viewport.Pos.X, viewport.Pos.Y, viewport.Size.X, viewport.Size.Y);
+        ImGuizmo.SetOrthographic(PoseGizmo.IsOrtho(projection));
+        ImGuizmo.AllowAxisFlip(editor.AllowAxisFlip);
+        ImGuizmo.Enable(free);
+        var moved = snap is { } steps
+            ? ImGuizmo.Manipulate(ref view, ref projection, operation, mode, ref matrix, ref steps.X)
+            : ImGuizmo.Manipulate(ref view, ref projection, operation, mode, ref matrix);
+        dragging = ImGuizmo.IsUsing();
+        over = ImGuizmo.IsOver();
+        ImGuizmo.Enable(true);
+        ImGuizmo.AllowAxisFlip(true);
+        ImGuizmo.SetID(NoGizmoId);
+        return moved;
     }
 }
