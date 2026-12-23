@@ -330,9 +330,12 @@ internal sealed partial class PosingOverlay : Window
         // The game must not turn its camera with the drag.
         if (dragging || over)
             ImGui.SetNextFrameWantCaptureMouse(true);
-        // Taken again while the last drag's elbow or knee is still on its way: that drag ends first.
+        // Taken again while the last drag's elbow or knee is still on its way: that drag ends first, and the new one begins when the pose it left is
+        // drawn. Begun now, it would take the rest of that way for how the game draws the limb.
         if (dragging && editor.Settling)
             editor.GizmoEnd();
+        if (dragging && editor.Drag == null && !editor.Session.Gestures.Shown)
+            return;
         // Alt switches the Hand contact box for the drag while it is held; the release keeps the last frame's.
         if (dragging && free && (editor.Drag == null || editor.Drag == DragSource.Mouse))
             editor.ContactHeld = keys.Alt;

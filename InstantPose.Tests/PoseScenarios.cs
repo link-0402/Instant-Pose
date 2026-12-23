@@ -305,6 +305,12 @@ internal static class PoseScenarios
         gestures.Begin(Key, GestureMode.Start);
         Assertions.Check(FirstDifference(gestures.Active!.Start, target) < 0, "a gesture begun in the frame another ended in starts from its last update");
         gestures.Cancel();
+        // What is drawn is still the update before: held against that start it looks as if the game drew the bones elsewhere.
+        Assertions.Check(!gestures.Shown && FirstDifference(captures.Latest(Key)!.Final, target) >= 0, "that frame doesn't show it yet");
+        Frame(captures, store, partial, basePose);
+        Assertions.Check(gestures.Shown && gestures.Begin(Key, GestureMode.Start) && FirstDifference(gestures.Active!.Start, captures.Latest(Key)!.Final) < 0 &&
+            FirstDifference(gestures.Active!.Start, target) < 0, "the next one does, and a gesture begun then starts from the pose drawn");
+        gestures.Cancel();
         Assertions.Check(history.UndoCount(Key.ObjectIndex) == 1 && gestures.Undo(Key.ObjectIndex) && EditStore.SameActor(before, store.Snapshot, Key.ObjectIndex),
             "a gesture over several frames is one step, undone exactly");
     }

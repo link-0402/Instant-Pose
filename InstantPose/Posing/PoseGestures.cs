@@ -144,6 +144,12 @@ internal sealed class PoseGestures(EditStore store, PoseHistory history, PoseCap
     // frame another ended in with an update.
     private long restoredFrame = -1;
 
+    /// <summary>
+    /// Whether the writer's latest frame shows the edits as they are now. Not in the frame they changed in outside an update, or a gesture ended in with
+    /// one: what is drawn then is still the pose from before, and can't be held against the start of a gesture that begins.
+    /// </summary>
+    public bool Shown => restoredFrame != captures.Frame;
+
     /// <summary>The single-partial gesture under way, or null (a group gesture is <see cref="Group"/>).</summary>
     public PoseGesture? Active { get; private set; }
 

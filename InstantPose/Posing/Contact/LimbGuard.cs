@@ -50,15 +50,15 @@ internal sealed class LimbGuard
     /// <summary>
     /// <paramref name="solved"/>, the drag's solve from its start (never written to), with every limb brought out of the bodies as far as a swing
     /// can; itself when none sinks in deeper than where the drag began. A swing goes on from the one last shown (<see cref="Keep"/>).
-    /// <paramref name="left"/>: the pose is one that is left behind, so a limb comes out whatever way that takes (<see cref="LimbClear.Apply"/>).
+    /// <paramref name="once"/>: a move made in one step, so a limb comes out however far that takes it (<see cref="LimbClear.Apply"/>).
     /// </summary>
-    public MotionTransform[] Apply(MotionTransform[] solved, bool left = false)
+    public MotionTransform[] Apply(MotionTransform[] solved, bool once = false)
     {
         var pose = solved;
         for (var i = 0; i < limbs.Length; i++)
         {
             limbs[i].Kept = shown[i];
-            pose = limbs[i].Apply(pose, left);
+            pose = limbs[i].Apply(pose, once);
         }
         return pose;
     }

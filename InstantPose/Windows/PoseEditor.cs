@@ -1289,8 +1289,7 @@ internal sealed partial class PoseEditor(PoseSession session, Configuration conf
         var guard = change.Moves ? GuardNow() : null;
         guardSent = guard != null;
         var full = lettingGo;
-        // A pose nobody watches the way to is left behind as sent.
-        var left = lettingGo || FrameSeconds == null;
+        var once = FrameSeconds == null;
         Vector3? twinAim = null;
         float? primaryMiss = null;
         var sent = session.Gestures.Update(pose =>
@@ -1322,7 +1321,7 @@ internal sealed partial class PoseEditor(PoseSession session, Configuration conf
                 if (twin == null)
                 {
                     // The hands and feet stay where the drag has them; their limbs swing out of the bodies.
-                    goal = (guard?.Apply(target, left) ?? target, plainTarget);
+                    goal = (guard?.Apply(target, once) ?? target, plainTarget);
                     return Shown(active.Partial, pose);
                 }
                 if (active.Partial.Description is not { } skeleton)
@@ -1333,7 +1332,7 @@ internal sealed partial class PoseEditor(PoseSession session, Configuration conf
                 var both = twin.MoveTo(target, twinAim.Value, PoseMirror.TwinBend(bend, twinHow));
                 // The primary's miss as the twin's solve left it, against where it was aimed.
                 primaryMiss = Vector3.Distance(both[primary].Position, settled ?? pose[primary].Position + framed.Move);
-                goal = (guard?.Apply(both, left) ?? both, null);
+                goal = (guard?.Apply(both, once) ?? both, null);
                 return Shown(active.Partial, pose);
             }
             else if (pivot)
@@ -1830,9 +1829,9 @@ internal sealed partial class PoseEditor(PoseSession session, Configuration conf
     }
 
     /// <summary>
-    /// The mouse let go of the drag; called each frame until it has ended. The first time its last change is solved as the pose to leave behind
-    /// (<see cref="LetGo"/>); while an elbow or a knee is still on its way there the drag stays open and only takes it on, so it never jumps and the
-    /// way there is in the drag's own undo step.
+    /// The mouse let go of the drag; called each frame until it has ended. What it leaves behind is the drag's own last solve, with hand contact its
+    /// full one (<see cref="LetGo"/>); while an elbow or a knee is still on its way there the drag stays open and only takes it on, so it never jumps
+    /// and the way there is in the drag's own undo step.
     /// </summary>
     public void GizmoRelease()
     {
@@ -1849,8 +1848,7 @@ internal sealed partial class PoseEditor(PoseSession session, Configuration conf
     }
 
     /// <summary>
-    /// The drag ends at once, its last change solved as the pose to leave behind unless <see cref="GizmoRelease"/> has, an elbow or a knee still on
-    /// its way there put there.
+    /// The drag ends at once, let go of (<see cref="LetGo"/>) unless <see cref="GizmoRelease"/> has, an elbow or a knee still on its way put there.
     /// </summary>
     public void GizmoEnd()
     {
@@ -1868,20 +1866,19 @@ internal sealed partial class PoseEditor(PoseSession session, Configuration conf
     }
 
     /// <summary>
-    /// The drag's last change sent as the pose it leaves behind: with hand contact on, its full solve; with it switched off since the last frame (Alt
-    /// let go), sent again without it; and a limb kept out of bodies while it was watched brought out if any swing does it. One that fails is logged
-    /// and the last pose sent stays.
+    /// The drag's last change sent once more where that changes something: a hand's contact in full, or as any frame does (<see cref="ContactCheck"/>),
+    /// with contact switched off since the last one (Alt let go) or a joint on its way. Never both: each send takes the joint on by a frame. One that
+    /// fails is logged and the last pose sent stays.
     /// </summary>
     private void LetGo()
     {
         lettingGo = true;
         try
         {
-            if (!ContactOn)
+            if (contactDrag != null && ContactOn)
+                releaseNote = SettleContact();
+            else
                 ContactCheck();
-            releaseNote = SettleContact();
-            if (FrameSeconds != null && guardSent && ContactNow() == null && lastChange is { } change)
-                Send(change);
         }
         catch (Exception e)
         {

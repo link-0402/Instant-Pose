@@ -444,7 +444,8 @@ internal static class KeepOutScenarios
 
     /// <summary>
     /// Hips dragged past two balls with the knees up, whose ways out jump from one side to the other: at any frame rate and size of step no knee is
-    /// shown going more than 2 cm in a frame past what the plain drag does, nor after the release, which ends on a pose as clear as one step gives.
+    /// shown going more than 2 cm in a frame past what the plain drag does, nor after the release, which ends on the drag's own last pose. That one is
+    /// no deeper than a move there in one step by more than the way to it is worth.
     /// </summary>
     static void AKneeNeverStepsFar()
     {
@@ -457,7 +458,7 @@ internal static class KeepOutScenarios
         foreach (var (step, seconds) in new[] { (.001f, Frame), (.006f, Frame), (.006f, .05f) })
         {
             var (guard, ease) = (Guard(rig, balls, drag), new LimbEase(rig.Skeleton, rig.Pose, ends));
-            var (solves, shows, settling, released) = (0f, 0f, 0, 0);
+            var (solves, shows, settling, released, deeper) = (0f, 0f, 0, 0, 0f);
             float Step(MotionTransform[] from, MotionTransform[] to) => Knees.Max(knee => Vector3.Distance(from[rig.At(knee)].Position, to[rig.At(knee)].Position));
             MotionTransform[] plain = rig.Pose, target = rig.Pose, shown = rig.Pose;
             for (var i = 1; i * step <= .2f; i++)
@@ -470,26 +471,29 @@ internal static class KeepOutScenarios
                 var without = Step(plain, solved);
                 (solves, shows) = (MathF.Max(solves, Step(target, kept) - without), MathF.Max(shows, Step(shown, next) - without));
                 (plain, target, shown) = (solved, kept, next);
-                // Let go here, as the editor does: solved as the pose left behind, and shown until it is there.
+                // Let go here, as the editor does: shown until it is there.
                 if (i * step % .02f > step)
                     continue;
-                var (left, last) = (Guard(rig, balls, drag).Apply(solved, left: true), shown);
+                deeper = MathF.Max(deeper, Knees.Max(knee => MathF.Max(0, Inside(balls, kept[rig.At(knee)].Position)) -
+                                                             MathF.Max(0, Inside(balls, Guard(rig, balls, drag).Apply(solved, once: true)[rig.At(knee)].Position))));
+                var last = shown;
                 var settle = new LimbEase(rig.Skeleton, shown, ends);
                 var frames = 0;
                 do
                 {
-                    var then = settle.Apply(left, seconds);
+                    var then = settle.Apply(kept, seconds);
                     settle.Keep();
                     (shows, last) = (MathF.Max(shows, Step(last, then)), then);
                 }
                 while (settle.Behind && ++frames < 200);
-                (settling, released) = (Math.Max(settling, frames), released + (ReferenceEquals(last, left) ? 0 : 1));
+                (settling, released) = (Math.Max(settling, frames), released + (ReferenceEquals(last, kept) ? 0 : 1));
             }
             var what = $"{step * 1000:F0} mm a frame of {seconds * 1000:F0} ms";
-            Console.WriteLine($"  {what}: the guard's knee goes {solves * 1000:F0} mm in a frame past the plain drag's, shown {shows * 1000:F1}, {settling} frames after a release at most");
+            Console.WriteLine($"  {what}: the guard's knee goes {solves * 1000:F0} mm in a frame past the plain drag's, shown {shows * 1000:F1}, {settling} frames after a release at most, {deeper * 1000:F1} mm deeper than one step");
             Assertions.Require(solves > .02f, $"{what}: the guard's knee jumps ({solves * 1000:F0} mm)");
             Assertions.Check(shows < .02f, $"{what}: shown it doesn't ({shows * 1000:F1} mm)");
-            Assertions.Check(released == 0, $"{what}: a release ends on the pose left behind ({released} don't)");
+            Assertions.Check(released == 0, $"{what}: a release ends on the drag's last pose ({released} don't)");
+            Assertions.Check(deeper < .015f, $"{what}: which is about as clear as one step's ({deeper * 1000:F1} mm deeper at most)");
         }
     }
 
