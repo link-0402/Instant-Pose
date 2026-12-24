@@ -29,7 +29,7 @@ dotnet run --project InstantPose.Tests -c Debug
 
 The UI uses [LinkUi](https://github.com/link-0402/LinkUi), included as the `LinkUi/` submodule. `LinkUi.dll` ships next to `InstantPose.dll`.
 
-The posing solvers, hand contact and the reading of people's bodies come from [APE](https://github.com/link-0402/Ape), included as the `Ape/` submodule. `Ape.dll` and `Ape.Game.dll` ship next to `InstantPose.dll`.
+The posing solvers, hand contact and the reading of people's bodies come from [APE](https://github.com/link-0402/AnatomyPhysicsPosingEngine), included as the `Ape/` submodule. `Ape.dll` and `Ape.Game.dll` ship next to `InstantPose.dll`.
 
 ## License
 
