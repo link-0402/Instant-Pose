@@ -21,6 +21,7 @@ internal static class CompositeBindTrackerScenarios
     private const nint Other16F = 0x542E0;
     private const nint HairScene = 0x51160;
     private const nint AfterComposite = 0x545A0;
+    private const nint GameAoTex = 0x579E0; // BGRA8, half size
 
     private readonly record struct Bind(uint Views, nint Rtv0, uint Fmt0, uint W0, uint H0, uint Fmt1, nint Dsv);
 
@@ -32,7 +33,9 @@ internal static class CompositeBindTrackerScenarios
         Scenarios.Run(NoCompositeWithoutGBuffer);
         Scenarios.Run(SceneOrDepthMismatchIsIgnored);
         Scenarios.Run(BeginFrameResets);
-        Scenarios.Run(FirstAfterCompositeReportedOnce);
+        Scenarios.Run(CompositeReportedOnce);
+        Scenarios.Run(FindsTheGameAoInAnInnRoom);
+        Scenarios.Run(OnlyTheAoTargetIsTheGameAo);
         Scenarios.Run(GameAoTextureChecks);
         Scenarios.Run(GameAoValidatorDecides);
     }
@@ -41,6 +44,8 @@ internal static class CompositeBindTrackerScenarios
     private static Bind GBufferClear() => new(3, GBuf0, 87, W, H, 87, D);
     private static Bind SceneClear() => new(1, S, 10, W, H, 0, D);
     private static Bind GBuffer() => new(5, GBuf0, 87, W, H, 87, D);
+    private static Bind RawAo() => new(1, 0x519A0, 34, 1720, 720, 0, 0);
+    private static Bind GameAo() => new(1, GameAoTex, 87, 1720, 720, 0, 0);
     private static Bind Light(nint dsv) => new(2, Light0, 26, 1720, 720, 26, dsv);
     private static Bind Other() => new(1, Other16F, 10, W, H, 0, D);
     private static Bind HairSceneBind() => new(1, HairScene, 10, W, H, 0, HairDepth);
@@ -48,11 +53,11 @@ internal static class CompositeBindTrackerScenarios
     private static Bind Composite() => new(1, S, 10, W, H, 0, D);
     private static Bind After() => new(1, AfterComposite, 10, 860, 360, 0, 0);
 
-    // runB_full1: #26 G-Buffer clear, #27 S, #28 G-Buffer, #45/#49/#53 lights on D, #54 other 16F, #56 hair scene,
+    // runB_full1: #26 G-Buffer clear, #27 S, #28 G-Buffer, #32 linear depth, #41 the game AO, #45/#49/#53 lights on D, #54 other 16F, #56 hair scene,
     // #57-#62 hair G-Buffer, #66/#70/#74 lights on hair depth, #75 composite, #76 the next bind.
     private static List<Bind> OutsideGPose() =>
     [
-        Shadow(), Shadow(), GBufferClear(), SceneClear(), GBuffer(), GBuffer(),
+        Shadow(), Shadow(), GBufferClear(), SceneClear(), GBuffer(), GBuffer(), RawAo(), GameAo(),
         Light(D), Light(D), Light(D), Other(), HairSceneBind(),
         HairGBuffer(), HairGBuffer(), Light(HairDepth), Light(HairDepth), Light(HairDepth),
         Composite(), After(), Shadow(),
@@ -62,7 +67,7 @@ internal static class CompositeBindTrackerScenarios
     // #111-#116 hair G-Buffer, lights on hair depth at #120/#130/#156/#182, #183 composite, #184 the next bind.
     private static List<Bind> InGPose() =>
     [
-        Shadow(), GBufferClear(), SceneClear(), GBuffer(),
+        Shadow(), GBufferClear(), SceneClear(), GBuffer(), RawAo(), GameAo(),
         Light(D), Light(D), Light(D), Light(D), Other(), HairSceneBind(),
         HairGBuffer(), HairGBuffer(), HairGBuffer(),
         Light(HairDepth), Light(HairDepth), Light(HairDepth), Light(HairDepth),
@@ -70,10 +75,10 @@ internal static class CompositeBindTrackerScenarios
     ];
 
     /// <summary>Feeds the binds and returns the index of each event (-1 when it never came).</summary>
-    private static (int Composite, int After, int Events) Feed(CompositeBindTracker t, List<Bind> binds, nint depth = D)
+    private static (int Composite, int Ao, int Events) Feed(CompositeBindTracker t, List<Bind> binds, nint depth = D)
     {
         var composite = -1;
-        var after = -1;
+        var ao = -1;
         var events = 0;
         for (var i = 0; i < binds.Count; i++)
         {
@@ -83,10 +88,10 @@ internal static class CompositeBindTrackerScenarios
                 events++;
             if (e == CompositeBindEvent.Composite && composite < 0)
                 composite = i;
-            if (e == CompositeBindEvent.FirstAfterComposite && after < 0)
-                after = i;
+            if (e == CompositeBindEvent.GameAo && ao < 0)
+                ao = i;
         }
-        return (composite, after, events);
+        return (composite, ao, events);
     }
 
     static void FindsTheCompositeOutsideGPose()
@@ -94,11 +99,11 @@ internal static class CompositeBindTrackerScenarios
         var t = new CompositeBindTracker();
         t.BeginFrame();
         var binds = OutsideGPose();
-        var (composite, after, events) = Feed(t, binds);
+        var (composite, ao, events) = Feed(t, binds);
         var expected = binds.IndexOf(Composite(), 6);
-        Assertions.Check(composite == expected && after == expected + 1 && events == 2,
-            $"Outside GPose the composite is the S bind after the hair lights (at {composite}, expected {expected}; after at {after}; {events} events)");
-        Assertions.Check(t.SceneColorTex == S && t.GBufferSeen && t.Finished, "S is the last full RGBA16F bind with D before the G-Buffer");
+        Assertions.Check(composite == expected && ao == binds.IndexOf(GameAo()) && events == 2,
+            $"Outside GPose the composite is the S bind after the hair lights (at {composite}, expected {expected}; game AO at {ao}; {events} events)");
+        Assertions.Check(t.SceneColorTex == S && t.GBufferSeen && t.CompositeFound, "S is the last full RGBA16F bind with D before the G-Buffer");
     }
 
     static void FindsTheCompositeInGPose()
@@ -106,10 +111,10 @@ internal static class CompositeBindTrackerScenarios
         var t = new CompositeBindTracker();
         t.BeginFrame();
         var binds = InGPose();
-        var (composite, after, events) = Feed(t, binds);
+        var (composite, ao, events) = Feed(t, binds);
         var expected = binds.Count - 3;
-        Assertions.Check(composite == expected && after == expected + 1 && events == 2,
-            $"In GPose the composite is #183's bind (at {composite}, expected {expected}; after at {after}; {events} events)");
+        Assertions.Check(composite == expected && ao == binds.IndexOf(GameAo()) && events == 2,
+            $"In GPose the composite is #183's bind (at {composite}, expected {expected}; game AO at {ao}; {events} events)");
     }
 
     static void NoCompositeWithoutLightBinds()
@@ -117,8 +122,8 @@ internal static class CompositeBindTrackerScenarios
         var t = new CompositeBindTracker();
         t.BeginFrame();
         var binds = OutsideGPose().Where(b => b.Views != 2).ToList();
-        var (composite, after, _) = Feed(t, binds);
-        Assertions.Check(composite < 0 && after < 0 && !t.Finished,
+        var (composite, _, _) = Feed(t, binds);
+        Assertions.Check(composite < 0 && !t.CompositeFound,
             $"Without a [R11G11B10F, R11G11B10F] bind no S bind counts as the composite ({composite})");
     }
 
@@ -165,15 +170,15 @@ internal static class CompositeBindTrackerScenarios
         var t = new CompositeBindTracker();
         t.BeginFrame();
         Feed(t, OutsideGPose());
-        Assertions.Check(t.Finished && t.CompositeFound, "A full frame finishes");
+        Assertions.Check(t.CompositeFound && t.GameAoSeen, "A full frame finishes");
         t.BeginFrame();
-        Assertions.Check(!t.Finished && !t.CompositeFound && !t.GBufferSeen && t.SceneColorTex == 0, "BeginFrame clears every flag");
+        Assertions.Check(!t.GameAoSeen && !t.CompositeFound && !t.GBufferSeen && t.SceneColorTex == 0, "BeginFrame clears every flag");
 
         // The next frame's S may be another texture (a resize): it is found from that frame's own binds.
         const nint newS = 0x60000;
         var next = OutsideGPose().Select(b => b.Rtv0 == S ? b with { Rtv0 = newS } : b).ToList();
-        var (composite, after, _) = Feed(t, next);
-        Assertions.Check(composite >= 0 && after == composite + 1 && t.SceneColorTex == newS, "The next frame finds its composite again");
+        var (composite, ao, _) = Feed(t, next);
+        Assertions.Check(composite >= 0 && ao >= 0 && t.SceneColorTex == newS, "The next frame finds its composite and the game AO again");
 
         // Half a frame (no composite), then BeginFrame: nothing carries over.
         t.BeginFrame();
@@ -183,20 +188,62 @@ internal static class CompositeBindTrackerScenarios
         Assertions.Check(e == CompositeBindEvent.None && !t.GBufferSeen, "An S bind right after BeginFrame is a new frame's S, not a composite");
     }
 
-    static void FirstAfterCompositeReportedOnce()
+    static void CompositeReportedOnce()
     {
         var t = new CompositeBindTracker();
         t.BeginFrame();
         Feed(t, [SceneClear(), GBuffer(), Light(D)]);
         Assertions.Check(t.OnBind(1, S, 10, W, H, 0, D, D, MinW, MinH) == CompositeBindEvent.Composite, "Composite reported");
-        Assertions.Check(!t.Finished, "Not finished before the bind after it");
-        // The bind right after is reported whatever it is: the composite's shader resources are still bound there.
-        Assertions.Check(t.OnBind(1, S, 10, W, H, 0, D, D, MinW, MinH) == CompositeBindEvent.FirstAfterComposite,
-            "The next bind is the first after, even if it is S with D again");
-        Assertions.Check(t.Finished, "Finished after the first-after bind");
+        Assertions.Check(t.CompositeFound && !t.GameAoSeen, "A composite without the game AO before it says so");
         Assertions.Check(t.OnBind(1, AfterComposite, 10, 860, 360, 0, 0, D, MinW, MinH) == CompositeBindEvent.None &&
-                         t.OnBind(1, S, 10, W, H, 0, D, D, MinW, MinH) == CompositeBindEvent.None,
+                         t.OnBind(1, S, 10, W, H, 0, D, D, MinW, MinH) == CompositeBindEvent.None &&
+                         t.OnBind(1, GameAoTex, 87, 1720, 720, 0, 0, D, MinW, MinH) == CompositeBindEvent.None,
             "Nothing more is reported that frame");
+    }
+
+    /// <summary>
+    /// An inn room in GPose (2026-12-24): #16 G-Buffer, #28 an unbind, #29 the game AO, #31/#32 the shadow masks, #33/#39/#45 lights, #46 other
+    /// 16F, #48 hair scene, #52/#54 hair G-Buffer, #55 shadow mask, #58/#64/#70 hair lights, #71 the composite, #92 a half-size BGRA8 target of
+    /// the reflections. Slot 1 held the game AO only for the composite's first draws, so the mode, which read it at #72, never came on.
+    /// </summary>
+    static void FindsTheGameAoInAnInnRoom()
+    {
+        List<Bind> binds =
+        [
+            Shadow(), new(1, 0x0C260, 87, 256, 256, 0, 0), SceneClear(), GBuffer(),
+            new(8, 0x468E0, 41, 860, 360, 41, 0), new(1, 0x57620, 10, W, H, 0, 0), new(8, 0x519A0, 34, 1720, 720, 0, 0), GameAo(),
+            new(1, 0x565A0, 10, W, H, 0, D), new(1, 0x565A0, 10, W, H, 0, 0), Light(D), Light(D), Light(D), Other(), HairSceneBind(),
+            HairGBuffer(), HairGBuffer(), new(1, 0x52920, 10, W, H, 0, HairDepth), Light(HairDepth), Light(HairDepth), Light(HairDepth),
+            Composite(), new(1, 0x59CA0, 10, 860, 360, 0, 0), Composite(), new(1, 0x563E0, 87, 1720, 720, 0, 0x56120),
+        ];
+        var t = new CompositeBindTracker();
+        t.BeginFrame();
+        var (composite, ao, events) = Feed(t, binds);
+        Assertions.Check(ao == 7 && composite == 21 && events == 2, $"The game AO is found at its own bind, before the composite ({ao}, {composite}; {events} events)");
+    }
+
+    static void OnlyTheAoTargetIsTheGameAo()
+    {
+        Bind[] others =
+        [
+            GameAo() with { Dsv = D }, GameAo() with { Views = 2 }, GameAo() with { W0 = W, H0 = H }, GameAo() with { W0 = 860, H0 = 360 },
+            GameAo() with { Fmt0 = 10 }, GameAo() with { Fmt0 = 91 }, GameAo() with { Rtv0 = 0 },
+        ];
+        foreach (var other in others)
+        {
+            var t = new CompositeBindTracker();
+            t.BeginFrame();
+            var (composite, ao, _) = Feed(t, [SceneClear(), GBuffer(), other, Light(D), Composite()]);
+            Assertions.Check(ao < 0 && composite == 4 && !t.GameAoSeen, $"{other} isn't the game AO ({ao})");
+        }
+
+        // Only between the G-Buffer and the lights, and only the first.
+        var late = new CompositeBindTracker();
+        late.BeginFrame();
+        Assertions.Check(Feed(late, [GameAo(), SceneClear(), GBuffer(), Light(D), GameAo(), Composite()]).Ao < 0, "Before the G-Buffer or after a light bind it isn't taken");
+        late.BeginFrame();
+        Assertions.Check(Feed(late, [SceneClear(), GBuffer(), GameAo(), GameAo() with { Rtv0 = 0x60000 }, Light(D), Composite()]) is { Ao: 2, Events: 2 },
+            "One texture a frame is reported");
     }
 
     static void GameAoTextureChecks()
@@ -226,36 +273,28 @@ internal static class CompositeBindTrackerScenarios
         const nint t1 = 0x579E0, t2 = 0x60000;
         var v = new GameAoValidator();
 
-        // Just after a resize there is no backbuffer size: a new texture waits, nothing counted.
-        Assertions.Check(v.Check(t1, null) == GameAoCheck.Deferred && v.Texture == 0 && v.Mismatches == 0 && v.MismatchRun == 0,
-            "With no size to judge by, a new texture is deferred and nothing is counted");
-        Assertions.Check(v.Check(t1, true) == GameAoCheck.FirstFind && v.Texture == t1 && v.Mismatches == 0, "The first find is cached, not a mismatch");
-        Assertions.Check(v.Check(t1, true) == GameAoCheck.Validated && v.Validated == 1, "The same texture validates");
-        Assertions.Check(v.Check(t1, null) == GameAoCheck.Validated && v.Validated == 2, "The cached texture validates without a size too");
+        Assertions.Check(v.Check(t1) == GameAoCheck.Found && v.Texture == t1 && v.Mismatches == 0, "The first texture is cached, not a mismatch");
+        Assertions.Check(v.Check(t1) == GameAoCheck.Validated && v.Validated == 1, "The same texture validates");
 
-        // Another texture: a mismatch that caches the new one; then it validates and the run starts over.
-        Assertions.Check(v.Check(t2, true) == GameAoCheck.Mismatch && v.Texture == t2 && v.MismatchRun == 1 && v.Mismatches == 1,
-            "Another texture is a mismatch and takes the cache");
-        Assertions.Check(v.Check(t2, true) == GameAoCheck.Validated && v.MismatchRun == 0, "A validation ends the mismatch run");
+        // Another texture is known before our AO goes into it, so it is taken like the first.
+        Assertions.Check(v.Check(t2) == GameAoCheck.Found && v.Texture == t2 && v.Mismatches == 0, "Another texture takes the cache");
 
-        // Nothing usable in slot 1: a mismatch that drops the cache; three in a row latch.
-        Assertions.Check(v.Check(0, false) == GameAoCheck.Mismatch && v.Texture == 0, "No texture: a mismatch, the cache dropped");
-        Assertions.Check(v.Check(t1, false) == GameAoCheck.Mismatch && v.MismatchRun == 2, "A texture that doesn't look right: a mismatch");
-        Assertions.Check(v.Check(t2, true) == GameAoCheck.FirstFind && v.MismatchRun == 0,
-            "After the cache was dropped a good texture is a first find, and the run starts over");
-        Assertions.Check(v.Check(t1, true) == GameAoCheck.Mismatch && v.Check(t2, true) == GameAoCheck.Mismatch &&
-                         v.Check(t1, true) == GameAoCheck.Latched && v.Latched && v.Texture == 0,
+        // A composite without one: a mismatch that drops the cache; three in a row latch.
+        Assertions.Check(v.Check(0) == GameAoCheck.Mismatch && v.Texture == 0, "No texture: a mismatch, the cache dropped");
+        Assertions.Check(v.Check(0) == GameAoCheck.Mismatch && v.MismatchRun == 2, "And the next one");
+        Assertions.Check(v.Check(t2) == GameAoCheck.Found && v.MismatchRun == 0, "A texture found again ends the run");
+        Assertions.Check(v.Check(0) == GameAoCheck.Mismatch && v.Check(0) == GameAoCheck.Mismatch &&
+                         v.Check(0) == GameAoCheck.Latched && v.Latched && v.Texture == 0,
             "Three mismatches in a row latch mid-frame off and drop the cache");
-        Assertions.Check(v.Check(t1, true) == GameAoCheck.Latched, "Latched stays latched");
+        Assertions.Check(v.Check(t1) == GameAoCheck.Latched, "Latched stays latched");
 
         // A new mode: everything from zero.
         v.Reset();
         Assertions.Check(!v.Latched && v.Validated == 0 && v.Mismatches == 0 && v.MismatchRun == 0 && v.Texture == 0, "Reset clears it all");
 
-        // A resize forgets the texture: the next one is a first find, not a mismatch.
-        v.Check(t1, true);
+        // A resize forgets the texture: the next one, even at the same address, is held anew.
+        v.Check(t1);
         v.Forget();
-        Assertions.Check(v.Texture == 0 && v.Check(t2, null) == GameAoCheck.Deferred && v.Check(t2, true) == GameAoCheck.FirstFind &&
-                         v.Mismatches == 0, "After Forget (a resize) the new texture is found anew, deferred until a size is known");
+        Assertions.Check(v.Texture == 0 && v.Check(t1) == GameAoCheck.Found && v.Mismatches == 0, "After Forget (a resize) the texture is found anew");
     }
 }

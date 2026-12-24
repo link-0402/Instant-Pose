@@ -456,7 +456,7 @@ public sealed class Plugin : IAsyncDalamudPlugin
             StartImagePose(gpose);
             // The scene Save writes over, never an autosave's.
             var sceneTarget = new SceneTarget(browserWindow.SceneLibrary.ReadOnly);
-            scene = new SceneSaver(session, import, roster, posingWindow.Charas!, sceneTarget);
+            scene = new SceneSaver(session, import, roster, posingWindow.Charas!, sceneTarget, log);
             framework.Update += scene.Tick;
             session.Tracker.ActorRemoved += scene.ActorRemoved;
             posingWindow.Scene = scene;

@@ -3,6 +3,7 @@ using System.Collections.Immutable;
 using System.Numerics;
 using System.Text;
 using System.Text.Json;
+using InstantPose.Game;
 using InstantPose.Posing;
 using InstantPose.Tests.Support;
 using InstantPose.Windows;
@@ -16,6 +17,60 @@ namespace InstantPose.Tests;
 /// </summary>
 internal static class LibraryScenarios
 {
+    /// <summary>Called by nothing but <see cref="WarmUpCompilesAhead"/>, which counts what its first call compiles.</summary>
+    private abstract class WarmSample
+    {
+        public static int Call() => Doubled([1, 2, 3]) + Inner.Three();
+
+        private static int Doubled(int[] values)
+        {
+            Func<int, int> twice = value => value * 2;
+            var sum = 0;
+            foreach (var value in values)
+                sum += twice(value);
+            return sum;
+        }
+
+        public abstract void Nothing();
+
+        public static T Same<T>(T value) => value;
+
+        private static class Inner
+        {
+            public static int Three() => 3;
+        }
+    }
+
+    private static class ColdSample
+    {
+        public static int Call() => One() + One();
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        private static int One() => 1;
+    }
+
+    private static void WarmUpCompilesAhead()
+    {
+        using var stopped = new CancellationTokenSource();
+        stopped.Cancel();
+        Assertions.Check(MethodWarmUp.Compile([typeof(WarmSample)], stopped.Token) == 0, "Stopped, the warm-up compiles nothing");
+
+        // The lambda's class and the nested class count too; the abstract and the generic method don't, and don't throw.
+        var compiled = MethodWarmUp.Compile([typeof(WarmSample)], CancellationToken.None);
+        Assertions.Check(compiled >= 5, $"Every method of a type and of its nested types is compiled ({compiled})");
+
+        var warm = CompiledBy(WarmSample.Call, out var nine);
+        var cold = CompiledBy(ColdSample.Call, out _);
+        Assertions.Check(nine == 15 && warm == 0 && cold > 0, $"The first call after a warm-up compiles nothing ({warm}; without one {cold})");
+
+        static long CompiledBy(Func<int> call, out int result)
+        {
+            var before = System.Runtime.JitInfo.GetCompiledMethodCount(currentThread: true);
+            result = call();
+            return System.Runtime.JitInfo.GetCompiledMethodCount(currentThread: true) - before;
+        }
+    }
+
     public static void Run()
     {
         Scenarios.Run(LibraryFolders);
@@ -40,6 +95,7 @@ internal static class LibraryScenarios
         Scenarios.Run(AutoSaveWhileDriven);
         Scenarios.Run(AutoSaveAfterTheHoldLapsed);
         Scenarios.Run(AutoSaveRecycles);
+        Scenarios.Run(WarmUpCompilesAhead);
         Scenarios.Run(SavedKeysIgnoreBridgeFolders);
         Scenarios.Run(RaceFolderLabels);
         Scenarios.Run(RandomPoseRaceFolders);

@@ -77,13 +77,12 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
     private int captureGeneration;
 
     // Mid-frame AO (debug prototype): render-thread state, touched under renderLock like the G-Buffer pointers. The game's AO
-    // texture is found one frame late (at the bind after the composite) and held with our RTV on it across frames.
+    // texture is found at its own bind, before the lights, and held with our RTV on it across frames.
     private readonly CompositeBindTracker compositeTracker = new();
     private nint gameAoTex;
     private nint gameAoRtv;
     private uint gameAoWidth, gameAoHeight, gameAoFormat;
-    // Our AO is in the game's AO texture this frame and the bind after the composite found that texture there: the
-    // end-of-frame Render then draws no AO of its own.
+    // Our AO is in the game's AO texture this frame: the end-of-frame Render then draws no AO of its own.
     private bool midFrameThisFrame;
     private readonly GameAoValidator gameAoValidator = new();
     private string? midFrameProblem;
@@ -806,11 +805,13 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
             var hairGBufInspect = needGBuf && !hairGBufTracker.CapturedThisFrame && !renderedThisFrame &&
                                   depthTex != 0 && depthTex != solidDepthTex &&
                                   (hairGBufTracker.Tracking || (dsvTex == depthTex && numViews >= 4));
-            // Mid-frame AO (debug prototype; nothing here while it is Off): every bind until the composite's next one goes to
-            // the composite tracker, which reads formats and sizes only before the G-Buffer and on 2-view binds after it.
+            // Mid-frame AO (debug prototype; nothing here while it is Off): every bind up to the composite goes to the composite
+            // tracker, which reads formats and sizes only before the G-Buffer, while it looks for the game's AO texture and on
+            // 2-view binds.
             var compositeInspect = midMode != AoMidFrameMode.Off && !gameAoValidator.Latched && !renderedThisFrame && solidDepthTex != 0 &&
-                                   !compositeTracker.Finished;
-            var compositeDescs = compositeInspect && (!compositeTracker.GBufferSeen || numViews == 2);
+                                   !compositeTracker.CompositeFound;
+            var compositeDescs = compositeInspect && (!compositeTracker.GBufferSeen || numViews == 2 ||
+                                                      (numViews == 1 && dsvTex == 0 && compositeTracker.WantsGameAo));
             var needRtv0 = tracing || gbufInspect || hairGBufInspect || compositeInspect ||
                            (seen3dThisFrame && !renderedThisFrame && dsvTex == 0 && cachedBackbufferTex != 0);
             if (needRtv0 && ppRenderTargetViews != null && numViews > 0 && ppRenderTargetViews[0] != 0)
@@ -925,7 +926,7 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
             }
 
             // Mid-frame AO: the composite is written for before its bind goes through, so the game's AO texture holds our AO
-            // by the time the composite reads it; the texture itself is read back at the bind after (its SRVs still bound).
+            // by the time the composite reads it; the texture itself was found at its own bind, earlier in the frame.
             if (compositeInspect)
             {
                 var compositeEvent = CompositeBindEvent.None;
@@ -934,10 +935,14 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
                     if (!disposed && captureGeneration == generation)
                         compositeEvent = compositeTracker.OnBind(numViews, rtv0Tex, fmt0, w0, h0, fmt1, dsvTex, solidDepthTex, minW, minH);
                 }
-                if (compositeEvent == CompositeBindEvent.Composite)
+                if (compositeEvent == CompositeBindEvent.GameAo)
+                    CheckGameAoTexture(rtv0Tex, generation);
+                else if (compositeEvent == CompositeBindEvent.Composite)
+                {
+                    if (!compositeTracker.GameAoSeen)
+                        CheckGameAoTexture(0, generation);
                     RunMidFrameAo(context, generation);
-                else if (compositeEvent == CompositeBindEvent.FirstAfterComposite)
-                    CheckGameAoTexture(context, generation);
+                }
             }
 
             var isBbPassWithoutDsv = cachedBackbufferTex != 0 && numViews == 1 && dsvTex == 0 && rtv0Tex == cachedBackbufferTex;
@@ -1736,8 +1741,8 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
     }
 
     /// <summary>
-    /// Mid-frame AO, at the game's opaque composite bind (before it goes through): our AO into the game's AO texture found on
-    /// an earlier frame. Nothing is drawn before that texture is known, so the first frame with the mode on ends the usual way.
+    /// Mid-frame AO, at the game's opaque composite bind (before it goes through): our AO into the game's AO texture, found
+    /// earlier in the frame. Without that texture nothing is drawn here, and the frame ends the usual way.
     /// </summary>
     private void RunMidFrameAo(nint context, int generation)
     {
@@ -1787,63 +1792,36 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
     }
 
     /// <summary>
-    /// Mid-frame AO, at the bind after the composite: the composite's PS slot 1 is the game's AO texture, judged by
-    /// <see cref="GameAoValidator"/> (first find, validated, mismatch, latched after three in a row) against the backbuffer's
-    /// size; with no backbuffer known yet (just after a resize) a new texture waits a frame. Anything but the texture our AO
-    /// went into withdraws this frame's mid-frame flag, so the end-of-frame Render draws the AO instead.
+    /// Mid-frame AO, at the bind of the game's AO texture <paramref name="tex"/> (alive while it is being bound), or with 0 at a
+    /// composite that came without one: <see cref="GameAoValidator"/> says whether to hold it, keep the one held or drop it.
     /// </summary>
-    private void CheckGameAoTexture(nint context, int generation)
+    private void CheckGameAoTexture(nint tex, int generation)
     {
-        nint srv = 0;
-        D3D11Interop.ContextPSGetShaderResources(context, 1, 1, &srv);
-        nint tex = 0;
-        if (srv != 0)
+        lock (renderLock)
         {
-            D3D11Interop.ViewGetResource(srv, out tex);
-            D3D11Interop.SafeRelease(ref srv);
-        }
-        try
-        {
-            bool? looksRight = null;
-            var bb = cachedBackbufferTex;
-            if (tex == 0 || !TryGetTexture2DDesc(tex, out var desc))
-                looksRight = false;
-            else if (bb != 0 && TryGetTexture2DDesc(bb, out var bbDesc))
-                looksRight = GameAoTexture.LooksLikeGameAo(desc.Format, desc.BindFlags, desc.SampleDesc.Count, desc.Width, desc.Height,
-                    bbDesc.Width, bbDesc.Height);
-
-            lock (renderLock)
+            if (disposed || captureGeneration != generation || gameAoValidator.Latched)
+                return;
+            switch (gameAoValidator.Check(tex))
             {
-                if (disposed || captureGeneration != generation || gameAoValidator.Latched)
-                    return;
-                var result = gameAoValidator.Check(tex, looksRight);
-                if (result != GameAoCheck.Validated)
-                    midFrameThisFrame = false;
-                switch (result)
-                {
-                    case GameAoCheck.FirstFind:
-                    case GameAoCheck.Mismatch:
-                        ReleaseGameAo();
-                        if (gameAoValidator.Texture != 0 && !CacheGameAo(gameAoValidator.Texture, out var problem))
-                        {
-                            gameAoValidator.Forget();
-                            midFrameProblem = problem;
-                        }
-                        break;
-                    case GameAoCheck.Latched:
-                        ReleaseGameAo();
-                        midFrameProblem = looksRight == true
-                            ? "Mid-frame AO off: the game's AO texture changed three frames in a row."
-                            : "Mid-frame AO off: the composite's slot 1 wasn't a half-size BGRA8 render target three frames in a row.";
-                        break;
-                }
+                case GameAoCheck.Found:
+                    ReleaseGameAo();
+                    if (!CacheGameAo(tex, out var problem))
+                    {
+                        gameAoValidator.Forget();
+                        midFrameProblem = problem;
+                    }
+                    break;
+                case GameAoCheck.Mismatch:
+                    ReleaseGameAo();
+                    break;
+                case GameAoCheck.Latched:
+                    ReleaseGameAo();
+                    midFrameProblem = "Mid-frame AO off: the game's AO texture wasn't found three frames in a row.";
+                    break;
             }
         }
-        finally
-        {
-            D3D11Interop.SafeRelease(ref tex);
-        }
     }
+
     /// <summary>Holds the game's AO texture (one reference) with an RTV on it (<see cref="GameAoTexture.RtvFormat"/>). Under renderLock.</summary>
     private bool CacheGameAo(nint tex, out string? problem)
     {

@@ -154,6 +154,7 @@
     <Compile Include="..\InstantPose\Game\PropRecord.cs" Link="Plugin\PropRecord.cs" />
     <Compile Include="..\InstantPose\Game\SceneRecord.cs" Link="Plugin\SceneRecord.cs" />
     <Compile Include="..\InstantPose\Game\SceneCapture.cs" Link="Plugin\SceneCapture.cs" />
+    <Compile Include="..\InstantPose\Game\MethodWarmUp.cs" Link="Plugin\MethodWarmUp.cs" />
     <Compile Include="..\InstantPose\Game\SceneLoader.cs" Link="Plugin\SceneLoader.cs" />
     <Compile Include="..\InstantPose\Game\GroupPose.cs" Link="Plugin\GroupPose.cs" />
     <Compile Include="..\InstantPose\Game\GroupPoseLoader.cs" Link="Plugin\GroupPoseLoader.cs" />

@@ -20,7 +20,8 @@ namespace InstantPose.Windows;
 /// saves through the same capture into a file it names (<see cref="SaveTo"/>): Save as with a name, Save over the scene opened or saved last
 /// (<see cref="Target"/>), keeping that file's picture when none was picked. Framework thread only, but for the file write, which runs on a task.
 /// </summary>
-internal sealed unsafe class SceneSaver(PoseSession session, ImportPreview import, ActorRoster roster, CharaFileActions charas, SceneTarget target) : IDisposable
+internal sealed unsafe partial class SceneSaver(PoseSession session, ImportPreview import, ActorRoster roster, CharaFileActions charas, SceneTarget target,
+    IPluginLog log) : IDisposable
 {
     /// <summary>Frames a capture waits for the saved actors' pose copies before it goes on without the poses still missing.</summary>
     public const int CaptureFrames = 30;
@@ -123,8 +124,10 @@ internal sealed unsafe class SceneSaver(PoseSession session, ImportPreview impor
                 Drop("The scene wasn't saved: GPose ended.");
             Captured = null;
             accepted.Clear();
+            WarmUpLeft();
             return;
         }
+        WarmUp();
         if (!Capturing)
             return;
         if (Loading?.Invoke() == true)
@@ -193,7 +196,11 @@ internal sealed unsafe class SceneSaver(PoseSession session, ImportPreview impor
     public SceneCaptured Capture() => SceneCapture.Capture(Input(), new Reads(session, import, charas), DateTime.UtcNow);
 
     /// <summary>A tracked actor went: its watches are forgotten without unwatching, so the next actor at its index starts afresh.</summary>
-    public void ActorRemoved(int objectIndex) => watched.RemoveWhere(key => key.ObjectIndex == objectIndex);
+    public void ActorRemoved(int objectIndex)
+    {
+        watched.RemoveWhere(key => key.ObjectIndex == objectIndex);
+        warmWatched.RemoveWhere(key => key.ObjectIndex == objectIndex);
+    }
 
     /// <summary>Whether a spawn a scene saves is still being made.</summary>
     private bool Settling() => roster.Rows().Any(row => SceneCapture.Takes(row.Kind) && row.Spawn is { Settled: false });
@@ -398,7 +405,11 @@ internal sealed unsafe class SceneSaver(PoseSession session, ImportPreview impor
         Problem = refused;
     }
 
-    public void Dispose() => Stop();
+    public void Dispose()
+    {
+        Stop();
+        StopWarmUp();
+    }
 
     /// <summary>The capture's reads: the pose export's pose, the <c>.chara</c> export's look, and the plugin reads, none of which writes.</summary>
     private sealed class Reads(PoseSession session, ImportPreview import, CharaFileActions charas) : ISceneReads
