@@ -22,6 +22,8 @@ internal static class ImagePoseSourceScenarios
         Scenarios.Run(TurnedPictureKeepsBlackCornersOut);
         Scenarios.Run(ReadbackToTightRgba);
         Scenarios.Run(ReadbackSizeKeepsProportions);
+        Scenarios.Run(AreaIsThePersonBox);
+        Scenarios.Run(HandOutsideTheAreaIsLeftOut);
         Scenarios.Run(ImageSourceIsForcedLikeTheTPose);
         Scenarios.Run(ImageSourceNotes);
         Scenarios.Run(ImageSourceIsCalibrated);
@@ -145,6 +147,42 @@ internal static class ImagePoseSourceScenarios
             Assertions.Check(Math.Max(w, h) == 1024 && Math.Abs(w - width * scale) <= 0.5 + 1e-9 && (Math.Abs(h - height * scale) <= 0.5 + 1e-9 || h == 1) && w >= 1 && h >= 1,
                 $"{width} x {height} is read back at {w} x {h}: the longest side 1024, each side rounded, never cropped");
         }
+    }
+
+    static void AreaIsThePersonBox()
+    {
+        var view = new PictureView(400, 200);
+        Assertions.Check(view.Box(view.Area(0, 0, 400, 200)!.Value) == view.Whole, "a box around the whole picture is the whole picture");
+        var box = view.Box(view.Area(300, 150, 220, 30)!.Value);
+        Assertions.Check(Math.Abs(box.X1 - 220) < 1e-3 && Math.Abs(box.Y1 - 30) < 1e-3 && Math.Abs(box.X2 - 300) < 1e-3 && Math.Abs(box.Y2 - 150) < 1e-3,
+            "a box drawn from any corner is the person's box, in pixels");
+        var area = view.Area(220, 30, 300, 150)!.Value;
+        // The centre (260, 90) turned a quarter clockwise: x = 200 - 90, y = 260.
+        var turned = new PictureView(400, 200, 90).Box(area);
+        Assertions.Check(Math.Abs((turned.X1 + turned.X2) / 2 - 110) < 1e-3 && Math.Abs((turned.Y1 + turned.Y2) / 2 - 260) < 1e-3,
+            "turned after it was drawn, the box keeps its centre on the person");
+        Assertions.Check(view.Area(-10, 10, -5, 50) == null && view.Area(10, 10, 10, 50) == null, "a box beside the picture or without a width is none");
+
+        Assertions.Check(ImagePoseMath.ReadbackSize(6000, 4000, new PictureArea(new(0.5f), new(0.3f, 0.6f))) == (1024, 683), "a large box reads the picture back as without one");
+        Assertions.Check(ImagePoseMath.ReadbackSize(6000, 4000, new PictureArea(new(0.5f), new(0.1f, 0.25f))) == (2048, 1365), "a small box reads it back larger, 512 pixels for the box");
+        Assertions.Check(ImagePoseMath.ReadbackSize(6000, 4000, new PictureArea(new(0.5f), new(0.01f, 0.02f))) == (4096, 2731) &&
+                         ImagePoseMath.ReadbackSize(1500, 1000, new PictureArea(new(0.5f), new(0.01f, 0.02f))) == (1500, 1000),
+            "at most 4096 a side, and never larger than the picture");
+    }
+
+    static void HandOutsideTheAreaIsLeftOut()
+    {
+        var view = new PictureView(1000, 500);
+        var crop = ImagePoseMath.Crop(view.Box(view.Area(100, 100, 300, 400)!.Value));
+        var joints3d = new float[ImagePoseMath.Keypoints * 3];
+        // Every keypoint at the box's centre, but the right wrist inside the picture, beyond the crop the network saw.
+        var joints2d = new float[ImagePoseMath.Keypoints * 2];
+        joints2d[ImagePoseMath.IndexOf(BodyJoint.RightWrist) * 2] = 1.5f;
+        var seen = ImagePoseMath.Joints(joints3d, joints2d, crop, view.Width, view.Height);
+        Assertions.Check(seen[BodyJoint.LeftIndex].Visibility == 1 && seen[BodyJoint.RightIndex].Visibility == 0,
+            "a hand the network couldn't see beside the box is left out, though the picture goes on there");
+        var notes = ImagePoseImport.Source(RestJoints(rightHand: false), "p", frame: "box").Notes;
+        Assertions.Check(notes.SequenceEqual([ImagePoseImport.LeftAlone, "The right hand is outside the box and left as it is."]), "and the note says the box");
     }
 
     // ---- The source ----
@@ -494,6 +532,12 @@ internal static class ImagePoseSourceScenarios
         var worst = folded.Bones.Keys.Union(fed.Bones.Keys).Max(bone => folded.Bones.TryGetValue(bone, out var a) && fed.Bones.TryGetValue(bone, out var b)
             ? 2 * MathF.Acos(Math.Min(1f, MathF.Abs(System.Numerics.Quaternion.Dot(a.Rotation, b.Rotation)))) * 180 / MathF.PI : 180f);
         Assertions.Check(worst < 1f, $"a quarter turn folded into the warp poses as the turned picture fed (worst bone {worst:F3}°)");
+
+        // The box around the whole picture poses as no box.
+        var boxed = ImagePoseImport.Estimate(runtime, rgba, width, height, 0, "tall.png", CancellationToken.None,
+            area: new PictureView(width, height).Area(0, 0, width, height)).File;
+        var apart = boxed.Bones.Max(pair => Apart(pair.Value.Rotation, source.File.Bones[pair.Key].Rotation));
+        Assertions.Check(apart < 0.01f, $"a box around the whole picture poses as the picture without one (worst bone {apart:F4}°)");
     }
 
     /// <summary>How <paramref name="run"/> ended: its output, or the exception it threw.</summary>

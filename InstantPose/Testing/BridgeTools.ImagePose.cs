@@ -95,18 +95,18 @@ internal sealed partial class BridgeTools
         var name = String(arguments, "name");
         var models = String(arguments, "models");
         var fixturePath = String(arguments, "fixture");
-        var (id, label, degrees) = OnFramework(() =>
+        var (id, label, degrees, area) = OnFramework(() =>
         {
             var image = references.Images.FirstOrDefault(open => name == null || string.Equals(open.Name, name, StringComparison.OrdinalIgnoreCase))
                         ?? throw new ArgumentException(name == null ? "No reference picture is open." : $"No open reference picture is named {name}.");
             if (image.Loading || image.Texture == null)
                 throw new ArgumentException($"{image.Name} is still loading.");
-            return (image.Id, image.Name, image.Rotation);
+            return (image.Id, image.Name, image.Rotation, image.Area);
         });
 
         using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(60));
         var clock = Stopwatch.StartNew();
-        var (spec, raw) = service.Readback(id, stop.Token);
+        var (spec, raw) = service.Readback(id, area, stop.Token);
         var readbackMs = clock.Elapsed.TotalMilliseconds;
         var rgba = ImagePoseMath.Rgba(raw, spec.Width, spec.Height, spec.Pitch, spec.DxgiFormat);
         var means = ImagePoseMath.Means(rgba);
@@ -147,7 +147,7 @@ internal sealed partial class BridgeTools
         using var runtime = new ImagePoseRuntime(models, nativeFolder);
         clock.Restart();
         // Uncalibrated, as the fixture's bones were written: the calibration's tips are checked offline.
-        var source = ImagePoseImport.Estimate(runtime, rgba, spec.Width, spec.Height, degrees, label, stop.Token, new JointPoseOptions());
+        var source = ImagePoseImport.Estimate(runtime, rgba, spec.Width, spec.Height, degrees, label, stop.Token, new JointPoseOptions(), area);
         result["estimateMs"] = Math.Round(clock.Elapsed.TotalMilliseconds, 2);
         result["notes"] = new JsonArray([.. source.Notes.Select(note => (JsonNode)note)]);
         var bones = new JsonObject();

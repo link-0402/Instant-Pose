@@ -244,7 +244,9 @@ internal static class ImagePoseUi
             {
                 if (ImGui.MenuItem($"{image.Name}##picture-{image.Id}", false, !image.Loading && service.Refusal == null))
                     service.FromPicture(image);
-                Ui.Tooltip(service.Refusal ?? (image.Loading ? "Still loading." : "Estimate the pose in this picture, as it shows (turned)."));
+                Ui.Tooltip(service.Refusal ?? (image.Loading ? "Still loading."
+                    : image.Area != null ? "Estimate the pose of the person in the box, as the picture shows (turned)."
+                    : "Estimate the pose in this picture, as it shows (turned)."));
             }
         ImGui.EndMenu();
     }
@@ -255,7 +257,9 @@ internal static class ImagePoseUi
         if (service == null)
             return;
         var refusal = service.Refusal;
-        if (Ui.IconButton("reference-pose", FontAwesomeIcon.Child, refusal ?? "Pose from this picture: estimate the pose and preview it on the selected actor.",
+        if (Ui.IconButton("reference-pose", FontAwesomeIcon.Child, refusal ?? (image.Area != null
+                    ? "Pose from the box: estimate that person's pose and preview it on the selected actor."
+                    : "Pose from this picture: estimate the pose and preview it on the selected actor."),
                 refusal == null && !image.Loading))
             service.FromPicture(image);
     }

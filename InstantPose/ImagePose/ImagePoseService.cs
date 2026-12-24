@@ -177,25 +177,25 @@ internal sealed class ImagePoseService : IDisposable
     {
         if (import() is not { } panel)
             return;
-        var (id, degrees, label) = (image.Id, image.Rotation, image.Name);
+        var (id, degrees, area, label) = (image.Id, image.Rotation, image.Area, image.Name);
         // Not disposed: an estimate before may still link its token.
         var closed = (estimate = new CancellationTokenSource()).Token;
-        panel.LoadPicture(label, token => Estimate(id, degrees, label, closed, token));
+        panel.LoadPicture(label, token => Estimate(id, degrees, area, label, closed, token));
     }
 
     /// <summary>
     /// The estimate's task: the picture read back, the runtime made (its files checked once), both graphs, the source. Cancelled by
     /// <paramref name="token"/> (a new source), <paramref name="closed"/> (GPose ended) or the unload; plain lines for every failure.
     /// </summary>
-    private ImportSource Estimate(int id, float degrees, string label, CancellationToken closed, CancellationToken token)
+    private ImportSource Estimate(int id, float degrees, PictureArea? area, string label, CancellationToken closed, CancellationToken token)
     {
         try
         {
             using var any = CancellationTokenSource.CreateLinkedTokenSource(token, closed, stop.Token);
-            var (spec, raw) = Readback(id, any.Token);
+            var (spec, raw) = Readback(id, area, any.Token);
             var rgba = ImagePoseMath.Rgba(raw, spec.Width, spec.Height, spec.Pitch, spec.DxgiFormat);
             any.Token.ThrowIfCancellationRequested();
-            return ImagePoseImport.Estimate(Runtime(any.Token), rgba, spec.Width, spec.Height, degrees, label, any.Token);
+            return ImagePoseImport.Estimate(Runtime(any.Token), rgba, spec.Width, spec.Height, degrees, label, any.Token, area: area);
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)
         {
@@ -213,17 +213,17 @@ internal sealed class ImagePoseService : IDisposable
     }
 
     /// <summary>
-    /// The picture's pixels as R8G8B8A8, its longest side at most <see cref="ImagePoseMath.ReadbackSide"/> (scaled and converted by the GPU,
-    /// so a large picture isn't copied whole), through a reference of our own to its texture, released when read.
+    /// The picture's pixels as R8G8B8A8, its size <see cref="ImagePoseMath.ReadbackSize"/>'s for <paramref name="area"/> (scaled and converted
+    /// by the GPU, so a large picture isn't copied whole), through a reference of our own to its texture, released when read.
     /// </summary>
-    internal (RawImageSpecification Spec, byte[] Raw) Readback(int id, CancellationToken token)
+    internal (RawImageSpecification Spec, byte[] Raw) Readback(int id, PictureArea? area, CancellationToken token)
     {
         // Started on the framework thread, where the picture's texture lives; its task is awaited there (never blocking it), this thread waits.
         var read = framework.RunOnTick(() =>
         {
             if (images.Find(id)?.Texture is not DalamudReferenceTexture { Wrap: var wrap })
                 throw new InvalidOperationException("The picture was closed.");
-            var (width, height) = ImagePoseMath.ReadbackSize(wrap.Width, wrap.Height);
+            var (width, height) = ImagePoseMath.ReadbackSize(wrap.Width, wrap.Height, area);
             var own = wrap.CreateWrapSharingLowLevelResource();
             try
             {

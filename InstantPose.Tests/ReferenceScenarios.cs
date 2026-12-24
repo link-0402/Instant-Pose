@@ -1,4 +1,5 @@
 using System.Numerics;
+using InstantPose.ImagePose;
 using InstantPose.Tests.Support;
 using InstantPose.Windows;
 
@@ -15,6 +16,7 @@ internal static class ReferenceScenarios
     {
         Scenarios.Run(Fit);
         Scenarios.Run(Corners);
+        Scenarios.Run(AreaFollowsTheView);
         Scenarios.Run(Clamps);
         Scenarios.Run(ImageClamps);
         Scenarios.Run(Refusals);
@@ -107,6 +109,35 @@ internal static class ReferenceScenarios
             "corners: 180 degrees swaps opposite corners, about the panned centre");
         Assertions.Check(ReferenceView.Corners(Vector2.Zero, available, 1, Vector2.Zero, 0) == null && ReferenceView.Corners(texture, Vector2.Zero, 1, Vector2.Zero, 0) == null,
             "corners: nothing to draw without a picture or a window");
+    }
+
+    static void AreaFollowsTheView()
+    {
+        var texture = new Vector2(200, 100);
+        var available = new Vector2(400, 400);
+        bool Shows(PictureArea area, float zoom, Vector2 pan, float degrees, Vector2 min, Vector2 max) =>
+            ReferenceView.AreaBox(texture, available, zoom, pan, degrees, area) is var (a, b) && Vector2.Distance(a, min) < 0.01f && Vector2.Distance(b, max) < 0.01f;
+
+        // Unturned, the picture covers (0, 100) to (400, 300), 2 screen pixels to each of its own.
+        var area = ReferenceView.Area(texture, available, 1, Vector2.Zero, 0, new Vector2(300, 260), new Vector2(200, 120))!.Value;
+        Assertions.Check(Near(area.Centre, new Vector2(0.625f, 0.45f)) && Near(area.Size, new Vector2(0.25f, 0.35f)),
+            "area: a drag from any corner gives the box's centre on the picture and its size over the longer side");
+        Assertions.Check(Shows(area, 1, Vector2.Zero, 0, new Vector2(200, 120), new Vector2(300, 260)), "area: it shows where it was drawn");
+        Assertions.Check(Shows(area, 2, new Vector2(10, -20), 0, new Vector2(210, 20), new Vector2(410, 300)), "area: the zoom and the pan move it with the picture");
+        // A quarter turn clockwise about (200, 200) takes the box's centre from (250, 190) to (210, 250).
+        Assertions.Check(Shows(area, 1, Vector2.Zero, 90, new Vector2(160, 180), new Vector2(260, 320)), "area: turned, it stays on the same spot of the picture, upright");
+        foreach (var degrees in new[] { 0f, 30f, 90f, 200f })
+        {
+            var (from, to) = (new Vector2(150, 170), new Vector2(230, 240));
+            var drawn = ReferenceView.Area(texture, available, 1.5f, new Vector2(-15, 25), degrees, from, to)!.Value;
+            Assertions.Check(Shows(drawn, 1.5f, new Vector2(-15, 25), degrees, from, to), $"area: drawn on a picture zoomed, panned and turned {degrees} degrees, it shows where it was drawn");
+        }
+        var cut = ReferenceView.Area(texture, available, 1, Vector2.Zero, 0, new Vector2(-50, 0), new Vector2(100, 200))!.Value;
+        Assertions.Check(Shows(cut, 1, Vector2.Zero, 0, new Vector2(0, 100), new Vector2(100, 200)), "area: cut to the picture");
+        Assertions.Check(ReferenceView.Area(texture, available, 1, Vector2.Zero, 0, new Vector2(50, 150), new Vector2(53, 152)) == null &&
+                         ReferenceView.Area(texture, available, 1, Vector2.Zero, 0, new Vector2(50, 10), new Vector2(200, 90)) == null &&
+                         ReferenceView.Area(texture, Vector2.Zero, 1, Vector2.Zero, 0, Vector2.Zero, new Vector2(50, 50)) == null,
+            "area: a click, a drag beside the picture and an empty window draw none");
     }
 
     static void Clamps()

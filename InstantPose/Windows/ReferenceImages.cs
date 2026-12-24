@@ -1,4 +1,5 @@
 using System.Numerics;
+using InstantPose.ImagePose;
 
 namespace InstantPose.Windows;
 
@@ -84,6 +85,40 @@ internal static class ReferenceView
         Vector2 Turn(Vector2 v) => centre + new Vector2(v.X * cos - v.Y * sin, v.X * sin + v.Y * cos);
         return [Turn(new(-half.X, -half.Y)), Turn(new(half.X, -half.Y)), Turn(new(half.X, half.Y)), Turn(new(-half.X, half.Y))];
     }
+
+    /// <summary>The smallest box a drag draws, a side in screen pixels: less is a click.</summary>
+    public const float MinArea = 8f;
+
+    /// <summary>
+    /// The picture's area under a box dragged between two points of the window (relative to its content corner), cut to the picture; null when
+    /// less than <see cref="MinArea"/> of it lies on the picture.
+    /// </summary>
+    public static PictureArea? Area(Vector2 texture, Vector2 available, float zoom, Vector2 pan, float degrees, Vector2 from, Vector2 to)
+    {
+        var size = FitSize(texture, available, zoom);
+        if (size == Vector2.Zero)
+            return null;
+        var view = new PictureView((int)texture.X, (int)texture.Y, degrees);
+        var scale = size.X / texture.X;
+        var shown = new Vector2((float)view.ShownWidth, (float)view.ShownHeight) * 0.5f;
+        var centre = available * 0.5f + pan;
+        var (a, b) = ((from - centre) / scale + shown, (to - centre) / scale + shown);
+        var area = view.Area(a.X, a.Y, b.X, b.Y);
+        return area is { } drawn && MathF.Min(drawn.Size.X, drawn.Size.Y) * MathF.Max(size.X, size.Y) >= MinArea ? area : null;
+    }
+
+    /// <summary>Where <paramref name="area"/> shows: its top left and bottom right relative to the window's content corner. Null when nothing shows.</summary>
+    public static (Vector2 Min, Vector2 Max)? AreaBox(Vector2 texture, Vector2 available, float zoom, Vector2 pan, float degrees, PictureArea area)
+    {
+        var size = FitSize(texture, available, zoom);
+        if (size == Vector2.Zero)
+            return null;
+        var view = new PictureView((int)texture.X, (int)texture.Y, degrees);
+        var box = view.Box(area);
+        var scale = size.X / texture.X;
+        var origin = available * 0.5f + pan - new Vector2((float)view.ShownWidth, (float)view.ShownHeight) * 0.5f * scale;
+        return (origin + new Vector2((float)box.X1, (float)box.Y1) * scale, origin + new Vector2((float)box.X2, (float)box.Y2) * scale);
+    }
 }
 
 /// <summary>One open reference image: its file, its picture once loaded, and its view. Framework thread.</summary>
@@ -140,10 +175,19 @@ internal sealed class ReferenceImage(int id, string path)
     /// <summary>The picture's offset from the window's centre, in pixels.</summary>
     public Vector2 Pan { get; set; }
 
+    /// <summary>The box drawn around the person pose from picture reads; null for the whole picture.</summary>
+    public PictureArea? Area { get; set; }
+
+    /// <summary>The next drag draws <see cref="Area"/> instead of moving the window.</summary>
+    public bool Marking { get; set; }
+
+    /// <summary>Where the drag drawing <see cref="Area"/> began, relative to the window's content corner.</summary>
+    public Vector2 MarkFrom { get; set; }
+
     /// <summary>Locked: the window lets clicks through and can't be moved or resized; unlocked again from the Reference images popup or the Bridge.</summary>
     public bool Locked { get; set; }
 
-    /// <summary>The drawer's own state: the window placed once, the mouse over it last frame, and a move or pan under way.</summary>
+    /// <summary>The drawer's own state: the window placed once, the mouse over it last frame, and a move, pan or box under way.</summary>
     public bool Placed { get; set; }
 
     public bool Hovered { get; set; }
@@ -156,6 +200,7 @@ internal enum ReferenceDrag
     None,
     Move,
     Pan,
+    Mark,
 }
 
 /// <summary>

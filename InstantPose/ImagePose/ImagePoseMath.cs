@@ -10,6 +10,12 @@ internal readonly record struct PersonBox(double X1, double Y1, double X2, doubl
     public static PersonBox Whole(int width, int height) => new(0, 0, width, height);
 }
 
+/// <summary>
+/// A box the user drew around one person of a picture: its centre as fractions of the unturned picture's sides, so it stays on the person
+/// when the picture turns, and its width and height, upright as the picture shows, as fractions of the picture's longer side.
+/// </summary>
+internal readonly record struct PictureArea(Vector2 Centre, Vector2 Size);
+
 /// <summary>The square of the image the network sees, in whole pixels; it may reach outside the image, which reads as black.</summary>
 internal readonly record struct ImageCrop(int X1, int Y1, int X2, int Y2)
 {
@@ -54,6 +60,31 @@ internal readonly record struct PictureView(int Width, int Height, float Degrees
         var (sin, cos) = Turn;
         double dx = x - (ShownWidth - 1) / 2, dy = y - (ShownHeight - 1) / 2;
         return (dx * cos + dy * sin + (Width - 1) / 2.0, -dx * sin + dy * cos + (Height - 1) / 2.0);
+    }
+
+    /// <summary>The area between two opposite corners given in the shown picture's pixels, cut to the shown picture; null when nothing is left.</summary>
+    public PictureArea? Area(double x1, double y1, double x2, double y2)
+    {
+        var (left, right) = (Math.Clamp(Math.Min(x1, x2), 0, ShownWidth), Math.Clamp(Math.Max(x1, x2), 0, ShownWidth));
+        var (top, bottom) = (Math.Clamp(Math.Min(y1, y2), 0, ShownHeight), Math.Clamp(Math.Max(y1, y2), 0, ShownHeight));
+        if (!(right > left && bottom > top))
+            return null;
+        // ToSource takes pixel centres, half a pixel off the edges the corners are measured from.
+        var (x, y) = ToSource((left + right) / 2 - 0.5, (top + bottom) / 2 - 0.5);
+        double longer = Math.Max(Width, Height);
+        return new PictureArea(new Vector2((float)((x + 0.5) / Width), (float)((y + 0.5) / Height)),
+            new Vector2((float)((right - left) / longer), (float)((bottom - top) / longer)));
+    }
+
+    /// <summary><paramref name="area"/> as a box in the shown picture's pixels; a turn since it was drawn may put a side of it outside the picture.</summary>
+    public PersonBox Box(PictureArea area)
+    {
+        var (sin, cos) = Turn;
+        double dx = (area.Centre.X - 0.5) * Width, dy = (area.Centre.Y - 0.5) * Height;
+        double x = dx * cos - dy * sin + ShownWidth / 2, y = dx * sin + dy * cos + ShownHeight / 2;
+        double longer = Math.Max(Width, Height);
+        double halfWidth = area.Size.X * longer / 2, halfHeight = area.Size.Y * longer / 2;
+        return new PersonBox(x - halfWidth, y - halfHeight, x + halfWidth, y + halfHeight);
     }
 }
 
@@ -178,8 +209,9 @@ internal static class ImagePoseMath
     /// <summary>
     /// The body joints from the body graph's <c>joints_3d</c> (70 x 3, camera axes x right, y down, z forward) in <see cref="JointPose"/>'s
     /// frame (x right, y up, z toward the camera: x, -y, -z). Trunk, head, arm and leg joints are always seen. A hand's index and pinky are
-    /// seen only when its wrist and both knuckles lie inside the image in 2D (<paramref name="joints2d"/> over <paramref name="crop"/>):
-    /// outside it the model guesses the hand. Heels and toes are never seen, so <see cref="JointPose"/> leaves the feet at their rest. With
+    /// seen only when its wrist and both knuckles lie inside the image and the crop in 2D (<paramref name="joints2d"/> over
+    /// <paramref name="crop"/>, which holds a whole image but not all of one with a box drawn): outside them the model guesses the hand.
+    /// Heels and toes are never seen, so <see cref="JointPose"/> leaves the feet at their rest. With
     /// <paramref name="degrees"/> the crop is of the picture shown turned (<see cref="PictureView"/>), and each keypoint is turned back to the
     /// unturned picture for the test, so a black corner of a turned picture doesn't count as inside.
     /// </summary>
@@ -194,7 +226,8 @@ internal static class ImagePoseMath
         {
             var pixel = Pixel(joints2d, k, crop);
             var (x, y) = view.Turned ? view.ToSource(pixel.X, pixel.Y) : (pixel.X, pixel.Y);
-            inside[k] = x >= 0 && x < width && y >= 0 && y < height;
+            inside[k] = x >= 0 && x < width && y >= 0 && y < height &&
+                        pixel.X >= crop.X1 && pixel.X < crop.X2 && pixel.Y >= crop.Y1 && pixel.Y < crop.Y2;
         }
         bool Inside(params BodyJoint[] joints) => joints.All(joint => inside[IndexOf(joint)]);
         var leftHand = Inside(BodyJoint.LeftWrist, BodyJoint.LeftIndex, BodyJoint.LeftPinky);
@@ -226,16 +259,23 @@ internal static class ImagePoseMath
     /// <summary>The longest side a picture is read back at: the network sees 288 x 288, so more only costs the copy.</summary>
     public const int ReadbackSide = 1024;
 
+    /// <summary>With a small box drawn, the picture is read back larger, so the box's larger side has this many pixels, up to <see cref="ReadbackMost"/> for the picture.</summary>
+    public const int ReadbackAreaSide = 512, ReadbackMost = 4096;
+
     /// <summary>
     /// The size a <paramref name="width"/> x <paramref name="height"/> picture is read back at: as it is when its longest side is at most
-    /// <see cref="ReadbackSide"/>, else scaled down to it, each side rounded (never cropped), so its proportions hold within half a pixel.
+    /// <see cref="ReadbackSide"/> (more for a small <paramref name="area"/>, see <see cref="ReadbackAreaSide"/>), else scaled down to it, each
+    /// side rounded (never cropped), so its proportions hold within half a pixel.
     /// </summary>
-    public static (int Width, int Height) ReadbackSize(int width, int height)
+    public static (int Width, int Height) ReadbackSize(int width, int height, PictureArea? area = null)
     {
         var longest = Math.Max(width, height);
-        if (longest <= ReadbackSide)
+        var most = area is { } marked
+            ? Math.Clamp(ReadbackAreaSide / Math.Max(marked.Size.X, marked.Size.Y), ReadbackSide, ReadbackMost)
+            : ReadbackSide;
+        if (longest <= most)
             return (width, height);
-        var scale = (double)ReadbackSide / longest;
+        var scale = (double)most / longest;
         return (Math.Max(1, (int)Math.Round(width * scale)), Math.Max(1, (int)Math.Round(height * scale)));
     }
 

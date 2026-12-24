@@ -27,27 +27,28 @@ internal static class ImagePoseImport
 
     /// <summary>
     /// The pose in <paramref name="rgba"/> (<paramref name="width"/> x <paramref name="height"/>, tight RGBA) shown turned by
-    /// <paramref name="degrees"/>: the whole shown picture as the person's box, both graphs on <paramref name="runtime"/>, then
-    /// <see cref="Source"/> (with <paramref name="options"/>, <see cref="Calibration"/> when null). Off the framework thread.
+    /// <paramref name="degrees"/>: <paramref name="area"/> (the whole shown picture when null) as the person's box, both graphs on
+    /// <paramref name="runtime"/>, then <see cref="Source"/> (with <paramref name="options"/>, <see cref="Calibration"/> when null). Off the
+    /// framework thread.
     /// </summary>
     public static ImportSource Estimate(ImagePoseRuntime runtime, byte[] rgba, int width, int height, float degrees, string label, CancellationToken token,
-        JointPoseOptions? options = null)
+        JointPoseOptions? options = null, PictureArea? area = null)
     {
         var view = new PictureView(width, height, degrees);
-        var box = view.Whole;
+        var box = area is { } marked ? view.Box(marked) : view.Whole;
         var crop = ImagePoseMath.Crop(box);
         var image = ImagePoseMath.Tensor(rgba, width, height, crop, degrees);
         token.ThrowIfCancellationRequested();
         var output = runtime.Run(image, ImagePoseMath.Cliff(box, view.ShownWidth, view.ShownHeight), token);
         token.ThrowIfCancellationRequested();
-        return Source(ImagePoseMath.Joints(output.Joints3d, output.Joints2d, crop, width, height, degrees), label, options);
+        return Source(ImagePoseMath.Joints(output.Joints3d, output.Joints2d, crop, width, height, degrees), label, options, area == null ? "picture" : "box");
     }
 
     /// <summary>
     /// The joints posed on the T-pose with <paramref name="options"/> (<see cref="Calibration"/> when null) as a <see cref="SourceKind.Image"/>
-    /// source, with its notes: what it leaves alone, and a hand left out.
+    /// source, with its notes: what it leaves alone, and a hand left out, as outside <paramref name="frame"/>.
     /// </summary>
-    public static ImportSource Source(IReadOnlyDictionary<BodyJoint, JointSample> joints, string label, JointPoseOptions? options = null)
+    public static ImportSource Source(IReadOnlyDictionary<BodyJoint, JointSample> joints, string label, JointPoseOptions? options = null, string frame = "picture")
     {
         var pose = JointPose.Build(joints, Reference.Value, options ?? Calibration) with { Tool = Tool };
         bool Out(BodyJoint index, BodyJoint pinky) =>
@@ -55,9 +56,9 @@ internal static class ImagePoseImport
         var (left, right) = (Out(BodyJoint.LeftIndex, BodyJoint.LeftPinky), Out(BodyJoint.RightIndex, BodyJoint.RightPinky));
         string[] notes = (left, right) switch
         {
-            (true, true) => [LeftAlone, "Both hands are outside the picture and left as they are."],
-            (true, false) => [LeftAlone, "The left hand is outside the picture and left as it is."],
-            (false, true) => [LeftAlone, "The right hand is outside the picture and left as it is."],
+            (true, true) => [LeftAlone, $"Both hands are outside the {frame} and left as they are."],
+            (true, false) => [LeftAlone, $"The left hand is outside the {frame} and left as it is."],
+            (false, true) => [LeftAlone, $"The right hand is outside the {frame} and left as it is."],
             _ => [LeftAlone],
         };
         return new ImportSource(SourceKind.Image, label, pose) { Notes = [.. notes] };

@@ -72,7 +72,8 @@ internal sealed class DalamudReferenceTextures : IReferenceTextureSource
 /// The reference images' windows and the section that opens them (in the main window's header popup) (p7-map row P7.10), after Brio's
 /// <c>Services/ReferenceImageService.cs</c> (<c>DrawEntityWindow</c>, <c>DrawOverlayToolbar</c>, <c>DrawZoomedImage</c>, GPL-3.0): a window
 /// per image with no title bar, see-through until the mouse is over it, which then shows the toolbar (close, lock, the name, opacity, zoom,
-/// turn and a reset, then Instant Pose's pose from this picture); a drag moves the window, a right drag pans the picture, the wheel zooms. Here a locked window lets every click through
+/// turn and a reset, then Instant Pose's box around one person and pose from this picture); a drag moves the window (or draws the box, while
+/// that is on), a right drag pans the picture, the wheel zooms. Here a locked window lets every click through
 /// (Brio's only stops it moving), so it is unlocked from the section, which lists the images with their lock and close. The view maths and the
 /// lifetime are <see cref="ReferenceView"/> and <see cref="ReferenceImages"/>; nothing is saved.
 /// </summary>
@@ -173,10 +174,10 @@ internal sealed class ReferenceImageWindows(ReferenceImages images) : IDisposabl
     private void DrawContent(ReferenceImage image, bool chrome)
     {
         var hovered = !image.Locked && ImGui.IsWindowHovered(ImGuiHoveredFlags.AllowWhenBlockedByActiveItem);
-        Mouse(image, hovered);
         var origin = ImGui.GetCursorScreenPos();
         var start = ImGui.GetCursorPos();
         var available = ImGui.GetContentRegionAvail();
+        Mouse(image, hovered, origin, available);
         if (image.Texture is DalamudReferenceTexture { Wrap: var wrap } texture)
         {
             var size = new Vector2(texture.Width, texture.Height);
@@ -184,9 +185,19 @@ internal sealed class ReferenceImageWindows(ReferenceImages images) : IDisposabl
             if (ReferenceView.Corners(size, available, image.Zoom, image.Pan, image.Rotation) is { } corners)
                 ImGui.GetWindowDrawList().AddImageQuad(wrap.Handle, origin + corners[0], origin + corners[1], origin + corners[2], origin + corners[3],
                     new Vector2(0, 0), new Vector2(1, 0), new Vector2(1, 1), new Vector2(0, 1), ImGui.GetColorU32(new Vector4(1, 1, 1, image.Opacity)));
+            if ((chrome || image.Marking) && image.Area is { } area &&
+                ReferenceView.AreaBox(size, available, image.Zoom, image.Pan, image.Rotation, area) is var (min, max))
+            {
+                // Dark under the accent, so it shows on any picture.
+                var scale = Theme.Current.Metrics.Scale;
+                var draw = ImGui.GetWindowDrawList();
+                draw.AddRect(origin + min, origin + max, 0xAA000000, 0, ImDrawFlags.None, 4 * scale);
+                draw.AddRect(origin + min, origin + max, ImGui.GetColorU32(Theme.Current.Palette.Accent), 0, ImDrawFlags.None, 2 * scale);
+            }
         }
         ImGui.Dummy(available);
-        if (chrome)
+        // Out of the way while a box is drawn, which may reach the picture's top.
+        if (chrome && image.Drag != ReferenceDrag.Mark)
         {
             ImGui.SetCursorPos(start);
             if (image.Loading)
@@ -200,26 +211,44 @@ internal sealed class ReferenceImageWindows(ReferenceImages images) : IDisposabl
         image.Hovered = hovered;
     }
 
-    /// <summary>Brio's mouse: the wheel zooms, a drag moves the window, a right drag pans; held until the button is let go. None while locked.</summary>
-    private static void Mouse(ReferenceImage image, bool hovered)
+    /// <summary>
+    /// Brio's mouse: the wheel zooms, a drag moves the window, a right drag pans; held until the button is let go. While the box is being
+    /// marked, a drag draws it instead, and letting go ends the marking (a click doesn't: it draws nothing). None while locked.
+    /// </summary>
+    private static void Mouse(ReferenceImage image, bool hovered, Vector2 origin, Vector2 available)
     {
         if (image.Locked)
         {
             image.Drag = ReferenceDrag.None;
+            image.Marking = false;
             return;
         }
         var io = ImGui.GetIO();
-        if (hovered && io.MouseWheel != 0)
+        if (hovered && io.MouseWheel != 0 && image.Drag != ReferenceDrag.Mark)
             image.Zoom = ReferenceView.ZoomByWheel(image.Zoom, io.MouseWheel);
         if (image.Drag == ReferenceDrag.None && hovered && !ImGui.IsAnyItemHovered() && !ImGui.IsAnyItemActive())
         {
             if (ImGui.IsMouseClicked(ImGuiMouseButton.Left))
-                image.Drag = ReferenceDrag.Move;
+            {
+                image.Drag = image.Marking ? ReferenceDrag.Mark : ReferenceDrag.Move;
+                image.MarkFrom = io.MousePos - origin;
+            }
             else if (ImGui.IsMouseClicked(ImGuiMouseButton.Right))
                 image.Drag = ReferenceDrag.Pan;
+            else if (image.Marking)
+                ImGui.SetTooltip("Drag a box around the person.");
         }
         switch (image.Drag)
         {
+            case ReferenceDrag.Mark when image.Texture is { } texture:
+                var area = ReferenceView.Area(new Vector2(texture.Width, texture.Height), available, image.Zoom, image.Pan, image.Rotation,
+                    image.MarkFrom, io.MousePos - origin);
+                image.Area = area ?? image.Area;
+                if (ImGui.IsMouseDown(ImGuiMouseButton.Left))
+                    break;
+                image.Drag = ReferenceDrag.None;
+                image.Marking = area == null;
+                break;
             case ReferenceDrag.Move when ImGui.IsMouseDown(ImGuiMouseButton.Left):
                 ImGui.SetWindowPos(ImGui.GetWindowPos() + io.MouseDelta);
                 break;
@@ -233,8 +262,8 @@ internal sealed class ReferenceImageWindows(ReferenceImages images) : IDisposabl
     }
 
     /// <summary>
-    /// Brio's toolbar over the picture's top: close, lock, opacity, zoom, rotation, a reset of the view, then the name last, so a long name or
-    /// a narrow window cuts the name rather than the controls.
+    /// Brio's toolbar over the picture's top: close, lock, opacity, zoom, rotation, a reset of the view, the box around one person and pose from
+    /// picture, then the name last, so a long name or a narrow window cuts the name rather than the controls; the sliders narrow first.
     /// </summary>
     private void DrawToolbar(ReferenceImage image)
     {
@@ -242,7 +271,8 @@ internal sealed class ReferenceImageWindows(ReferenceImages images) : IDisposabl
         var style = ImGui.GetStyle();
         var top = ImGui.GetCursorScreenPos();
         var height = ImGui.GetFrameHeight() + style.ItemSpacing.Y * 2;
-        ImGui.GetWindowDrawList().AddRectFilled(top, top + new Vector2(ImGui.GetContentRegionAvail().X, height), 0xAA000000, 8 * scale);
+        var room = ImGui.GetContentRegionAvail().X;
+        ImGui.GetWindowDrawList().AddRectFilled(top, top + new Vector2(room, height), 0xAA000000, 8 * scale);
         ImGui.SetCursorPos(ImGui.GetCursorPos() + new Vector2(8 * scale, style.ItemSpacing.Y));
         if (Ui.IconButton("reference-close", FontAwesomeIcon.Times, "Close this image."))
         {
@@ -255,7 +285,9 @@ internal sealed class ReferenceImageWindows(ReferenceImages images) : IDisposabl
         if (UiHelpers.IconToggle("reference-lock", FontAwesomeIcon.Lock, ref locked,
                 "Lock the image so clicks pass through. Unlock it from the Reference images button."))
             image.Locked = locked;
-        var width = 90 * scale;
+        // What the buttons (each a frame's height square) and the gaps leave the three sliders.
+        var buttons = ImagePose != null ? 6 : 3;
+        var width = Math.Clamp((room - 16 * scale - buttons * ImGui.GetFrameHeight() - (buttons + 2) * style.ItemSpacing.X) / 3, 40 * scale, 90 * scale);
         ImGui.SameLine();
         ImGui.SetNextItemWidth(width);
         var opacity = image.Opacity * 100f;
@@ -284,6 +316,15 @@ internal sealed class ReferenceImageWindows(ReferenceImages images) : IDisposabl
         }
         if (ImagePose != null)
         {
+            ImGui.SameLine();
+            var marking = image.Marking;
+            if (UiHelpers.IconToggle("reference-box", FontAwesomeIcon.CropAlt, ref marking, image.Marking
+                    ? "Drag a box around the person. Click here to stop."
+                    : "Pose from one person only: drag a box around them. For pictures with several people."))
+                image.Marking = marking;
+            ImGui.SameLine();
+            if (Ui.IconButton("reference-box-clear", FontAwesomeIcon.Expand, "Remove the box and use the whole picture.", image.Area != null))
+                image.Area = null;
             ImGui.SameLine();
             ImagePoseUi.DrawToolbarButton(ImagePose, image);
         }

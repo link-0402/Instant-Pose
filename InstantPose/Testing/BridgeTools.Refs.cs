@@ -1,11 +1,12 @@
 using System.Text.Json.Nodes;
+using InstantPose.ImagePose;
 using InstantPose.Windows;
 
 namespace InstantPose.Testing;
 
 /// <summary>
-/// The reference images tool (P7.10): the open images and their views, an image opened (waiting for its load), its zoom, opacity, turn and lock
-/// set, and images closed, through the same <see cref="ReferenceImages"/> the Reference images button uses. Session only: nothing touches the
+/// The reference images tool (P7.10): the open images and their views, an image opened (waiting for its load), its zoom, opacity, turn, lock
+/// and box set, and images closed, through the same <see cref="ReferenceImages"/> the Reference images button uses. Session only: nothing touches the
 /// configuration.
 /// </summary>
 internal sealed partial class BridgeTools
@@ -47,8 +48,15 @@ internal sealed partial class BridgeTools
                 var rotation = RefsNumber(arguments, "rotation");
                 bool? locked = arguments["locked"] is null ? null
                     : arguments["locked"] is JsonValue flag && flag.TryGetValue<bool>(out var value) ? value : throw new ArgumentException("locked: give true or false.");
-                if (zoom == null && opacity == null && rotation == null && locked == null)
-                    throw new ArgumentException("Give at least one of zoom, opacity, rotation and locked.");
+                // Four fractions of the picture as shown, or an empty array to remove the box.
+                var area = arguments["area"] switch
+                {
+                    null => null,
+                    JsonArray { Count: 0 } => [],
+                    var node => Numbers(node, "area", 4),
+                };
+                if (zoom == null && opacity == null && rotation == null && locked == null && area == null)
+                    throw new ArgumentException("Give at least one of zoom, opacity, rotation, locked and area.");
                 return OnFramework(() =>
                 {
                     var image = references.Find(id) ?? throw new ArgumentException($"No reference image has id {id}.");
@@ -60,6 +68,15 @@ internal sealed partial class BridgeTools
                         image.Rotation = r;
                     if (locked is { } l)
                         image.Locked = l;
+                    if (area is { Length: 0 })
+                        image.Area = null;
+                    else if (area != null)
+                    {
+                        var texture = image.Texture ?? throw new ArgumentException($"{image.Name} is still loading.");
+                        var view = new PictureView(texture.Width, texture.Height, image.Rotation);
+                        image.Area = view.Area(area[0] * view.ShownWidth, area[1] * view.ShownHeight, area[2] * view.ShownWidth, area[3] * view.ShownHeight)
+                                     ?? throw new ArgumentException("area: nothing of it is on the picture.");
+                    }
                     var node = RefsNode($"Set image {id}.");
                     node["image"] = RefNode(image);
                     return node;
@@ -118,5 +135,17 @@ internal sealed partial class BridgeTools
         ["rotation"] = Round(image.Rotation),
         ["pan"] = new JsonArray(Round(image.Pan.X), Round(image.Pan.Y)),
         ["locked"] = image.Locked,
+        ["area"] = AreaNode(image),
     };
+
+    // The box as refs_set takes it, null without one.
+    private static JsonArray? AreaNode(ReferenceImage image)
+    {
+        if (image.Area is not { } area || image.Texture is not { } texture)
+            return null;
+        var view = new PictureView(texture.Width, texture.Height, image.Rotation);
+        var box = view.Box(area);
+        return new JsonArray(Round((float)(box.X1 / view.ShownWidth)), Round((float)(box.Y1 / view.ShownHeight)),
+            Round((float)(box.X2 / view.ShownWidth)), Round((float)(box.Y2 / view.ShownHeight)));
+    }
 }
