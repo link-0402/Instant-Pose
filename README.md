@@ -2,8 +2,6 @@
 
 A Dalamud plugin for posing actors and building GPose scenes: bone posing with a gizmo, IK and mirroring, actors, camera, lighting, environment and stage tools. Open it with `/ipose`.
 
-Instant Pose is in testing: expect rough edges, and back up poses you care about.
-
 To put a hand on a body, select the hand and use **Place on body** under **Reach to**: click a spot in the view, or pick a place such as a shoulder, the waist or a thigh from the list. A place is listed only when it was found on that body.
 
 With **Keep out of bodies** on in the IK row, a dragged hand or foot goes where you drag it and the elbow or knee swings around bodies. When you drag the hips, the knees do the same.
@@ -16,8 +14,7 @@ With **Keep out of bodies** on in the IK row, a dragged hand or foot goes where 
    https://raw.githubusercontent.com/link-0402/DalamudPlugins/main/repo.json
    ```
 
-2. On the same page, tick **Get plugin testing builds** and save.
-3. Install **Instant Pose** from `/xlplugins`.
+2. Save, then install **Instant Pose** from `/xlplugins`.
 
 ## Build
 

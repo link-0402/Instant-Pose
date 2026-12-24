@@ -19,7 +19,7 @@ internal static class ChangelogCatalog
 {
     public static IReadOnlyList<ChangelogRelease> Releases { get; } =
     [
-        Release("0.2.3",
+        Release("1.0.0",
             Highlight("Hand contact: drag a hand onto a body and the palm rests on it."),
             Highlight("Place on body: click a spot on a body to put the selected hand there. It's under Reach to."),
             Highlight("Whole arm: the shoulder and back help a dragged hand reach."),
