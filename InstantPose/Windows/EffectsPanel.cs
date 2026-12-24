@@ -182,8 +182,8 @@ internal sealed class EffectsPanel(Action closeOnEscape)
                 help: "Shows one stage on its own; no later effect is drawn over it.");
             edit.Combo("AO in the game's lighting (test)", "##fx-dl-midframe", "##fx-dl-mid-", AoMidFrameNames, (int)edit.Next.AoMidFrame,
                 static (n, v) => n with { AoMidFrame = (AoMidFrameMode)v },
-                help: "Prototype: writes the AO into the game's own AO texture before the game lights the scene, so it darkens ambient " +
-                      "light only and transparents, fog and effects draw over it. Replace takes the game's SSAO's place, Multiply adds to it.");
+                help: "Prototype: writes the AO into the game's own AO texture before the game lights the scene, so the game applies it " +
+                      "to its lights itself and transparents, fog and effects draw over it. Replace takes the game's SSAO's place, Multiply adds to it.");
             if (fx.Status.AoMidFrame is { Mode: not AoMidFrameMode.Off } mid)
             {
                 var tex = mid.GameAoWidth > 0 ? $"game AO {mid.GameAoWidth}x{mid.GameAoHeight} fmt {mid.GameAoFormat}" : "game AO not found yet";

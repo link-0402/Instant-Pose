@@ -96,7 +96,7 @@
     <Compile Include="..\InstantPose\Graphics\SsgiPass.cs" Link="Plugin\Graphics\SsgiPass.cs" />
     <Compile Include="..\InstantPose\Graphics\AmbientOcclusionShaderSource.cs" Link="Plugin\Graphics\AmbientOcclusionShaderSource.cs" />
     <Compile Include="..\InstantPose\Graphics\AmbientOcclusionPass.cs" Link="Plugin\Graphics\AmbientOcclusionPass.cs" />
-    <Compile Include="..\InstantPose\Graphics\CompositeBindTracker.cs" Link="Plugin\Graphics\CompositeBindTracker.cs" />
+    <Compile Include="..\InstantPose\Graphics\GameAoBindTracker.cs" Link="Plugin\Graphics\GameAoBindTracker.cs" />
     <Compile Include="..\InstantPose\Graphics\D3D11FullStateBackup.cs" Link="Plugin\Graphics\D3D11FullStateBackup.cs" />
     <Compile Include="..\InstantPose\Graphics\DepthLightingShaderSource.cs" Link="Plugin\Graphics\DepthLightingShaderSource.cs" />
     <Compile Include="..\InstantPose\Graphics\DepthLightingPass.cs" Link="Plugin\Graphics\DepthLightingPass.cs" />

@@ -233,7 +233,7 @@ float4 PS_LinearToSrgb(VSOut i) : SV_Target
         return gpu.Ready;
     }
 
-    /// <param name="aoWrittenToGame">The mid-frame AO went into the game's AO texture this frame and the composite read it
+    /// <param name="aoWrittenToGame">The mid-frame AO went into the game's AO texture this frame
     /// (<see cref="RenderAoToGame"/>): no AO pass here.</param>
     public bool Render(nint context, nint backbufferTex, nint depthTex, in PostFxFrameData frame, in PostFxCaptureInputs captures = default,
         nint solidDepthTex = 0, bool aoWrittenToGame = false)
@@ -450,11 +450,12 @@ float4 PS_LinearToSrgb(VSOut i) : SV_Target
     }
 
     /// <summary>
-    /// Mid-frame AO (debug prototype), called at the game's opaque composite bind: the AO pass writes the game's AO texture
+    /// Mid-frame AO (debug prototype), called right after the game made its AO texture, before its lights: the AO pass writes it
     /// through <paramref name="gameAoRtv"/> (<see cref="AmbientOcclusionPass.ExecuteToGame"/>), inside a
     /// <see cref="D3D11FullStateBackup"/> block and without touching the backbuffer. It draws at the frame index the coming
-    /// <see cref="Render"/> takes, so the AO history carries on from frame to frame. That Render runs no AO when told the
-    /// composite read it, and otherwise composites the history this draw already made (no second accumulation).
+    /// <see cref="Render"/> takes, so the AO history carries on from frame to frame; that Render, told of it, runs no AO. The AO
+    /// is the solid layer's, as the game's own is: this frame's hair isn't drawn yet, and the depth with hair still holds the
+    /// last frame's.
     /// </summary>
     public bool RenderAoToGame(nint context, nint depthTex, in PostFxFrameData frame, in PostFxCaptureInputs captures, nint solidDepthTex,
         nint gameAoRtv, uint gameAoWidth, uint gameAoHeight, bool multiply)
@@ -472,11 +473,11 @@ float4 PS_LinearToSrgb(VSOut i) : SV_Target
         var depthSrv = EnsureDepthSrv(depthTex);
         if (depthSrv == 0)
             return false;
-        var solidDepthSrv = solidDepthTex == depthTex
-            ? depthSrv
-            : EnsureDepthSrvCore(solidDepthTex, ref cachedSolidDepthTex, ref cachedSolidDepthSrv, recordMetrics: false);
+        if (solidDepthTex != 0 && solidDepthTex != depthTex)
+            depthSrv = EnsureDepthSrvCore(solidDepthTex, ref cachedSolidDepthTex, ref cachedSolidDepthSrv, recordMetrics: false);
+        if (depthSrv == 0)
+            return false;
         var gbufAvailable = frame.CaptureGBuffer && captures.GBufferNormalSrv != 0;
-        var hairGBufAvailable = frame.CaptureGBuffer && captures.HairGBufferNormalSrv != 0;
         var index = frameIndex + 1;
 
         var ctx = new PostFxExecContext
@@ -497,15 +498,11 @@ float4 PS_LinearToSrgb(VSOut i) : SV_Target
             DepthWidth = LastDepthWidth,
             DepthHeight = LastDepthHeight,
             FrameIndex = index,
-            SolidDepthSrv = solidDepthSrv,
+            SolidDepthSrv = depthSrv,
             GBufNormalSrv = gbufAvailable ? captures.GBufferNormalSrv : 0,
             GBufMaterialSrv = gbufAvailable ? captures.GBufferMaterialSrv : 0,
             GBufAlbedoSrv = gbufAvailable ? captures.GBufferAlbedoSrv : 0,
             GBufferScale = SanitizeScale(captures.GBufferScale),
-            HairGBufNormalSrv = hairGBufAvailable ? captures.HairGBufferNormalSrv : 0,
-            HairGBufMaterialSrv = hairGBufAvailable ? captures.HairGBufferMaterialSrv : 0,
-            HairGBufAlbedoSrv = hairGBufAvailable ? captures.HairGBufferAlbedoSrv : 0,
-            HairGBufferScale = SanitizeScale(captures.HairGBufferScale),
             Frame = frame,
         };
 

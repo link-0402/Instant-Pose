@@ -22,7 +22,7 @@ internal static unsafe class MidFrameAoGpuScenarios
         Scenarios.Run(VerifyMidFrameAoReplaceMultiplyAndStateWarp);
         Scenarios.Run(VerifyMidFrameAoSkipsEndOfFrameAndKeepsHistoryWarp);
         Scenarios.Run(VerifyMidFrameAoDlssSubRectWarp);
-        Scenarios.Run(VerifyMidFrameAoKeepsGameOnHairWarp);
+        Scenarios.Run(VerifyMidFrameAoIsTheSolidLayersWarp);
         Scenarios.Run(VerifyMidFrameAoStateReferencesWarp);
     }
 
@@ -157,7 +157,7 @@ internal static unsafe class MidFrameAoGpuScenarios
         {
             var frame = rig.Frame();
 
-            // The game's state at its composite bind: its AO texture in PS slot 1 (bound as a shader resource while we draw
+            // The game's state while we draw: its AO texture in PS slot 1 (bound as a shader resource while we draw
             // into it), and some viewport. Both must be as they were afterwards.
             var srv = rig.GameAoSrv;
             D3D11Interop.ContextPSSetShaderResources(rig.Context, 1, 1, &srv);
@@ -247,7 +247,7 @@ internal static unsafe class MidFrameAoGpuScenarios
             Assertions.Check(ok && rig.Ao.AccumulatedFrames == 2 && !rig.Ao.LastHistoryReset,
                 $"The next frame's mid-frame AO keeps the history ({rig.Ao.AccumulatedFrames}, reset {rig.Ao.LastHistoryReset})");
 
-            // Frame 3: no mid-frame (the composite wasn't found): the end of the frame draws the AO, on the same history.
+            // Frame 3: no mid-frame (the game's AO wasn't found): the end of the frame draws the AO, on the same history.
             var after3 = rig.RenderEndOfFrame(depthTex, frame, aoWrittenToGame: false);
             var crease = Pixel(after3, W / 2, H / 2);
             Assertions.Check(crease.R < 200 && rig.Ao.AccumulatedFrames == 3 && !rig.Ao.LastHistoryReset,
@@ -258,8 +258,8 @@ internal static unsafe class MidFrameAoGpuScenarios
             Assertions.Check(ok && rig.Ao.AccumulatedFrames == 4 && !rig.Ao.LastHistoryReset,
                 $"Switching back to mid-frame keeps the history ({rig.Ao.AccumulatedFrames})");
 
-            // Frame 4's composite read another texture (the check withheld the flag): the end of the frame draws the AO from
-            // the history the mid-frame draw made, without accumulating the frame a second time.
+            // Frame 4's end isn't told of the mid-frame draw: it draws the AO from the history that made, without accumulating
+            // the frame a second time.
             var after4 = rig.RenderEndOfFrame(depthTex, frame, aoWrittenToGame: false);
             var crease4 = Pixel(after4, W / 2, H / 2);
             Assertions.Check(crease4.R < 200 && rig.Ao.AccumulatedFrames == 4 && !rig.Ao.LastHistoryReset,
@@ -304,12 +304,13 @@ internal static unsafe class MidFrameAoGpuScenarios
         }
     }
 
-    static void VerifyMidFrameAoKeepsGameOnHairWarp()
+    static void VerifyMidFrameAoIsTheSolidLayersWarp()
     {
         using var rig = Rig.Create("hair");
         if (rig == null)
             return;
-        // Hair 3 cm in front of the crease (render columns 70-89; T texels 35-44): the game's AO texture is the opaque layer's.
+        // Hair 3 cm in front of the crease (render columns 70-89; T texels 35-44) in the depth with hair, which is still the last
+        // frame's: the game's AO texture is the solid layer's, and so is what goes into it.
         var depthTex = CreateDepth(rig.Device, rig.VCorner(1f, (70, 90)));
         var solidTex = CreateDepth(rig.Device, rig.VCorner(1f));
         try
@@ -317,22 +318,19 @@ internal static unsafe class MidFrameAoGpuScenarios
             var frame = rig.Frame();
             rig.FillGameAo(200, 0);
             rig.Ao.ResetHistory();
-            var ok = rig.Pipeline.RenderAoToGame(rig.Context, depthTex, frame, default, solidTex, rig.GameAoRtv, TW, TH, multiply: false);
-            var t = rig.ReadGameAo();
-            var hair = Texel(t, TW / 2, TH / 2);
-            var body = Texel(t, 28, TH / 2);
-            Assertions.Check(ok && hair.R == 200 && body.R != 200,
-                $"Replace keeps the game's AO under hair ({hair.R} = 200) and writes ours beside it ({body.R})");
-
+            var ok = rig.Pipeline.RenderAoToGame(rig.Context, solidTex, frame, default, solidTex, rig.GameAoRtv, TW, TH, multiply: false);
+            var solid = rig.ReadGameAo();
             rig.FillGameAo(200, 0);
             rig.Ao.ResetHistory();
-            ok = rig.Pipeline.RenderAoToGame(rig.Context, depthTex, frame, default, solidTex, rig.GameAoRtv, TW, TH, multiply: true);
-            t = rig.ReadGameAo();
-            var mHair = Texel(t, TW / 2, TH / 2);
-            var mBody = Texel(t, 28, TH / 2);
-            var expectBody = 200f * body.R / 255f;
-            Assertions.Check(ok && mHair.R == 200 && MathF.Abs(mBody.R - expectBody) <= 2f,
-                $"Multiply keeps the game's AO under hair ({mHair.R} = 200) and multiplies beside it ({mBody.R}, expected {expectBody:F1})");
+            ok &= rig.Pipeline.RenderAoToGame(rig.Context, depthTex, frame, default, solidTex, rig.GameAoRtv, TW, TH, multiply: false);
+            var withHair = rig.ReadGameAo();
+            var crease = Texel(withHair, TW / 2, TH / 2);
+            Assertions.Check(ok && crease.R < 180 && withHair.AsSpan().SequenceEqual(solid),
+                $"The AO behind hair is written, and hair changes none of it (crease {crease.R}, without hair {Texel(solid, TW / 2, TH / 2).R})");
+            // The next frame carries the history on: the solid depth's view is kept while Render uses the other depth.
+            rig.RenderEndOfFrame(depthTex, frame, aoWrittenToGame: true);
+            ok = rig.Pipeline.RenderAoToGame(rig.Context, depthTex, frame, default, solidTex, rig.GameAoRtv, TW, TH, multiply: false);
+            Assertions.Check(ok && rig.Ao.AccumulatedFrames == 2 && !rig.Ao.LastHistoryReset, $"The history carries on ({rig.Ao.AccumulatedFrames})");
         }
         finally
         {
@@ -391,7 +389,7 @@ internal static unsafe class MidFrameAoGpuScenarios
             }, out dss);
             Assertions.Check(cb != 0 && vb != 0 && ib != 0 && sampler != 0 && blend != 0 && raster != 0 && dss != 0, "Game-side state objects made");
 
-            // The game's state at its composite bind, in slots our draws use and slots they don't.
+            // The game's state, in slots our draws use and slots they don't.
             var srv = rig.GameAoSrv;
             var cbp = cb;
             var smp = sampler;

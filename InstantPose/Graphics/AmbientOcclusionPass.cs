@@ -83,8 +83,8 @@ internal sealed unsafe class AmbientOcclusionPass : IPostFxPass
     /// <summary>
     /// Mid-frame (debug prototype): runs the AO into the history as <see cref="Execute"/> does, then writes it into the game's
     /// AO texture over <see cref="GameAoTexture.ValidRect"/> instead of compositing it: RGB only (never A), replacing the
-    /// game's AO or, with <paramref name="multiply"/>, multiplying it, both only as far as ours applies (not on hair, the sky
-    /// or past the distance fade). The caller keeps the game's state around it.
+    /// game's AO or, with <paramref name="multiply"/>, multiplying it, both only as far as ours applies (not on the sky or past
+    /// the distance fade). The caller keeps the game's state around it.
     /// </summary>
     public bool ExecuteToGame(in PostFxExecContext ctx, nint gameAoRtv, uint gameAoWidth, uint gameAoHeight, bool multiply)
     {
@@ -151,7 +151,7 @@ internal sealed unsafe class AmbientOcclusionPass : IPostFxPass
         // consecutive frames: a frame without AO (bypass, a G-Buffer view, a failed draw) leaves it behind the scene.
         var key = new HistoryKey(ctx.Frame.View, ctx.Frame.Projection, aoW, aoH, cb.DepthScale, cb.RadiusMeters,
             cb.ThicknessMeters, cb.Slices, cb.Steps, cb.Flags, ctx.DepthSrv);
-        // Already accumulated this frame (a mid-frame draw the composite didn't take): composite that history, don't add to it.
+        // Already accumulated this frame (a mid-frame draw the end of the frame wasn't told of): composite that history, don't add to it.
         var sameFrame = accumulated > 0 && ctx.FrameIndex == lastFrameIndex && lastKey is { } prev && prev.Matches(key);
         if (!sameFrame)
         {
@@ -291,7 +291,7 @@ internal sealed unsafe class AmbientOcclusionPass : IPostFxPass
         {
             psToGame = toGame.PixelShader("PS_AoToGame");
             // PS_AoToGame's output is premultiplied by how much of ours applies (a). Replace: ours + game (1 - a), that is
-            // lerp(game, vis, a), so the game's AO stays where ours fades out, on hair and on the sky.
+            // lerp(game, vis, a), so the game's AO stays where ours fades out and on the sky.
             var replace = new D3D11Interop.D3D11BlendDesc
             {
                 Rt0 = new D3D11Interop.D3D11RenderTargetBlendDesc
