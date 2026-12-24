@@ -643,6 +643,7 @@ internal static class AppearanceScenarios
         Check(game.Count("SetGear 201 0") == 1, "a hat toggle that hid nothing: drawn");
         looks.DrawHat(You, mine);
         Check(game.Actors[You].Drawn.Gear[GearSlot.Head] == mine, "the changed hat drawn once it shows again");
+        Check(looks.OwnHat(You, other) && !looks.OwnHat(You, mine) && !looks.OwnHat(You + 1, other), "own hat: the one a set put on, no other and on no other actor");
         looks.Redraw(You);
         looks.DrawHat(You, other);
         Check(game.Count("SetGear 201 0") == 2, "but not on an actor redrawing");

@@ -105,7 +105,7 @@ internal sealed class PoseSession : IDisposable
             // The route to plugins waits for the look's own changes to be reverted; a spawn's collection redraw waits for a redraw of ours.
             Links = new ActorLinks(LinkGame, Looks, Profiles, Spawns, message => log.Warning(message),
                 index => Appearances.Baseline.Find(index) != null || Appearances.Redrawing(index) != null, index => Appearances.Redrawing(index) != null, Switches,
-                Appearances.LookPut, Appearances.DrawHat);
+                Appearances.LookPut, Appearances.DrawHat, Appearances.OwnHat);
             Mcdf = new McdfQueue(McdfFolders, SpawnSettled, Links.ApplyMcdf, message => log.Warning(message));
             Gaze = new GazeGame(Tracker, Writer, () => GPose.IsGPosing);
             Gazes = new ActorGazes(Gaze);

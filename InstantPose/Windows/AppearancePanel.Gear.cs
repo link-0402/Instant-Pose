@@ -144,8 +144,9 @@ internal sealed partial class AppearancePanel
                     $"{StateHelp[i]}\nOnly this actor in this GPose; nothing is saved or sent to the server. Revert restores its gear.") && drawn != null)
                 WriteGear(session, index, (GearStates.Apply(drawn, state), GearStates.Mask(state)));
         }
-        ImGui.SameLine();
-        Ui.Hint("This actor, this GPose.");
+        const string scope = "This actor, this GPose.";
+        UiHelpers.SameLineIfFits(ImGui.CalcTextSize(scope).X);
+        Ui.Hint(scope);
     }
 
     /// <summary>One slot: the item's icon, its name, its ids, its dyes, and on the head's and main hand's rows their toggles.</summary>

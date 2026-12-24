@@ -83,7 +83,7 @@ internal static partial class ActorScenarios
     }
 
     /// <summary>The names a state applies, its colours by name and anything else by its path: "HairDiffuse, SkinDiffuse".</summary>
-    private static string Applied(string state)
+    internal static string Applied(string state)
     {
         var found = new List<string>();
         void Walk(JsonNode? node, string path)
@@ -149,6 +149,25 @@ internal static partial class ActorScenarios
             "colours read: a state that isn't Glamourer's, or of another version, has none");
         Assertions.Check(LookColours.Read(StateWith(White), customize, null)?.Names.IsSupersetOf(["HairDiffuse", "SkinDiffuse"]) == true,
             "colours read: without the game's lists every colour counts as the user's");
+    }
+
+    /// <summary>
+    /// What goes on over a scene's look: the user's colours and the advanced dyes, no gear or customize. A colour the state's own bytes draw is
+    /// the game's from before a colour changed here in place, so it stays off.
+    /// </summary>
+    static void ColoursBeyondLook()
+    {
+        var look = ColouredLook().Customize;
+        var (readable, over) = LookColours.Beyond(StateWith(White), look, DrawnColour);
+        Assertions.Check(readable && Applied(over!) == "HairDiffuse, LeftEye, RightEye, SkinDiffuse" && Opened(over!)["Materials"]?["01020304"] != null,
+            $"state over a look: the user's colours and the dyes only ({(over == null ? "none" : Applied(over))})");
+        var recoloured = Byte(ColouredLook(), CustomizeIndex.HairColor, 3).Customize;
+        Assertions.Check(LookColours.Beyond(StateWith(), recoloured, DrawnColour).State is { } stale && Applied(stale) == "",
+            "state over a look: the game's old hair colour doesn't go over one changed since");
+        var bare = Opened(StateWith());
+        bare.Remove("Materials");
+        Assertions.Check(LookColours.Beyond(State(bare), look, DrawnColour) == (true, null), "state over a look: with no colours or dyes there is nothing to put on");
+        Assertions.Check(LookColours.Beyond("SAVED", look, DrawnColour) == (false, null), "state over a look: one that can't be read says so");
     }
 
     /// <summary>Which edits change which colour: its own byte, and a switch only when it is flipped.</summary>

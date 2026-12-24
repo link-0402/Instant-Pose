@@ -385,7 +385,11 @@ internal sealed class ActorAppearances(IAppearanceGame game, Action<string>? war
         }, null);
     }
 
-    /// <summary>Draws a hat changed while Glamourer hid it, as it shows the one from before again; a redraw under way draws it already.</summary>
+    /// <summary>Whether a change here put <paramref name="hat"/> on the actor.</summary>
+    public bool OwnHat(int objectIndex, LookGear hat) => Overrides.Find(objectIndex) is { } held && game.Tracked(objectIndex) == held.Actor
+        && (held.Fields & LookBits.GearSlot(GearSlot.Head)) != 0 && held.Values.Gear[GearSlot.Head] == hat;
+
+    /// <summary>Draws a hat put on here, as Glamourer shows the one from before again; a redraw under way draws it already.</summary>
     public void DrawHat(int objectIndex, LookGear hat)
     {
         if (!redraws.ContainsKey(objectIndex) && Resolve(objectIndex).Actor is { } actor)

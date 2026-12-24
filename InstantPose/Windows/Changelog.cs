@@ -60,6 +60,8 @@ internal static class ChangelogCatalog
             Entry("Fixed a spawned actor's old hair or face coming back when you edit its look again after putting a Glamourer design or an MCDF on it."),
             Entry("Fixed Revert not bringing a spawned actor's own look back after you take a Glamourer design off it."),
             Entry("Fixed a hidden hat or weapon showing again on a spawned actor when you change its appearance."),
+            Entry("Fixed a hat staying on when you take it off or revert it."),
+            Entry("Fixed the hat you picked turning back into the old one when you hide it and show it again, when looks go through Glamourer."),
             Entry("Fixed the hat, visor, weapon and ear buttons being wrong after a Glamourer design is put on, when looks go through Glamourer."),
             Entry("Fixed a colour set in Glamourer staying when you click the swatch that's already selected."),
             Entry("Fixed one scene's picture showing on the other scenes and poses in its folder."),

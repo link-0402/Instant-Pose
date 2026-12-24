@@ -61,10 +61,9 @@ internal sealed class LookColours
     {
         try
         {
-            if (Open(state) is not { } json || json["Parameters"] is not JsonObject parameters)
+            if (Open(state) is not { } json)
                 return null;
-            var names = parameters.Where(pair => pair.Value is JsonObject value && (bool?)value["Apply"] == true && !Games(pair.Key, value, customize, drawn))
-                .Select(pair => pair.Key).ToHashSet();
+            var names = Own(json, customize, drawn);
             if (names.Count == 0)
                 return null;
             ApplyNone(json);
@@ -77,11 +76,63 @@ internal sealed class LookColours
         }
     }
 
-    /// <summary>A Glamourer state that applies these colours only.</summary>
-    public string State()
+    /// <summary>
+    /// What a saved <paramref name="state"/> has that a saved look drawn with <paramref name="customize"/> doesn't: a state with the user's own
+    /// colours and the advanced dyes, null when it has neither. The rest stays off: a part changed here in place isn't in the state, which would
+    /// draw the one from before over the look. For the same reason a colour the state's own customize bytes draw isn't the user's. Whether the
+    /// state could be read.
+    /// </summary>
+    public static (bool Readable, string? State) Beyond(string state, byte[] customize, Func<CustomizePalette, byte, byte, byte, uint?>? drawn)
     {
-        var json = (JsonObject)state.DeepClone();
-        foreach (var name in Names)
+        try
+        {
+            if (Open(state) is not { } json)
+                return (false, null);
+            var names = Own(json, customize, drawn);
+            names.IntersectWith(Own(json, Stated(json, customize), drawn));
+            var dyes = json["Materials"] as JsonObject;
+            if (names.Count == 0 && dyes is not { Count: > 0 })
+                return (true, null);
+            json.Remove("Materials");
+            ApplyNone(json);
+            if (dyes != null)
+                json["Materials"] = dyes;
+            return (true, Pack(json, names));
+        }
+        catch (Exception e) when (e is FormatException or InvalidOperationException)
+        {
+            return (false, null);
+        }
+    }
+
+    private static HashSet<string> Own(JsonObject json, byte[] customize, Func<CustomizePalette, byte, byte, byte, uint?>? drawn) =>
+        json["Parameters"] is not JsonObject parameters ? []
+            : parameters.Where(pair => pair.Value is JsonObject value && (bool?)value["Apply"] == true && !Games(pair.Key, value, customize, drawn))
+                .Select(pair => pair.Key).ToHashSet();
+
+    // The bytes the colours come from as the state has them, the others as given.
+    private static byte[] Stated(JsonObject json, byte[] customize)
+    {
+        var bytes = (byte[])customize.Clone();
+        foreach (var (name, index) in new[]
+                 {
+                     ("Gender", ActorLook.Sex), ("Clan", ActorLook.Tribe), ("SkinColor", CustomizeIndex.SkinColor), ("HairColor", CustomizeIndex.HairColor),
+                     ("Highlights", CustomizeIndex.Highlights), ("HighlightsColor", CustomizeIndex.HighlightsColor), ("EyeColorLeft", CustomizeIndex.EyeColorLeft),
+                     ("EyeColorRight", CustomizeIndex.EyeColorRight), ("TattooColor", CustomizeIndex.TattooColor), ("Lipstick", CustomizeIndex.Mouth),
+                     ("LipColor", CustomizeIndex.LipColor), ("MuscleMass", CustomizeIndex.MuscleMass), ("FacePaint", CustomizeIndex.FacePaint),
+                     ("FacePaintColor", CustomizeIndex.FacePaintColor),
+                 })
+            if ((json["Customize"]?[name] as JsonObject)?["Value"] is JsonValue held && held.TryGetValue(out byte value))
+                bytes[index] = value;
+        return bytes;
+    }
+
+    /// <summary>A Glamourer state that applies these colours only.</summary>
+    public string State() => Pack((JsonObject)state.DeepClone(), Names);
+
+    private static string Pack(JsonObject json, IEnumerable<string> names)
+    {
+        foreach (var name in names)
             json["Parameters"]![name]!["Apply"] = true;
         using var stream = new MemoryStream();
         stream.WriteByte(Version);

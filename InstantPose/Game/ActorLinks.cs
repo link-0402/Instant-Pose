@@ -104,7 +104,7 @@ internal interface ISpawnLinks
 /// <param name="Named">The toggles sent.</param>
 /// <param name="Set">Those of them sent as set: hidden, or the visor toggled.</param>
 /// <param name="Hat">While the hat is hidden, the one under the head slot drawn empty.</param>
-/// <param name="HatChanged">Whether that hat was changed while hidden, so Glamourer shows the one from before.</param>
+/// <param name="HatChanged">Whether that hat was put on here, before the hide or since, so Glamourer shows the one from before.</param>
 internal readonly record struct SentToggles(LookFields Named, LookFields Set, LookGear Hat, bool HatChanged)
 {
     public bool HatHidden => Of(LookFields.HatHidden, false);
@@ -170,10 +170,11 @@ internal sealed class LinkRecord(LinkPlugin plugin, LinkIdentity identity, long 
 /// profile, toggles, the route to plugins), refused with why; every put back still runs. No game access: the offline tests compile this file. Framework thread only.
 /// </summary>
 /// <param name="lookPut">Told each actor, not one of our spawns, a whole Glamourer look went on: a design, or the state from before it put back by the user.</param>
-/// <param name="drawHat">Draws a hat changed while hidden, once it shows again (<see cref="ActorAppearances.DrawHat"/>).</param>
+/// <param name="drawHat">Draws a hat put on here, once it shows again (<see cref="ActorAppearances.DrawHat"/>).</param>
+/// <param name="ownHat">Whether a look change here put the hat on the actor (<see cref="ActorAppearances.OwnHat"/>): Glamourer doesn't know it.</param>
 internal sealed class ActorLinks(ILinkGame game, ILinkLooks looks, ILinkProfiles profiles, ISpawnLinks spawns, Action<string>? warn = null,
     Func<int, bool>? memoryChanged = null, Func<int, bool>? redrawing = null, PluginSwitches? switches = null, Action<int>? lookPut = null,
-    Action<int, LookGear>? drawHat = null)
+    Action<int, LookGear>? drawHat = null, Func<int, LookGear, bool>? ownHat = null)
 {
     public const string NotGPosing = "Plugin changes only work in GPose.";
     public const string NoGlamourer = "Glamourer isn't loaded or its version isn't supported.";
@@ -534,7 +535,10 @@ internal sealed class ActorLinks(ILinkGame game, ILinkLooks looks, ILinkProfiles
                 var before = record.Sent;
                 record.Sent = before.With(toggle, set);
                 if (toggle == LookFields.HatHidden && set && !before.HatHidden)
-                    record.Sent = record.Sent with { Hat = worn ?? target.Gear[GearSlot.Head], HatChanged = false };
+                {
+                    var hat = worn ?? target.Gear[GearSlot.Head];
+                    record.Sent = record.Sent with { Hat = hat, HatChanged = ownHat?.Invoke(objectIndex, hat) == true };
+                }
                 else if (toggle == LookFields.HatHidden && !set && before is { HatHidden: true, HatChanged: true })
                     drawHat?.Invoke(objectIndex, before.Hat);
             }

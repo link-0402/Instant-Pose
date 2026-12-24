@@ -297,14 +297,26 @@ internal static partial class SceneLoadScenarios
     }
 
     /// <summary>
-    /// A spawn's look goes on with a redraw, which drops the Glamourer state its links put on: the state goes on again once that redraw is over, as
-    /// the colours set in Glamourer's advanced customization (a white hair over a black hair byte) are in nothing else the scene holds.
+    /// A spawn's look goes on with a redraw, which drops the Glamourer state its links put on: once that redraw is over, the colours set in
+    /// Glamourer's advanced customization (a white hair over a black hair byte) go on again, as nothing else the scene holds has them. The state's
+    /// gear doesn't: a piece changed in place since isn't in it, and came off again (seen 2026-12-24).
     /// </summary>
     static void GlamourerStatePutBack()
     {
-        const string apply = "glamourer apply 203 SAVED";
-        var scene = Scene();
-        scene = scene with { Actors = [scene.Actors[0], scene.Actors[1], scene.Actors[2] with { Links = new SceneLinks(null, null, null, "SAVED", null) }] };
+        const string apply = "glamourer apply 203 ";
+        static string State(bool white) => ActorScenarios.State(new JsonObject
+        {
+            ["Equipment"] = new JsonObject { ["Body"] = new JsonObject { ["ItemId"] = 1, ["Apply"] = true, ["ApplyStain"] = true } },
+            ["Customize"] = new JsonObject { ["HairColor"] = new JsonObject { ["Value"] = 7, ["Apply"] = true } },
+            ["Parameters"] = new JsonObject { ["HairDiffuse"] = new JsonObject { ["Red"] = 0.8, ["Green"] = 0.7, ["Blue"] = 0.7, ["Apply"] = white } },
+        });
+        static SceneRecord With(string state)
+        {
+            var made = Scene();
+            return made with { Actors = [made.Actors[0], made.Actors[1], made.Actors[2] with { Links = new SceneLinks(null, null, null, state, null) }] };
+        }
+        var whole = State(true);
+        var scene = With(whole);
         Rig Looked()
         {
             var made = new Rig();
@@ -313,14 +325,16 @@ internal static partial class SceneLoadScenarios
             made.Game.Busy.Add(203);
             return made;
         }
-        static int Count(Rig rig, string call) => rig.Calls.Count(made => made == call);
+        static int Count(Rig rig, string call) => rig.Calls.Count(made => made.StartsWith(call, StringComparison.Ordinal));
 
         var rig = Looked();
         rig.Ticks(SceneLoader.QuietFrames * 3);
         Assertions.Check(Count(rig, apply) == 1, "Glamourer state: not again while the look still redraws" + rig.Log);
         rig.Game.Busy.Clear();
         rig.Run();
-        var again = rig.Calls.LastIndexOf(apply);
+        var again = rig.Calls.FindLastIndex(call => call.StartsWith(apply, StringComparison.Ordinal));
+        Assertions.Check(rig.Calls.Contains(apply + whole) && ActorScenarios.Applied(rig.Calls[again][apply.Length..]) == "HairDiffuse",
+            $"Glamourer state: whole at first, after the look only the colour ({ActorScenarios.Applied(rig.Calls[again][apply.Length..])})");
         Assertions.Check(Count(rig, apply) == 2 && again > rig.Calls.LastIndexOf("glamourer forget Pose Two") && again < rig.Calls.IndexOf("pose 203") &&
                          rig.Spawns.Views.Single(view => view.Actor.ObjectIndex == 203).Glamourer,
             "Glamourer state: on again after the look that dropped it, before the pose, and on the spawn at the end" + rig.Log);
@@ -341,6 +355,15 @@ internal static partial class SceneLoadScenarios
         never.Run();
         Assertions.Check(Count(never, apply) == 1 && never.Loader.Report.LeftOut.Count(line => line.StartsWith("Bard: ", StringComparison.Ordinal)) == 1,
             $"Glamourer state: refused the first time it isn't tried again ({string.Join(" / ", never.Loader.Report.LeftOut)})");
+
+        foreach (var (state, told) in new[] { (State(false), false), ("SAVED", true) })
+        {
+            var once = new Rig();
+            once.Start(With(state));
+            once.Run();
+            Assertions.Check(Count(once, apply) == 1 && Has(once.Loader.Report.LeftOut, "Bard: couldn't put back its Glamourer state") == told,
+                $"Glamourer state: with no colour of the user's it isn't put on again, one that can't be read is listed ({told})" + once.Log);
+        }
 
         var stuck = Looked();
         stuck.Run();

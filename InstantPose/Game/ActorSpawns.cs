@@ -658,6 +658,21 @@ internal sealed partial class ActorSpawns(ISpawnGame game, ISpawnCollections col
     }
 
     /// <summary>
+    /// The saved state again after the scene's look, whose redraw dropped it: only what the look, drawn with <paramref name="customize"/>, doesn't
+    /// hold (<see cref="LookColours.Beyond"/>). Whether any of it went on, and why it couldn't.
+    /// </summary>
+    public (bool Applied, string? Problem) ApplyStateOver(int objectIndex, string state, byte[] customize)
+    {
+        var (readable, beyond) = LookColours.Beyond(state, customize, drawnColour);
+        if (!readable)
+            return (false, "This Glamourer version's state can't be read.");
+        if (beyond == null)
+            return (false, null);
+        var problem = ApplyState(objectIndex, beyond);
+        return (problem == null, problem);
+    }
+
+    /// <summary>
     /// The Appearance window's profile on our spawn (P7.8), as a temporary one that replaces the spawn's; null puts back the profile it had
     /// before the first pick (takes ours off when it had none). The delete removes the temporary profile by its id. Why not, or null.
     /// </summary>

@@ -292,7 +292,7 @@ internal static class LinkScenarios
     // The actors told that a whole Glamourer look went on them.
     private static readonly List<int> LookPut = [];
 
-    private static Rig Make(PluginSwitches? switches = null)
+    private static Rig Make(PluginSwitches? switches = null, LookGear? own = null)
     {
         Changed.Clear();
         Redrawing.Clear();
@@ -304,7 +304,7 @@ internal static class LinkScenarios
         var profiles = new FakeProfiles(order);
         var spawns = new FakeSpawns(order);
         return new Rig(new ActorLinks(game, looks, profiles, spawns, warnings.Add, Changed.Contains, Redrawing.Contains, switches, LookPut.Add,
-            (index, hat) => order.Add($"draw hat {index} {hat.Id}")), game, looks, profiles, spawns, order, warnings);
+            (index, hat) => order.Add($"draw hat {index} {hat.Id}"), (_, hat) => hat == own), game, looks, profiles, spawns, order, warnings);
     }
 
     private static ActorLook Look(bool hatHidden = false, bool visor = false, bool weaponHidden = false, bool earsHidden = false) => new()
@@ -698,6 +698,11 @@ internal static class LinkScenarios
         Check(rig.Links.HiddenHat(You) == changed, "hat under: changed since, and hidden once more");
         rig.Links.SetToggles(You, Look(), LookFields.HatHidden);
         Check(rig.Order[^2..].SequenceEqual(["glamourer meta 201 2 True", "draw hat 201 22"]), "hat under: the changed one drawn as it shows" + Detail(rig.Order));
+        var picked = Make(own: changed);
+        picked.Links.SetRoute(You, LookRoute.Plugins);
+        picked.Links.SetToggles(You, Look(hatHidden: true), LookFields.HatHidden, changed);
+        picked.Links.SetToggles(You, Look(), LookFields.HatHidden);
+        Check(picked.Order[^1] == "draw hat 201 22", "hat under: one put on here before the hide is drawn as it shows, Glamourer has the one from before" + Detail(picked.Order));
     }
 
     /// <summary>

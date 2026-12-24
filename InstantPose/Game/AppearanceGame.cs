@@ -79,7 +79,14 @@ internal sealed unsafe class AppearanceGame(ActorTracker tracker, IObjectTable o
         if (human == null || (uint)slot >= ActorLook.GearSlots)
             return false;
         var model = Model(gear);
-        return human->SetEquipmentSlotModel((uint)slot, &model);
+        if (slot != GearSlot.Head || gear.Id != 0)
+            return human->SetEquipmentSlotModel((uint)slot, &model);
+        // Glamourer takes an empty head over a hat in DrawData for the game hiding it, and draws the hat again: none is there for the call.
+        var stored = character->DrawData.EquipmentModelIds[slot];
+        character->DrawData.EquipmentModelIds[slot] = default;
+        var answer = human->SetEquipmentSlotModel((uint)slot, &model);
+        character->DrawData.EquipmentModelIds[slot] = stored;
+        return answer;
     }
 
     public void SetWeapon(LookActor actor, int slot, LookWeapon weapon)

@@ -68,6 +68,7 @@ internal static partial class ActorScenarios
         Scenarios.Run(LookOverAnEdit);
         Scenarios.Run(LookDroppedSaid);
         Scenarios.Run(ColoursRead);
+        Scenarios.Run(ColoursBeyondLook);
         Scenarios.Run(ColoursChangedBy);
         Scenarios.Run(ColoursKept);
         Scenarios.Run(ColoursReverted);
