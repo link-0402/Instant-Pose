@@ -18,6 +18,8 @@ internal enum IkMove : byte
     Head,
     /// <summary>A hand with the Whole arm box ticked: its limb first, then the clavicle and the back for what the limb can't reach (<see cref="ArmReachSolver"/>).</summary>
     ArmReach,
+    /// <summary>A forearm: the elbow swings round the line from the shoulder to the hand, which stays as it is (<see cref="ElbowSolver"/>).</summary>
+    Elbow,
 }
 
 /// <summary>
@@ -49,6 +51,7 @@ internal sealed class IkDrag : IContactArm
     private readonly Func<int, bool>? locked;
     private readonly ArmChain? arm;
     private readonly bool holdHead;
+    private readonly ElbowDragState swing = new();
 
     /// <summary>
     /// The IK of a gesture on bone <paramref name="primary"/> of <paramref name="skeleton"/> (its part's), with <paramref name="selected"/>
@@ -182,6 +185,8 @@ internal sealed class IkDrag : IContactArm
             var anchors = Dragged(holds.Anchors(skeleton, true, selectedNames, name));
             return (IkMove.Head, index[PinChains.Hips], back, LimbRest.None, anchors, HeadSolver.Turned(back, anchors.AsSpan()), null);
         }
+        if (ArmBones.AtForearm(skeleton, name) is { } swung)
+            return (IkMove.Elbow, -1, null, LimbRest.None, [], swung.Turned, null);
         if (wholeArm && ArmReachSolver.Chain(skeleton, name) is { } arm)
             return (IkMove.ArmReach, -1, arm.Limb, arm.Rest, [], arm.Touched(holdHead), arm);
         var (chain, rest) = PoseIk.Limb(skeleton, name);
@@ -275,6 +280,9 @@ internal sealed class IkDrag : IContactArm
                 obstacle = Obstacle != null ? "surface" : arm!.Body != null ? "capsules" : "none";
                 Reached = true;
                 break;
+            case IkMove.Elbow:
+                ElbowSolver.Drag(skeleton, local, model, ArmBones.AtForearm(skeleton, skeleton.Bones[primary].Name)!, aim, swing);
+                break;
         }
         var anchorMiss = 0f;
         foreach (var anchor in anchors)
@@ -285,6 +293,7 @@ internal sealed class IkDrag : IContactArm
             IkMove.Tongue => "tongue",
             IkMove.Hips => "hips",
             IkMove.ArmReach => "whole arm: " + Stage.ToString().ToLowerInvariant(),
+            IkMove.Elbow => "elbow",
             _ => "head",
         };
         Last = new IkReport(solver, primary, skeleton.Bones[primary].Name, Names(bent), Names(anchors.Select(anchor => anchor.Bone)), aim,

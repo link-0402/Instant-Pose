@@ -86,6 +86,7 @@ internal static class PoseIk
             : !withIk ? OffTip
             : why == null ? primary == PinChains.Hips ? "The gizmo moves the hips. Ticked bones stay put."
                 : head ? primary == PinChains.Head ? "The gizmo moves the head. Ticked bones stay put." : "The back leans to follow. Ticked bones stay put."
+                : ArmBones.AtForearm(skeleton!, primary!) != null ? "The gizmo swings the elbow. The hand stays put."
                 : "The gizmo drags the bone; the limb above bends to follow."
             : why;
         var drags = withIk && why == null;

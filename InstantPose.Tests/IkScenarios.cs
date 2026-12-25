@@ -21,6 +21,7 @@ internal static class IkScenarios
         Scenarios.Run(ChoiceRules);
         Scenarios.Run(AimAccumulates);
         Scenarios.Run(LockedBonesKeepTheirPose);
+        Scenarios.Run(AForearmDragSwingsTheElbow);
     }
 
     // A body after the game's: x left, y up, z forward; each bone's X along it (to its first child, else its parent's).
@@ -323,6 +324,53 @@ internal static class IkScenarios
         Assertions.Check(Kept(rolled, "j_ude_b_l") && Kept(rolled, "n_hte_l"), "a hand twist leaves a locked forearm and a locked wrist helper as they were");
         var helperOnly = Locked("j_te_l", false, true, "n_hte_l").Turn(pose, Quaternion.CreateFromAxisAngle(handAxis, 40 * MathF.PI / 180));
         Assertions.Check(Kept(helperOnly, "n_hte_l"), "a locked wrist helper doesn't roll with the hand");
+    }
+
+    /// <summary>
+    /// A forearm dragged round in a wide circle: the hand keeps its place and turn, the shoulder and wrist stay in their ranges, nothing outside the
+    /// arm changes, and back at the start the pose is the start's. Its mirror twin swings as its mirror.
+    /// </summary>
+    static void AForearmDragSwingsTheElbow()
+    {
+        var (skeleton, pose, at) = Setup(gameLeft: true);
+        var (fore, hand, twin) = (at("j_ude_b_l"), at("j_te_l"), at("j_ude_b_r"));
+        var arm = ArmBones.AtForearm(skeleton, "j_ude_b_l")!;
+        var ik = Drag(skeleton, at, "j_ude_b_l", true, false);
+        Assertions.Check(ik.Moves == IkMove.Elbow && ik.Touches.SequenceEqual(new[] { at("j_ude_a_l"), hand, at("n_hte_l") }.Order()) && ik.Guarded.IsEmpty,
+            "a forearm drags with the elbow's solve, which turns the upper arm, the hand and the wrist helper");
+        var most = Strain(pose);
+        var inArm = new[] { "j_ude_a_l", "j_ude_b_l", "j_te_l", "n_hte_l" }.Select(at).ToHashSet();
+        var (far, handOff, handTurned, past, others) = (0f, 0f, 0f, 0f, true);
+        MotionTransform[] target = pose;
+        for (var step = 1; step <= 120; step++)
+        {
+            var angle = step * 3 * MathF.PI / 180;
+            target = ik.Move(pose, new Vector3(0, .2f * MathF.Sin(angle), .2f * (1 - MathF.Cos(angle))), 0);
+            far = MathF.Max(far, Vector3.Distance(target[fore].Position, pose[fore].Position));
+            handOff = MathF.Max(handOff, Vector3.Distance(target[hand].Position, pose[hand].Position));
+            handTurned = MathF.Max(handTurned, 1 - MathF.Abs(Quaternion.Dot(Quaternion.Normalize(target[hand].Rotation), Quaternion.Normalize(pose[hand].Rotation))));
+            past = MathF.Max(past, Strain(target) - MathF.Max(1, most));
+            others &= Enumerable.Range(0, pose.Length).All(b => inArm.Contains(b) || target[b] == pose[b]);
+        }
+        Assertions.Check(far > .02f && handOff < 1e-4f && handTurned < 1e-6f, $"the elbow swings ({far * 100:F1} cm) and the hand stays ({handOff * 1000:F3} mm)");
+        Assertions.Check(past < .01f, $"the shoulder and wrist stay in their ranges ({past:F3} past)");
+        Assertions.Check(others, "every bone outside the arm comes back bit for bit");
+        Assertions.Check(Vector3.Distance(target[fore].Position, pose[fore].Position) < .001f, "back at the start the elbow is where it was");
+        Assertions.Check(ik.Move(pose, Vector3.Zero, 0).SequenceEqual(pose), "a drag that hasn't moved is its start pose");
+        Assertions.Check(ik.Last is { Solver: "elbow" } && !ik.Reached && PoseChange.Carried(IkMove.Elbow), "it isn't a limb's reach: the Bend slider is none of it");
+
+        var move = new Vector3(0, .03f, -.04f);
+        var other = Drag(skeleton, at, "j_ude_b_r", true, false);
+        Assertions.Check(PoseMirror.TwinMoves(ik.Moves, other.Moves) && PoseMirror.TwinSolvesApart(fore, ik.Touches, twin, other.Touches), "the two elbows swing apart from each other");
+        var both = other.MoveTo(Drag(skeleton, at, "j_ude_b_l", true, false).Move(pose, move, 0), PoseMirror.TwinAim(skeleton, pose, fore, twin, move, MirrorMode.Mirror), 0);
+        Assertions.Check(PoseFixture.Near(both[twin].Position, MotionMirror.Position(both[fore].Position), 1e-3f) && Vector3.Distance(both[fore].Position, pose[fore].Position) > .005f,
+            "with Mirror the twin elbow is the mirror of the dragged one");
+
+        var locked = new IkDrag(skeleton, fore, [fore], ["j_ude_b_l"], new DragHolds(), true, false, b => b == hand);
+        Assertions.Check(locked.Moves == IkMove.None && locked.LockedBy == "j_te_l", "with the hand locked it runs without IK, naming the bone");
+        Assertions.Check(PoseIk.Choose(skeleton, "j_ude_b_l", true) is { Drags: true, Bends: false, Arms: false, Contacts: false, Holds: DragHold.None }, "the row offers a hand's boxes for no forearm");
+
+        float Strain(MotionTransform[] posed) => Ape.ArmLimits.Keep(arm.Angles(Ape.Posing.ArmTurns.Of(arm, posed))) is var strain ? MathF.Max(strain.Shoulder, strain.Wrist) : 0;
     }
 
     static void ChoiceRules()

@@ -1,8 +1,11 @@
 // The solvers and the contact code are APE's (the Ape/ submodule); their types keep the names they had here. One alias a type, never the
 // whole namespace: APE has types of its own called HandShape, CapsuleBody, Bone and BoneTransform.
+global using ArmBones = Ape.Posing.ArmBones;
 global using ArmChain = Ape.Posing.ArmChain;
 global using ArmReachSolver = Ape.Posing.ArmReachSolver;
 global using ArmStage = Ape.Posing.ArmStage;
+global using ElbowDragState = Ape.Posing.ElbowDragState;
+global using ElbowSolver = Ape.Posing.ElbowSolver;
 global using HandChain = Ape.Posing.HandChain;
 global using HandFinger = Ape.Posing.HandFinger;
 global using HandRig = Ape.Posing.HandRig;

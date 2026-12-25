@@ -75,10 +75,10 @@ internal readonly record struct PoseChange(Quaternion Turn, Vector3 Move, Vector
 
     /// <summary>
     /// Whether an IK move of this kind moves its bone by turning bones that hang below the gaze's turned ones, so its move is taken into the
-    /// parent's frame (<see cref="OutOfGaze"/>): a reach (a limb, a strand, a whole arm) or a tongue. A head or hip drag leans the spine below the
+    /// parent's frame (<see cref="OutOfGaze"/>): a reach (a limb, a strand, a whole arm), an elbow or a tongue. A head or hip drag leans the spine below the
     /// gaze's bones, which the gaze then aims again from, so its move stays as it is.
     /// </summary>
-    public static bool Carried(IkMove moves) => moves is IkMove.Reach or IkMove.Tongue or IkMove.ArmReach;
+    public static bool Carried(IkMove moves) => moves is IkMove.Reach or IkMove.Tongue or IkMove.ArmReach or IkMove.Elbow;
 
     /// <summary>
     /// <paramref name="pose"/> with the change made to <paramref name="bones"/> (indices in the partial, the primary among
