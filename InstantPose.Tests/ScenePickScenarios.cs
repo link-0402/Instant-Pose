@@ -11,6 +11,7 @@ internal static class ScenePickScenarios
     public static void Run()
     {
         Scenarios.Run(LightsShown);
+        Scenarios.Run(AppearanceActor);
         Scenarios.Run(Tabs);
         Scenarios.Run(ListHeight);
     }
@@ -20,6 +21,15 @@ internal static class ScenePickScenarios
         Assertions.Check(ScenePicks.LightsShown(ScenePick.Light) && ScenePicks.LightsShown(ScenePick.WorldLights), "a light or the world lights: the lights show");
         foreach (var pick in new[] { ScenePick.None, ScenePick.World, ScenePick.Camera, ScenePick.Actor, ScenePick.Prop, ScenePick.LightFolder })
             Assertions.Check(!ScenePicks.LightsShown(pick), $"{pick}: the bones show, not the lights");
+    }
+
+    static void AppearanceActor()
+    {
+        Assertions.Check(ScenePicks.AppearanceActor(ScenePick.Actor, 205, 202) == 205, "Appearance keeps the picked actor");
+        Assertions.Check(ScenePicks.AppearanceActor(ScenePick.Actor, null, 202) == 202, "a missing actor falls back to your GPose copy");
+        Assertions.Check(ScenePicks.AppearanceActor(ScenePick.None, null, 202) == 202, "no pick shows your GPose copy");
+        Assertions.Check(ScenePicks.AppearanceActor(ScenePick.Camera, 205, 202) == 202, "a camera pick ignores the previously posed actor");
+        Assertions.Check(ScenePicks.AppearanceActor(ScenePick.None, 205, -1) == -1, "without your copy there is no fallback actor");
     }
 
     static void Tabs()

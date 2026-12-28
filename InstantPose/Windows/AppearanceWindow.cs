@@ -11,7 +11,7 @@ namespace InstantPose.Windows;
 /// <summary>
 /// The Appearance window: Open Penumbra (Penumbra's own window, through its IPC), then the look editor (<see cref="AppearancePanel"/>, the
 /// Posing window's Appearance tab until f765501) on the actor picked in the main window's list, the one the Posing window poses; its name is
-/// the subtitle. With no actor picked it says so. Drawn only while the main window is open, as the Animation window; its open state is saved.
+/// the subtitle. With no actor picked it edits your GPose copy. Drawn only while the main window is open, as the Animation window; its open state is saved.
 /// The .chara and MCDF actions are the posing core's (<see cref="PosingWindow.Charas"/>, <see cref="PosingWindow.Mcdf"/>), shared with the
 /// Bridge. Framework thread only.
 /// </summary>
@@ -82,7 +82,8 @@ internal sealed class AppearanceWindow : ToolWindow
             Ui.EmptyState(FontAwesomeIcon.UserEdit, "Not in GPose", "Enter GPose to change an actor's look.");
             return;
         }
-        if (posing.Pick != ScenePick.Actor || editor.Actor is not { } actor)
+        var index = ScenePicks.AppearanceActor(posing.Pick, editor.Actor?.ObjectIndex, session.YourCopy.Index);
+        if (session.Tracker.Find(index) is not { } actor || editor.Theirs(index))
         {
             Ui.Hint("Pick an actor in the list to change its look.");
             return;

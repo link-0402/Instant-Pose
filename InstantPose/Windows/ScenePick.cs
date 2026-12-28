@@ -30,6 +30,9 @@ internal static class ScenePicks
     /// <summary>Whether a light or the world lights are picked, so the overlay draws the lights rather than the bones.</summary>
     public static bool LightsShown(ScenePick pick) => pick is ScenePick.Light or ScenePick.WorldLights;
 
+    /// <summary>Appearance follows an actor pick. Otherwise it shows your GPose copy without changing the main window's pick.</summary>
+    public static int AppearanceActor(ScenePick pick, int? posed, int player) => pick == ScenePick.Actor ? posed ?? player : player;
+
     /// <summary>Whether the undo keys act on the scene (<c>SceneHistory</c>) while this is picked: all but an actor, which has its pose, and a camera, which has its own undo.</summary>
     public static bool SceneUndo(ScenePick pick) => pick is not (ScenePick.None or ScenePick.Actor or ScenePick.Camera);
 
