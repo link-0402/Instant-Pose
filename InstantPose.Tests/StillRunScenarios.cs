@@ -16,6 +16,8 @@ internal static class StillRunScenarios
     {
         Scenarios.Run(TakesEveryShift);
         Scenarios.Run(PlainPhoto);
+        Scenarios.Run(WithEffects);
+        Scenarios.Run(InterruptedEffects);
         Scenarios.Run(LateDrawing);
         Scenarios.Run(WaitsForTheCamera);
         Scenarios.Run(Refusals);
@@ -29,12 +31,17 @@ internal static class StillRunScenarios
 
     private sealed class FakePile(Fixture fixture) : IStillPile
     {
-        public string? Add(nint context, nint backbuffer, uint width, uint height)
+        public string? Stage(nint context, nint backbuffer, uint width, uint height, bool forEffects, out nint scene)
+        {
+            scene = 4;
+            return fixture.AddProblem;
+        }
+
+        public void AddStaged(nint context)
         {
             if (fixture.AddThrows)
                 throw new InvalidOperationException("the device was removed");
             fixture.Added.Add(fixture.Drawn!.Value);
-            return fixture.AddProblem;
         }
 
         public StillPicture? Read(nint context, out string? problem)
@@ -44,6 +51,24 @@ internal static class StillRunScenarios
         }
 
         public void Dispose() => fixture.Piles--;
+    }
+
+    private sealed class Effects : IStillEffects
+    {
+        public int Began, Ended;
+        public bool Copied = true;
+
+        public bool Begin(nint context, nint backbuffer, nint scene)
+        {
+            Began++;
+            return context == 2 && backbuffer == 3 && scene == 4;
+        }
+
+        public bool End()
+        {
+            Ended++;
+            return Copied;
+        }
     }
 
     private sealed class Fixture : IStillGame
@@ -103,6 +128,8 @@ internal static class StillRunScenarios
             Run.Tick();
             Load();
             Draw();
+            if (Capture.BeforePresent(2, 3) is { } presenting)
+                Capture.AfterPresent(presenting, 2, true);
         }
 
         public void Load()
@@ -160,6 +187,7 @@ internal static class StillRunScenarios
     private static void PlainPhoto()
     {
         var game = new Fixture { Dof = DofSettings.Default with { FocusMode = DofFocusMode.ScreenPoint } };
+        game.Run.FindEffects = () => throw new InvalidOperationException("a plain photo shouldn't use ReShade");
         var photo = new StillOptions(1, StillOptics.MinSettle, false, "folder");
         Assertions.Check(game.Run.Start(photo) == null && game.Run.Total == 1, "a photo starts, whatever the depth of field effect focuses on");
         var frames = 0;
@@ -173,6 +201,46 @@ internal static class StillRunScenarios
 
         game = new Fixture().Started();
         Assertions.Check(game.Run.Start(photo) == "A still is being taken." && game.Run is { Running: true, Total: 16, Taken: 3 }, "during a still a photo is refused and the still goes on");
+    }
+
+    private static void WithEffects()
+    {
+        var game = new Fixture();
+        var effects = new Effects();
+        game.Run.FindEffects = () => effects;
+        game.Started();
+        game.Run.FindEffects = () => null;
+        game.Until(() => !game.Run.Running);
+        Assertions.Check(effects.Began == 16 * 3 && effects.Ended == effects.Began, "every shifted frame, including both settling frames, goes through the same companion");
+        Assertions.Check(game.Added.Count == 16 && game.Saves.Count == 1 && game.LetGo, "only the settled frames go into one saved still");
+    }
+
+    private static void InterruptedEffects()
+    {
+        var game = new Fixture();
+        var effects = new Effects();
+        game.Run.FindEffects = () => effects;
+        game.Started();
+        effects.Copied = false;
+        game.Until(() => !game.Run.Running);
+        Assertions.Check(game.Run.Failed && game.Run.Message!.Contains("ReShade") && game.Saves.Count == 0 && game.LetGo,
+            "a missing effects callback stops a partly accumulated run without saving");
+
+        effects.Copied = true;
+        game.Run.Start(new StillOptions(16, 1, false, "folder"));
+        game.Until(() => game.Run.State == StillState.Taking);
+        game.Draw();
+        var pending = game.Capture.BeforePresent(2, 3)!;
+        Assertions.Check(pending != null && !pending.Taken && game.Capture.BeforePresent(2, 3) == null, "the clean scene waits for its own Present and cannot be consumed twice");
+        game.Run.Cancel();
+        game.Started(taken: 1);
+        var count = game.Added.Count;
+        game.Capture.AfterPresent(pending!, 2, true);
+        Assertions.Check(effects.Began == effects.Ended && game.Added.Count == count, "a late result releases the old frame and leaves the new run alone");
+        game.Draw();
+        Assertions.Check(game.Capture.BeforePresent(2, 99) == null && game.Capture.Problem != null, "a changed backbuffer never receives the old scene");
+        game.Run.Tick();
+        Assertions.Check(game.LetGo && game.Saves.Count == 0, "a buffer change cleans up without saving");
     }
 
     // A frame the graphics card draws after the next shift was written still shows the one before.

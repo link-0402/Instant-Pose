@@ -1,5 +1,6 @@
 using System;
 using System.Runtime.InteropServices;
+using InstantPose.Game;
 
 namespace InstantPose.Resize;
 
@@ -49,6 +50,19 @@ internal sealed unsafe class ReShadeLink : IDisposable
     private bool _attempted;
     private delegate* unmanaged<WrpState*, void> _publish;
     private delegate* unmanaged<WrpStatus*, void> _getStatus;
+    private StillExports? _stills;
+
+    // Optional on ABI v1. A run retains these immutable pointers through its last
+    // Present, even if the window sizer disconnects while that call is in flight.
+    private sealed class StillExports(nint ready, nint begin, nint end) : IStillEffects
+    {
+        public bool Ready => ((delegate* unmanaged<uint>)ready)() != 0;
+        public bool Begin(nint context, nint backbuffer, nint scene) =>
+            ((delegate* unmanaged<nint, nint, nint, uint>)begin)(context, backbuffer, scene) != 0;
+        public bool End() => ((delegate* unmanaged<uint>)end)() != 0;
+    }
+
+    public IStillEffects? StillEffects => _stills is { Ready: true } exports ? exports : null;
 
     public ReShadeLink(string moduleName = "InstantPoseReShade.addon64", Func<long>? clock = null)
     {
@@ -94,6 +108,10 @@ internal sealed unsafe class ReShadeLink : IDisposable
         }
         _publish = (delegate* unmanaged<WrpState*, void>)publish;
         _getStatus = (delegate* unmanaged<WrpStatus*, void>)getStatus;
+        if (NativeLibrary.TryGetExport(module, "WRP_StillReady", out var ready) &&
+            NativeLibrary.TryGetExport(module, "WRP_BeginStillFrame", out var begin) &&
+            NativeLibrary.TryGetExport(module, "WRP_EndStillFrame", out var end))
+            _stills = new StillExports(ready, begin, end);
         State = LinkState.Connected;
     }
 
@@ -105,6 +123,7 @@ internal sealed unsafe class ReShadeLink : IDisposable
         _publish(&empty);
         _publish = null;
         _getStatus = null;
+        _stills = null;
         State = LinkState.NotFound;
         LastStatus = default;
     }

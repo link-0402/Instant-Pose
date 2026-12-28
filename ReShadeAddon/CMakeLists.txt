@@ -8,7 +8,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 add_compile_definitions(NOMINMAX WIN32_LEAN_AND_MEAN _CRT_SECURE_NO_WARNINGS)
 # version.rc carries the file version ReShade shows for the add-on.
-add_library(InstantPoseReShade SHARED src/addon.cpp src/depth.cpp src/preview.cpp src/link.cpp src/version.rc)
+add_library(InstantPoseReShade SHARED src/addon.cpp src/depth.cpp src/preview.cpp src/link.cpp src/still.cpp src/version.rc)
 target_compile_definitions(InstantPoseReShade PRIVATE WRP_RESHADE)
 target_include_directories(InstantPoseReShade PRIVATE third_party/reshade third_party/imgui src)
 target_compile_options(InstantPoseReShade PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:/W4;/permissive-;/EHsc;/Zi>")
@@ -23,7 +23,7 @@ if(BUILD_TESTING)
   target_compile_options(companion_tests PRIVATE /W4 /EHsc)
   add_test(NAME companion_native COMMAND companion_tests)
   # The link without ReShade registration, plus test-only exports, for the managed round trip.
-  add_library(wrp_link_test SHARED src/link.cpp)
+  add_library(wrp_link_test SHARED src/link.cpp src/still.cpp)
   target_compile_definitions(wrp_link_test PRIVATE WRP_LINK_TEST)
   target_compile_options(wrp_link_test PRIVATE /W4 /EHsc)
   # Optional ReShade compiler sources are fetched by scripts/build-companion.ps1.

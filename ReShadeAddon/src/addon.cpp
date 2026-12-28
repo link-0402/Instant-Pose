@@ -1,6 +1,7 @@
 #include "companion_data.hpp"
 #include "order.hpp"
 #include "preview.hpp"
+#include "still.hpp"
 #include <atomic>
 #include <string>
 #include <vector>
@@ -61,12 +62,21 @@ void on_present(command_queue *, swapchain *swapchain, const rect *, const rect 
     wrp::depth_present(swapchain, *d, pin_supported(swapchain->get_device()));
 }
 
-void on_begin_effects(effect_runtime *runtime, command_list *, resource_view, resource_view) {
+void on_begin_effects(effect_runtime *runtime, command_list *, resource_view rtv, resource_view) {
     auto *const d = data(runtime);
     if (d == nullptr) return;
     if (!d->handles_valid) wrp::resolve_handles(runtime, *d);
     wrp::depth_begin(runtime, *d, pin_supported(runtime->get_device()));
+    // Keep WRP_Preview a passthrough for the full-size still. The next present
+    // refreshes frame_state, including the user's fit and rotation settings.
+    if (const auto target = wrp::still_target(); target && rtv != 0 && runtime->get_device()->get_resource_from_view(rtv).handle == target)
+        d->frame_state.flags &= ~wrp::state_preview;
     wrp::preview_begin(runtime, *d);
+}
+
+void on_finish_effects(effect_runtime *runtime, command_list *, resource_view rtv, resource_view) {
+    if (wrp::still_target() && rtv != 0)
+        wrp::finish_effects(runtime->get_device()->get_resource_from_view(rtv).handle);
 }
 
 void on_render_technique(effect_runtime *runtime, effect_technique technique, command_list *, resource_view, resource_view) {
@@ -196,8 +206,8 @@ void draw_panel(effect_runtime *runtime) {
 }
 
 extern "C" __declspec(dllexport) const char *NAME = "Instant Pose";
-extern "C" __declspec(dllexport) const char *DESCRIPTION = "Pins and rescales FFXIV depth for Generic Depth and shows a fitted full-frame preview for Instant Pose's window size.";
-extern "C" __declspec(dllexport) const char *VERSION = "1.0.0";
+extern "C" __declspec(dllexport) const char *DESCRIPTION = "Includes ReShade effects in high-quality stills, pins and rescales FFXIV depth, and fits the frame to the monitor.";
+extern "C" __declspec(dllexport) const char *VERSION = "1.2.0";
 
 // Registration lives in AddonInit/AddonUninit rather than DllMain. ReShade calls these even
 // for a module that stays loaded (the plugin pins it), so after ReShade reloads its add-ons
@@ -208,6 +218,7 @@ extern "C" __declspec(dllexport) bool AddonInit(HMODULE addon_module, HMODULE re
     reshade::register_event<reshade::addon_event::destroy_effect_runtime>(on_destroy);
     reshade::register_event<reshade::addon_event::present>(on_present);
     reshade::register_event<reshade::addon_event::reshade_begin_effects>(on_begin_effects);
+    reshade::register_event<reshade::addon_event::reshade_finish_effects>(on_finish_effects);
     reshade::register_event<reshade::addon_event::reshade_render_technique>(on_render_technique);
     reshade::register_event<reshade::addon_event::reshade_overlay>(on_overlay);
     reshade::register_event<reshade::addon_event::reshade_present>(on_reshade_present);
@@ -215,10 +226,12 @@ extern "C" __declspec(dllexport) bool AddonInit(HMODULE addon_module, HMODULE re
     reshade::register_event<reshade::addon_event::reshade_reloaded_effects>(on_reloaded);
     reshade::register_event<reshade::addon_event::reshade_set_current_preset_path>(on_preset);
     reshade::register_overlay(nullptr, draw_panel);
+    wrp::enable_stills(true);
     return true;
 }
 
 extern "C" __declspec(dllexport) void AddonUninit(HMODULE addon_module, HMODULE reshade_module) {
+    wrp::enable_stills(false);
     reshade::unregister_addon(addon_module, reshade_module);
 }
 

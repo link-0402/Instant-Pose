@@ -71,6 +71,76 @@ internal static unsafe class StillGpuScenarios
         return pixels;
     }
 
+    private static string? Add(this StillAccumulator pile, nint context, nint buffer, uint width, uint height)
+    {
+        var problem = pile.Stage(context, buffer, width, height, false, out _);
+        if (problem == null)
+            pile.AddStaged(context);
+        return problem;
+    }
+
+    // Called by the link round trip, once its native DLL is loaded. Supply just the
+    // effects event and its change of colour. Both GPU copies run in the real add-on code.
+    public static void Companion(nint module, IStillEffects effects) => OnDevice((device, context) =>
+    {
+        var finish = (delegate* unmanaged<nint, void>)NativeLibrary.GetExport(module, "WRP_Test_FinishEffects");
+        var buffer = Texture(device, Flat(255, 0, 0));
+        var hud = Texture(device, Flat(255, 255, 255));
+        var green = Texture(device, Flat(0, 255, 0));
+        var blue = Texture(device, Flat(0, 0, 255));
+        var capture = new StillCapture(d => new StillAccumulator(d));
+        var plan = new StillPlan(1, 2, W, H, 1, false, 1, StillOptics.Shifts(2, 0, DofSettings.Default), effects);
+        try
+        {
+            var shot = capture.Begin(plan);
+            for (var i = 0; i < 4; i++)
+            {
+                shot.MarkApplied();
+                capture.OnPicture(device, context, buffer);
+                D3D11Interop.ContextCopyResource(context, buffer, hud);
+                var presenting = capture.BeforePresent(context, buffer)!;
+                if (i == 0)
+                {
+                    using var input = new StillAccumulator(device);
+                    input.Add(context, buffer, W, H);
+                    var clean = input.Read(context, out _)!.Rgba;
+                    Assertions.Check(clean[0] == 65535 && clean[1] == 0 && clean[2] == 0, "Present add-ons see the red scene without the white HUD");
+                }
+                // Settling frames stay white. Only green and blue should be averaged.
+                D3D11Interop.ContextCopyResource(context, buffer, i % 2 == 0 ? hud : i == 1 ? green : blue);
+                finish(buffer);
+                D3D11Interop.ContextCopyResource(context, buffer, hud);
+                finish(hud); // another window on the presenting thread
+                capture.AfterPresent(presenting, context, true);
+                if (shot.Taken)
+                    shot = capture.Next()!;
+            }
+            var half = Math.Pow(0.5, 1.0 / 2.2) * 65535;
+            var pixels = capture.Picture!.Rgba;
+            Assertions.Check(Enumerable.Range(0, W * H).All(i => pixels[i * 4] == 0 &&
+                Math.Abs(pixels[i * 4 + 1] - half) < 40 && Math.Abs(pixels[i * 4 + 2] - half) < 40),
+                "the full image averages both processed samples in linear light without the HUD, overlay or secondary window");
+
+            var before = References(buffer);
+            capture.Begin(plan).MarkApplied();
+            capture.OnPicture(device, context, buffer);
+            var cancelled = capture.BeforePresent(context, buffer)!;
+            capture.End();
+            finish(buffer);
+            capture.AfterPresent(cancelled, context, true);
+            Assertions.Check(References(buffer) == before && capture.Picture == null && !effects.End(), "cancel during Present releases the frame and leaves no result");
+        }
+        finally
+        {
+            capture.End();
+            effects.End();
+            D3D11Interop.SafeRelease(ref blue);
+            D3D11Interop.SafeRelease(ref green);
+            D3D11Interop.SafeRelease(ref hud);
+            D3D11Interop.SafeRelease(ref buffer);
+        }
+    });
+
     private static void SameFrame(nint device, nint context)
     {
         foreach (var (format, red, name) in new[]
@@ -170,6 +240,10 @@ internal static unsafe class StillGpuScenarios
         Assertions.Check(pile.Add(context, picture, W, H) == null, "the right one isn't");
         var other = Texture(device, Noise(1), D3D11Interop.DxgiFormatB8G8R8A8Unorm);
         Assertions.Check(pile.Add(context, other, W, H) != null, "another format midway is refused");
+        var hdr = Texture(device, Noise(2), D3D11Interop.DxgiFormatR10G10B10A2Unorm);
+        Assertions.Check(pile.Stage(context, hdr, W, H, true, out var staged)?.Contains("SDR") == true && staged == 0,
+            "a potential HDR output is refused before replacing the HUD");
+        D3D11Interop.SafeRelease(ref hdr);
         D3D11Interop.SafeRelease(ref other);
         D3D11Interop.SafeRelease(ref picture);
     }

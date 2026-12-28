@@ -77,6 +77,9 @@ internal sealed class StillRun(IStillGame game, StillCapture capture, Func<DofSe
     /// <summary>Why the effects' drawing fails now, or null: no picture comes from it then.</summary>
     public Func<string?>? DrawProblem { get; init; }
 
+    /// <summary>Optional companion capability. Each multi-frame run chooses its source once.</summary>
+    public Func<IStillEffects?>? FindEffects { get; set; }
+
     public StillState State { get; private set; }
 
     /// <summary>Whether a run holds the picture: effects that move stand still meanwhile.</summary>
@@ -218,7 +221,7 @@ internal sealed class StillRun(IStillGame game, StillCapture capture, Func<DofSe
         Focus = options.RealDof ? StillOptics.FocusDistance(settings, view.View, eye) : 1f;
         var lens = options.RealDof ? StillOptics.LensRadius(settings, view.Projection) : 0f;
         var plan = new StillPlan(view.Camera, view.RenderCamera, view.Width, view.Height, Focus, options.RealDof, options.Settle,
-            StillOptics.Shifts(options.Frames, lens, settings));
+            StillOptics.Shifts(options.Frames, lens, settings), options.Frames > 1 ? FindEffects?.Invoke() : null);
         State = StillState.Taking;
         ticks = 0;
         capturing(true);

@@ -1,7 +1,8 @@
 # Instant Pose ReShade add-on
 
-An optional add-on for **FFXIV DirectX 11 with ReShade 6.8.0 or newer (full add-on support)**. It does two things for Instant Pose:
+An optional add-on for **FFXIV DirectX 11 with ReShade 6.8.0 or newer (full add-on support)**.
 
+- **High-quality stills** include the active ReShade preset and effects already applied to the scene when ReShade finishes rendering.
 - **Depth:** it pins ReShade's `DEPTH` texture to FFXIV's real scene depth, with no manual buffer selection, across normal play, GPose, resolution changes, DLSS modes and game restarts. Under DLSS it also rescales the depth so it lines up with the image.
 - **Preview:** while the game window is larger than the monitor, the monitor shows the whole frame fitted with black bars. For 3440x1440 -> 3840x2160 the preview is 2560x1440 with 440-pixel bars on either side. ReShade screenshots still capture the full-resolution frame without bars.
 
@@ -15,6 +16,12 @@ It works alongside the DLSS 5 Bridge and RenoDX DLSS add-ons. The game keeps ren
 4. In the Window size window (`/ipose size`), choose a **Depth buffer** mode and turn on **Fit the frame to the monitor**. The setup shows when the installed add-on differs from the one this Instant Pose ships, and updates it.
 
 The plugin window shows the add-on status. ReShade's Add-ons tab has a read-only add-on panel showing the connection, the pinned buffer and the preview state. All settings are in Instant Pose.
+
+## High-quality stills
+
+Update the add-on in `/ipose setup` and restart the game. With add-on 1.2.0 or later, **Effects → Take still** automatically averages processed frames. This requires the game's standard 8-bit SDR output (RGBA or BGRA). The game HUD and the fitted preview disappear during capture. The 16-bit PNG keeps the full resolution and orientation. **Photo** and stills taken without a compatible add-on use the original scene with Instant Pose effects only.
+
+The plugin puts the clean scene back before the game's Present call so that Present add-ons and temporal effects receive it on every frame, including settling frames. The companion copies the result at `reshade_finish_effects`, before ReShade's menus. Effects applied after that point, including display-only processing, stay outside the PNG. If the callback is missing, for example while shaders are reloading, the run stops without saving a partial image.
 
 ## Depth
 
@@ -64,7 +71,9 @@ Native checks (`companion_native`) cover the link's struct layout and staleness,
 
 **Registration.** The add-on registers in its exported `AddonInit` and unregisters in `AddonUninit`, not in `DllMain`. ReShade calls these even for a module that stays loaded (the plugin pins it), so if ReShade ever reloads its add-ons, Generic Depth is registered first again and its callbacks keep running before the add-on's.
 
-**Link.** The plugin finds `InstantPoseReShade.addon64` already loaded in the game and calls its three exports, `WRP_ApiVersion`, `WRP_Publish` and `WRP_GetStatus`, every frame. Both 64-byte structs are defined in `src/link.hpp` and `InstantPose/Resize/ReShadeLink.cs` (8-byte packing, little-endian, no bools). A state older than 1 second counts as empty. The status reports what the last frame actually drew, and only the runtime presenting the game's back buffer reports it (secondary swap chains, such as Dalamud multi-monitor windows, have their own). Mouse mapping uses the status only if it is at most 500 ms old and matches the state's sequence number, back-buffer size and rotation. The sequence changes only with the preview's geometry or rotation, so a changing render scale never interrupts mapping. The plugin reads only typed game fields, never calls a COM method, and never dereferences the depth pointer it sends; the texture behind the unnamed hair-strand field is read through ReadProcessMemory. Generic Depth ignores an override for a buffer it does not track.
+**Link.** The plugin finds `InstantPoseReShade.addon64` already loaded in the game, checks `WRP_ApiVersion` and calls `WRP_Publish` and `WRP_GetStatus` every frame. Both 64-byte structs are defined in `src/link.hpp` and `InstantPose/Resize/ReShadeLink.cs` (8-byte packing, little-endian, no bools). A state older than 1 second counts as empty. The status reports what the last frame actually drew, and only the runtime presenting the game's back buffer reports it (secondary swap chains, such as Dalamud multi-monitor windows, have their own). Mouse mapping uses the status only if it is at most 500 ms old and matches the state's sequence number, back-buffer size and rotation. The sequence changes only with the preview's geometry or rotation, so a changing render scale never interrupts mapping. The depth selection code never dereferences the depth pointer it sends. Generic Depth ignores an override for a buffer it does not track.
+
+**Still capture.** The optional `WRP_StillReady`, `WRP_BeginStillFrame` and `WRP_EndStillFrame` exports leave the v1 structs unchanged. A thread-local request matches the game's exact D3D11 backbuffer for one Present. The companion holds a reference to the accumulator's input texture until End, even when a run is cancelled mid-frame.
 
 ## Remove
 

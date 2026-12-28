@@ -407,6 +407,7 @@ public sealed class Plugin : IAsyncDalamudPlugin
             // The live setting, read on each call: a Bridge test's release puts it back in this same object.
             session = new PoseSession(pluginInterface, framework, clientState, objects, scanner, interop, data, () => configuration.HidePlayerNames,
                 () => configuration.CameraUndoSize, plugin => OtherPlugins.Setting(configuration, plugin), log);
+            session.Still.FindEffects = () => windowSizer?.StillEffects;
             // The Allow switches' status, the version gates' re-checks and the Brio and Ktisis banner (P8.7a).
             otherPlugins = new OtherPlugins(pluginInterface, session, configuration, settings.Save, GameVersion, log);
             posingWindow.OtherPlugins = otherPlugins;

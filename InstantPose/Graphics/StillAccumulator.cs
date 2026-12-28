@@ -50,8 +50,9 @@ float4 PS_Average(float4 pos : SV_Position) : SV_Target
         device = d3d11Device;
     }
 
-    public string? Add(nint context, nint backbuffer, uint wantedWidth, uint wantedHeight)
+    public string? Stage(nint context, nint backbuffer, uint wantedWidth, uint wantedHeight, bool forEffects, out nint scene)
     {
+        scene = 0;
         if (device == 0 || context == 0 || backbuffer == 0)
             return "the picture is gone.";
         D3D11Interop.Texture2DGetDesc(backbuffer, out var desc);
@@ -59,24 +60,34 @@ float4 PS_Average(float4 pos : SV_Position) : SV_Target
             return "its size changed.";
         if (desc.SampleDesc.Count > 1)
             return "it is multisampled.";
+        // The PNG encoder expects SDR. ReShade also uses a separate effect target
+        // for X8 buffers, which cannot match the game's buffer at finish_effects.
+        if (forEffects && D3D11Interop.NonSrgbColorFormat(desc.Format) is not
+            (D3D11Interop.DxgiFormatR8G8B8A8Unorm or D3D11Interop.DxgiFormatB8G8R8A8Unorm))
+            return "ReShade stills need the game's standard 8-bit SDR output (RGBA or BGRA).";
         if (sumTex == 0)
             Create(context, desc);
         else if (desc.Width != width || desc.Height != height || D3D11Interop.NonSrgbColorFormat(desc.Format) != sourceFormat)
             return "its format changed.";
 
+        // CopyResource leaves bindings alone. The same texture receives the processed
+        // scene from ReShade, so even at large window sizes we need no extra target.
+        D3D11Interop.ContextCopyResource(context, sourceTex, backbuffer);
+        scene = sourceTex;
+        return null;
+    }
+
+    public void AddStaged(nint context)
+    {
         var backup = D3D11StateBackup.Capture(context);
         try
         {
-            // The game's picture may be bound as the target: let go before it is copied.
-            D3D11Interop.ContextOMSetRenderTargets(context, 0, null, 0);
-            D3D11Interop.ContextCopyResource(context, sourceTex, backbuffer);
             Draw(context, sourceSrv, sumRtv, psAdd, blendAdd);
         }
         finally
         {
             backup.RestoreAndRelease(context);
         }
-        return null;
     }
 
     public StillPicture? Read(nint context, out string? problem)

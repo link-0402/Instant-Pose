@@ -81,7 +81,9 @@ internal sealed class StillPanel(Configuration config, Action save, Action close
             else
                 Ui.HintWrapped(message);
         }
-        Ui.HintWrapped("ReShade effects aren't in the picture.");
+        Ui.HintWrapped(still.FindEffects?.Invoke() != null
+            ? "Includes active ReShade effects. The game HUD and fitted preview pause during capture."
+            : "Stills exclude ReShade. To include it, install or update the Instant Pose add-on in /ipose setup and restart the game.");
     }
 
     private static void DrawUnfrozen(StillRun still)

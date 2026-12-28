@@ -110,6 +110,7 @@ internal sealed class WindowSizer : IAsyncDisposable
 
     /// <summary>The ReShade add-on's link, for the setup's loaded check.</summary>
     public LinkState LinkState => link.State;
+    public Game.IStillEffects? StillEffects => link.StillEffects;
 
     /// <summary>The fitted game image for overlays, only while the add-on confirms it drew this layout.</summary>
     public PreviewMouseTransform? Preview { get; private set; }

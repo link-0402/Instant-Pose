@@ -747,6 +747,7 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
 
     private void RefreshBackbufferPointer()
     {
+        cachedBackbufferTex = 0;
         if (targetSwapChain == 0)
             return;
         if (D3D11Interop.SwapChainGetBuffer(targetSwapChain, 0, D3D11Interop.IidID3D11Texture2D, out var bb) >= 0 && bb != 0)
@@ -1055,6 +1056,7 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
     private int PresentDetour(nint swapChain, uint syncInterval, uint flags)
     {
         PresentHook.Record();
+        StillShot? staged = null;
 
         if (!disposed && !inOurRender && swapChain == targetSwapChain)
         {
@@ -1145,6 +1147,10 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
                     midFrameThisFrame = false;
                     gameAoTracker.BeginFrame();
                 }
+                // DXGI_PRESENT_TEST doesn't draw. Only the matching game Present can
+                // replace the HUD with the clean scene before post-processing starts.
+                if ((flags & 1) == 0 && Still is { Shot.Plan.Effects: not null } capture)
+                    staged = capture.BeforePresent(targetContext, cachedBackbufferTex);
             }
             catch (Exception ex)
             {
@@ -1153,7 +1159,26 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
             }
         }
 
-        var hr = presentHook!.OriginalDisposeSafe(swapChain, syncInterval, flags);
+        var hr = -1;
+        try
+        {
+            hr = presentHook!.OriginalDisposeSafe(swapChain, syncInterval, flags);
+        }
+        finally
+        {
+            if (staged != null)
+            {
+                inOurRender = true;
+                try
+                {
+                    Still!.AfterPresent(staged, targetContext, hr >= 0);
+                }
+                finally
+                {
+                    inOurRender = false;
+                }
+            }
+        }
         if (!disposed && !inOurRender && swapChain == targetSwapChain && traceRequested == 2)
             tracePostPresentBb = cachedBackbufferTex;
         return hr;

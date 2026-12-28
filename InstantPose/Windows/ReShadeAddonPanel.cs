@@ -109,7 +109,7 @@ internal sealed class ReShadeAddonPanel
 
     public void Draw()
     {
-        Ui.HintWrapped("An optional ReShade add-on for the window size. While the game window is larger than your monitor it shows the whole " +
+        Ui.HintWrapped("This optional add-on includes ReShade effects in high-quality stills. While the game window is larger than your monitor it shows the whole " +
                        "frame fitted to the monitor, with game UI clicks following it, and it keeps ReShade's depth on the game's real depth buffer, " +
                        "also under DLSS. ReShade screenshots stay full size. It needs ReShade 6.8.0 or newer with full add-on support and the game in DirectX 11.");
         ImGui.Spacing();

@@ -44,6 +44,7 @@ public class ReShadeLinkTests
         link.Update(new WrpState { Size = 64, Flags = WrpFlags.Preview });
         Assert.Equal(LinkState.NotFound, link.State);
         Assert.False(link.Connected);
+        Assert.True(link.StillEffects == null);
     }
 
     [Fact]
@@ -143,7 +144,11 @@ public class ReShadeLinkTests
         Assert.Equal(status.PreviewWidth, received.PreviewWidth);
         Assert.Equal(status.PreviewHeight, received.PreviewHeight);
 
+        var effects = link.StillEffects;
+        Assert.True(effects != null);
         link.Dispose();
+        Assert.True(link.StillEffects == null);
+        StillGpuScenarios.Companion(module, effects!);
         getState(&published);
         Assert.Equal(64u, published.Size);
         Assert.Equal(0u, published.Flags);
