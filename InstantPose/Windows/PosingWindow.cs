@@ -2398,12 +2398,12 @@ internal sealed class PosingWindow : ToolWindow
             if (Ui.Checkbox("Position", ref position))
                 next = next with { Position = position };
             Ui.Tooltip(forced ?? (options.Position == null
-                ? "Automatic (on unless the pose is from a different body type)."
+                ? "Automatic. Skip positions if the body proportions differ and the pose can't be fitted."
                 : "Set by hand. Click the wand to go back to automatic."));
             if (options.Position != null && forced == null)
             {
                 ImGui.SameLine();
-                if (Ui.IconButton("import-position-auto", FontAwesomeIcon.Magic, "Reset to automatic (on unless the pose is from a different body type)."))
+                if (Ui.IconButton("import-position-auto", FontAwesomeIcon.Magic, "Reset Position to automatic."))
                     next = next with { Position = null };
             }
             UiHelpers.SameLineIfFits(BoxWidth("Scale"));
@@ -2412,8 +2412,13 @@ internal sealed class PosingWindow : ToolWindow
         }
         if (forced != null)
             Ui.HintWrapped(forced);
-        else if (options.Position == null && import.Plan is { OtherProportions: true })
-            Ui.HintWrapped("Position is off automatically for another body type.");
+        else if (import.Source?.Live == null && shown.Mode != ImportMode.Face)
+        {
+            var fit = shown.FitToBody;
+            if (Ui.Checkbox("Fit to body", ref fit))
+                next = next with { FitToBody = fit };
+            Ui.Tooltip("When proportions differ, keep this actor's joint spacing and body scales. Turn this off and enable Position to load the original positions.");
+        }
 
         // One strip of Whole, Body, Face and Selected. A built-in pose fixes the body: it shows, unchangeable, and a click on the modes only
         // leaves Selected. Options of selected bones with another mode show as Selected until a segment is clicked.

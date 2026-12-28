@@ -162,6 +162,7 @@ internal sealed class PoseApi(IPoseApiGame game, PoseGestures gestures, PoseHist
         Rotation = parts.HasFlag(PoseLoadParts.Rotation),
         Position = parts.HasFlag(PoseLoadParts.Position),
         Scale = parts.HasFlag(PoseLoadParts.Scale),
+        FitToBody = false,
         Mode = ImportMode.All,
         LeftOut = [],
         FaceGuard = true,

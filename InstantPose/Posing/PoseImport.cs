@@ -7,9 +7,11 @@ namespace InstantPose.Posing;
 /// A pose file on one partial: each bone's local transform, the bones the pose moves away from where the body it was made
 /// on puts them, and whether that body had other proportions, so that its positions would reshape this one.
 /// </summary>
+/// <param name="BodyMismatch">The result for the main joints alone, null when the file supplies too few pairs to tell.</param>
+/// <param name="Stretched">The starting pose already has the wrong spacing on most of those same joints.</param>
 /// <param name="Missing">Bones of the pose the partial lacks, left out.</param>
 internal sealed record PoseImport(ImmutableDictionary<string, MotionTransform> Local, ImmutableHashSet<string> Moved, bool OtherProportions,
-    int Missing);
+    bool? BodyMismatch, bool Stretched, int Missing);
 
 /// <summary>
 /// Makes poses from posing tools into poses on a partial's skeleton. Rotations carry over by bone name. A bone counts as moved
@@ -28,7 +30,16 @@ internal static class PoseImports
     // Bones this near their parent say nothing about proportions.
     private const float ShortBone = .01f;
     // The body bone, which the hips hang from.
-    private const string Body = "n_hara";
+    public const string Body = "n_hara";
+
+    // At least three displaced links to call it another body. A single translated joint can disturb the links on both sides.
+    private const int MinimumLinks = 4;
+
+    private static bool BodyLink(string name) => name is
+        "j_sebo_b" or "j_sebo_c" or "j_kubi" or "j_kao" or "j_sako_l" or "j_sako_r" or
+        "j_ude_a_l" or "j_ude_a_r" or "j_ude_b_l" or "j_ude_b_r" or "j_te_l" or "j_te_r" or
+        "j_asi_a_l" or "j_asi_a_r" or "j_asi_b_l" or "j_asi_b_r" or "j_asi_c_l" or "j_asi_c_r" or
+        "j_asi_d_l" or "j_asi_d_r" or "j_asi_e_l" or "j_asi_e_r";
 
     /// <summary>
     /// A .pose file's model-space bones on <paramref name="skeleton"/>, made local through its hierarchy.
@@ -64,7 +75,7 @@ internal static class PoseImports
                     models[b] = MotionMath.Compose(models[parent], fill[b]);
         var local = ImmutableDictionary.CreateBuilder<string, MotionTransform>(StringComparer.Ordinal);
         var moved = ImmutableHashSet.CreateBuilder<string>(StringComparer.Ordinal);
-        int measured = 0, elsewhere = 0;
+        int measured = 0, elsewhere = 0, links = 0, different = 0, stretched = 0;
         for (var b = 0; b < count; b++)
         {
             if (!given[b])
@@ -82,10 +93,60 @@ internal static class PoseImports
                 measured++;
                 if (away)
                     elsewhere++;
+                // A missing parent was filled from the actor. That distance says nothing about the body in the file.
+                if (given[bone.Parent] && BodyLink(bone.Name))
+                {
+                    links++;
+                    if (away)
+                        different++;
+                    if (Away(fill[b].Position, bone.Reference.Position))
+                        stretched++;
+                }
             }
         }
         var names = MotionMath.Index(skeleton);
-        return new PoseImport(local.ToImmutable(), moved.ToImmutable(), Other(measured, elsewhere), model.Keys.Count(name => !names.ContainsKey(name)));
+        return new PoseImport(local.ToImmutable(), moved.ToImmutable(), Other(measured, elsewhere),
+            links < MinimumLinks ? null : Other(links, different), links >= MinimumLinks && Other(links, stretched),
+            model.Keys.Count(name => !names.ContainsKey(name)));
+    }
+
+    /// <summary>
+    /// The file places the body horizontally. Estimate its height on this actor from the two skeletons' leg lengths, so a seated pose
+    /// stays low and a standing one stands up. The height of n_hara itself in the file is posed and can't tell us the source's stature.
+    /// Without a complete leg keep the actor's current height.
+    /// </summary>
+    public static Vector3 FittedPlacement(PartialSkeleton partial, PoseImport import, Vector3 current)
+    {
+        var place = import.Local[Body].Position;
+        var bones = partial.Description!.Bones;
+        float source = 0, target = 0;
+        MeasureLeg(partial.IndexOf("j_asi_e_l"));
+        MeasureLeg(partial.IndexOf("j_asi_e_r"));
+        return place with { Y = source > 0 ? place.Y * (target / source) : current.Y };
+
+        void MeasureLeg(int toe)
+        {
+            float from = 0, to = 0;
+            for (var b = toe; b >= 0; b = bones[b].Parent)
+            {
+                var bone = bones[b];
+                if (!import.Local.TryGetValue(bone.Name, out var file))
+                    return;
+                if (bone.Name == "j_kosi")
+                {
+                    source += from;
+                    target += to;
+                    return;
+                }
+                var rest = bone.Reference.Position;
+                if (file.Position.Length() < ShortBone || rest.Length() < ShortBone)
+                    return;
+                // The thigh's local X is the drop from the pelvis. Its sideways separation varies with hip width.
+                var thigh = bone.Name is "j_asi_a_l" or "j_asi_a_r";
+                from += thigh ? MathF.Abs(file.Position.X) : file.Position.Length();
+                to += thigh ? MathF.Abs(rest.X) : rest.Length();
+            }
+        }
     }
 
     /// <summary>

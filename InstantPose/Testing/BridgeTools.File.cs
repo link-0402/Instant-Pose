@@ -296,6 +296,7 @@ internal sealed partial class BridgeTools
         {
             Rotation = Flag("rotation") ?? current.Rotation,
             Scale = Flag("scale") ?? current.Scale,
+            FitToBody = Flag("fit_to_body") ?? current.FitToBody,
             SelectedBones = Flag("selected_bones") ?? current.SelectedBones,
             Descendants = Flag("descendants") ?? current.Descendants,
             Anchors = Flag("anchors") ?? current.Anchors,
@@ -383,6 +384,7 @@ internal sealed partial class BridgeTools
                 ["rotation"] = options.Rotation,
                 ["position"] = options.Position,
                 ["scale"] = options.Scale,
+                ["fitToBody"] = options.FitToBody,
                 ["mode"] = options.Mode.ToString(),
                 ["selectedBones"] = options.SelectedBones,
                 ["descendants"] = options.Descendants,
@@ -413,6 +415,7 @@ internal sealed partial class BridgeTools
             ["stash"] = import.HasStash,
             ["positions"] = import.Plan?.Positions,
             ["otherProportions"] = import.Plan?.OtherProportions,
+            ["fittedBody"] = import.Plan?.FitBody,
             ["faceGuarded"] = import.Plan?.FaceGuarded,
             ["missing"] = import.Plan?.Missing,
             ["notes"] = new JsonArray((import.Plan?.Notes ?? []).Select(note => (JsonNode)JsonValue.Create(note)).ToArray()),

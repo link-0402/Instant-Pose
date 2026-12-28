@@ -23,6 +23,7 @@ internal static class ImportScenarios
         Scenarios.Run(EarsLeftOut);
         Scenarios.Run(FaceGuard);
         Scenarios.Run(OtherProportions);
+        Scenarios.Run(FitToBody);
         Scenarios.Run(MissingBonesKeepTheirPose);
         Scenarios.Run(FaceUnderATurnedNeck);
         Scenarios.Run(GroupGestureSteps);
@@ -380,6 +381,86 @@ internal static class ImportScenarios
         Assertions.Check(forced.OtherProportions && forced.Positions && !forced.Notes.Any(note => note.Contains("different body type", StringComparison.Ordinal)),
             "positions asked for by hand are taken all the same");
         Assertions.Check(!Plan(BodyFile(FileLocals(reference)), new ImportOptions(), skeleton).OtherProportions, "a file of the same proportions isn't flagged");
+    }
+
+    static void FitToBody()
+    {
+        var rig = RigFixture.Miqote;
+        var bones = rig.Skeleton.Bones;
+        var rest = bones.Select(b => MotionTransform.From(b.Reference)).ToArray();
+        var body = PartialSkeleton.Build(0, new PartialIdentity(1, 0x100, bones.Length), "modded.sklb",
+            bones.Select(b => b.Name).ToArray(), bones.Select(b => b.Parent).ToArray(), -1, -1, rest, human: true);
+        var skeleton = SkeletonOf(body);
+        var start = MotionMath.ModelSpace(rig.Skeleton, rig.Start);
+        var hara = rig.At("n_hara");
+        var elbow = rig.At("j_ude_b_l");
+        var hand = rig.At("j_te_l");
+        var knee = rig.At("j_asi_b_l");
+        var sit = new Vector3(.3f, .52f, -.4f);
+        var turn = Quaternion.CreateFromAxisAngle(Vector3.UnitZ, .7f);
+        int[] joints = [elbow, hand, knee, rig.At("j_asi_d_r"), rig.At("j_kubi"), rig.At("j_sebo_c")];
+
+        PoseFile FileAt(float size)
+        {
+            // Only the major links change. The many matching extra bones used to outvote them.
+            var locals = rest.ToArray();
+            foreach (var (b, bone) in bones.Index())
+                if (bone.Name.StartsWith("j_asi_", StringComparison.Ordinal) || bone.Name.StartsWith("j_ude_", StringComparison.Ordinal) ||
+                    bone.Name.StartsWith("j_te_", StringComparison.Ordinal) || bone.Name.StartsWith("j_sebo_", StringComparison.Ordinal) || bone.Name is "j_kubi" or "j_kao")
+                    locals[b] = locals[b] with { Position = locals[b].Position * size };
+            locals[hara] = locals[hara] with { Position = sit with { Y = sit.Y * size } };
+            locals[elbow] = locals[elbow] with { Rotation = turn };
+            locals[hand] = locals[hand] with { Scale = new Vector3(1.7f) };
+            var model = MotionMath.ModelSpace(rig.Skeleton, locals);
+            return FileOf(bones.Select((bone, b) => (bone.Name, model[b])));
+        }
+
+        var options = new ImportOptions { Position = true, Scale = true };
+        foreach (var size in new[] { .45f, 1.4f })
+        {
+            var file = FileAt(size);
+            var auto = Plan(file, new ImportOptions(), skeleton);
+            var plan = Plan(file, options, skeleton);
+            Assertions.Check(auto is { OtherProportions: true, FitBody: true, Positions: true } && plan.FitBody &&
+                             plan.Notes.Any(n => n.Contains("Fitted", StringComparison.Ordinal)), "fit is automatic even with Position on, without a race tag");
+            var target = ImportChoice.Target(plan, body, start);
+            var after = LocalsOf(body, target);
+            Assertions.Check(joints.All(b => PoseFixture.Near(after[b].Position, rest[b].Position)) && Near(after[elbow].Rotation, turn) &&
+                             target[hand].Scale == start[hand].Scale, "the actor keeps its joint spacing and scale under the file's rotations");
+            Assertions.Check(PoseFixture.Near(after[hara].Position, sit), "fit adapts sitting height and keeps the file's horizontal placement");
+            var written = OffsetConverter.Apply(body, start, OffsetConverter.ToOffsets(body, start, target));
+            Assertions.Check(joints.All(b => PoseFixture.Near(written[b].Position, target[b].Position)), "the fitted joints survive the writer");
+        }
+
+        var tall = FileAt(1.4f);
+        var raw = Plan(tall, options with { FitToBody = false }, skeleton);
+        var stretched = ImportChoice.Target(raw, body, start);
+        var before = LocalsOf(body, stretched);
+        Assertions.Check(!raw.FitBody && PoseFixture.Near(before[hand].Position, rest[hand].Position * 1.4f) &&
+                         stretched[hand].Scale == tall.Bones["j_te_l"].Scale, "opting out imports intentional stretching and scales");
+        var match = FileAt(1);
+        var move = match.Bones["j_te_l"] with { Position = match.Bones["j_te_l"].Position + .04f * Vector3.UnitZ };
+        var same = Plan(match with { Bones = match.Bones.SetItem("j_te_l", move) }, options, skeleton);
+        var repaired = ImportChoice.Target(same, body, stretched);
+        Assertions.Check(!same.FitBody && !same.OtherProportions && PoseFixture.Near(repaired[hand].Position, move.Position) &&
+                         PoseFixture.Near(LocalsOf(body, repaired)[knee].Position, rest[knee].Position),
+            "a compatible file repairs stale lengths but still moves an individual wrist");
+        var anchors = Plan(tall, options with { SelectedBones = true, Descendants = true, Anchors = true }, skeleton, "j_ude_b_l");
+        var selected = LocalsOf(body, ImportChoice.Target(anchors, body, stretched));
+        Assertions.Check(PoseFixture.Near(selected[elbow].Position, before[elbow].Position) && PoseFixture.Near(selected[hand].Position, rest[hand].Position) &&
+                         PoseFixture.Near(selected[knee].Position, before[knee].Position), "fit respects anchors, descendants and the selection");
+        var upper = Plan(tall with { Bones = tall.Bones.Remove("j_asi_c_r").Remove("j_asi_b_l") }, options, skeleton);
+        Assertions.Check(upper.FitBody && MathF.Abs(LocalsOf(body, ImportChoice.Target(upper, body, start))[hara].Position.Y - rig.Start[hara].Position.Y) < .0001f,
+            "without either complete leg the actor keeps its height");
+        var sparse = tall with { Bones = tall.Bones.RemoveRange(tall.Bones.Keys.Except(["j_te_l", "j_te_r", "j_kao", "j_asi_d_l", "j_asi_d_r"])) };
+        Assertions.Check(!Plan(sparse, options, skeleton).FitBody, "a missing parent never supplies evidence for a fit");
+        var off = Plan(tall, new ImportOptions { Position = false }, skeleton);
+        var turns = LocalsOf(body, ImportChoice.Target(off, body, stretched));
+        Assertions.Check(!off.FitBody && joints.All(b => PoseFixture.Near(turns[b].Position, before[b].Position)), "rotation only leaves even a stretched pose alone");
+        Assertions.Check(!Plan(tall, options with { Mode = ImportMode.Face }, skeleton).FitBody &&
+                         !Plan(tall, options with { EveryPosition = true }, skeleton).FitBody &&
+                         !Plan(tall, options with { EveryPositionOf = new HashSet<int> { 0 } }, skeleton).FitBody,
+            "face-only and exact restores never fit the body");
     }
 
     static void MissingBonesKeepTheirPose()

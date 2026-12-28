@@ -18,10 +18,13 @@ public sealed record ImportOptions
 {
     public bool Rotation { get; init; } = true;
 
-    /// <summary>Whether bones take the file's positions; null for the default, on unless the file was made on other proportions.</summary>
+    /// <summary>Whether bones take positions. Automatic skips positions on a different body unless it can be fitted.</summary>
     public bool? Position { get; init; }
 
     public bool Scale { get; init; }
+
+    /// <summary>Adapt a pose made for different human proportions to the actor's joints. Exact restores opt out.</summary>
+    public bool FitToBody { get; init; } = true;
 
     public ImportMode Mode { get; init; } = ImportMode.All;
 
@@ -97,11 +100,14 @@ internal sealed class ImportPlan
     /// <summary>The options the import runs with: those given, with what the source fixes (<see cref="ImportSource.Effective"/>).</summary>
     public required ImportOptions Options { get; init; }
 
-    /// <summary>Whether chosen bones take the file's positions: the option, or by default unless <see cref="OtherProportions"/>.</summary>
+    /// <summary>Whether to apply positions, including any adapted by <see cref="FitBody"/>.</summary>
     public required bool Positions { get; init; }
 
-    /// <summary>Whether the file was made on a body of other proportions (Instant Edit's rule, judged on the body partial).</summary>
+    /// <summary>Whether the file was made on a body of other proportions, judged on the body partial.</summary>
     public required bool OtherProportions { get; init; }
+
+    /// <summary>The pose has enough mismatched joints to fit to the actor instead of copying the file's body shape.</summary>
+    public bool FitBody { get; init; }
 
     /// <summary>Whether the face guard left the face and the head out.</summary>
     public required bool FaceGuarded { get; init; }
@@ -166,7 +172,8 @@ internal sealed class ImportPlan
 /// whole partial (<see cref="PoseImports.FromModel"/>, the bones it lacks filled with the current pose), then chosen bone by bone
 /// and component by component in local space: a bone not chosen keeps its current local transform; a chosen one takes the file's
 /// rotation when Rotation is on and its position when positions are on and the file really moved it (Instant Edit's rule; the body's
-/// place, n_hara, whenever the file has it).
+/// place, n_hara, whenever the file has it). When fitting a different body, use the actor's rest offsets, adjust the height of
+/// n_hara and retain the actor's scales on its main skeleton.
 /// Composed parents first, a chosen bone under a parent that isn't imported lands at its file-local transform under the current
 /// parent (Ktisis's selective rule). Scale is taken per bone in model space, only for chosen bones with Scale on, so a parent's
 /// scale never spreads to bones left out. A chain with nothing chosen at or above it keeps the current pose bit for bit, so the
@@ -220,9 +227,16 @@ internal static class ImportChoice
         var filter = new BoneFilter(categories, showNsfw: true);
         filter.SetEnabled(categories.Where(category => !category.IsGroup).Select(category => category.Id).Except(options.LeftOut));
 
-        var other = !source.RotationOnly && source.Live == null && skeleton.Partial(0)?.Description is { } body &&
-                    PoseImports.FromModel(body, file.Bones, body.Bones.Select(bone => MotionTransform.From(bone.Reference)).ToArray()).OtherProportions;
-        var positions = options.Position ?? !other;
+        var main = skeleton.Partial(0);
+        var import = !source.RotationOnly && source.Live == null && main?.Description is { } body
+            ? PoseImports.FromModel(body, file.Bones, body.Bones.Select(bone => MotionTransform.From(bone.Reference)).ToArray())
+            : null;
+        var canFit = main?.Human == true && options.FitToBody && options.Mode != ImportMode.Face &&
+                     !options.EveryPosition && options.EveryPositionOf?.Contains(0) != true;
+        var mismatch = canFit ? import?.BodyMismatch : null;
+        var other = mismatch ?? import?.OtherProportions ?? false;
+        var fit = mismatch == true && (options.Position != false || options.Scale);
+        var positions = options.Position ?? (fit || !other);
         var partials = skeleton.Partials.Where(partial => partial != null).Select(partial => partial!).ToArray();
         // Only a file with face bones can bring a face made the other way: a body-only file keeps its head turn.
         var guarded = source.Live == null && options.FaceGuard && file.Bones.Keys.Any(name => name.StartsWith(FacePrefix, StringComparison.Ordinal)) &&
@@ -252,7 +266,10 @@ internal static class ImportChoice
             : null;
         if (missingNote != null)
             notes.Add(missingNote);
-        if (other && options.Position == null)
+        if (fit)
+            notes.Add(positions ? "Fitted the pose to this actor's proportions."
+                : "This pose has different proportions. The actor keeps its body scales.");
+        else if (other && options.Position == null)
             notes.Add("The pose is from a different body type, so only rotations are imported.");
         else if (!positions && !source.RotationOnly)
             notes.Add("Position is off, so only rotations are imported.");
@@ -283,6 +300,7 @@ internal static class ImportChoice
             Options = options,
             Positions = positions,
             OtherProportions = other,
+            FitBody = fit,
             FaceGuarded = guarded,
             Chosen = chosen,
             Keeps = filter.Shows,
@@ -354,13 +372,8 @@ internal static class ImportChoice
     /// gesture builds on). A fresh array; <paramref name="pose"/> copied unchanged when the plan doesn't take the partial or it has
     /// no rest pose of its length, or the plan's source is a .livepose (<see cref="LivePoses.Target"/> builds those).
     /// </summary>
-    public static MotionTransform[] Target(ImportPlan plan, PartialSkeleton partial, MotionTransform[] pose)
-    {
-        var every = plan.Options.EveryPosition || plan.Options.EveryPositionOf?.Contains(partial.Index) == true;
-        return Build(plan, partial, pose, plan.Takes(partial.Index), plan.File.Bones, plan.Chooses,
-            (bone, import) => plan.Positions && (every || import.Moved.Contains(bone.Name)) && !plan.Anchored(bone),
-            plan.Options.Scale || plan.Options.ScaleOf?.Contains(partial.Index) == true);
-    }
+    public static MotionTransform[] Target(ImportPlan plan, PartialSkeleton partial, MotionTransform[] pose) =>
+        Target(plan, SkeletonSlot.Body, partial, pose);
 
     /// <summary>
     /// <see cref="Target(ImportPlan, PartialSkeleton, MotionTransform[])"/> for a partial of <paramref name="slot"/>. A weapon, prop or
@@ -370,28 +383,30 @@ internal static class ImportChoice
     /// as any bone (P1.5b's attached root, Brio's), and Brio writes and reads it, so the file's root puts the weapon in the hand as it was.
     /// Other partials' roots copy a bone of the slot's first partial in the writer and are left out, as the body's are.
     /// </summary>
-    public static MotionTransform[] Target(ImportPlan plan, SkeletonSlot slot, PartialSkeleton partial, MotionTransform[] pose) =>
-        slot == SkeletonSlot.Body
-            ? Target(plan, partial, pose)
-            : Build(plan, partial, pose, plan.Slots.Contains(slot), plan.File.SlotBones(slot), bone => !(bone.IsPartialRoot && !bone.IsSkeletonRoot),
-                (_, _) => plan.Positions, plan.Options.Scale);
-
-    /// <summary>The target built from <paramref name="bones"/> (the file's for the partial's slot), <paramref name="chooses"/> and <paramref name="positions"/> picking.</summary>
-    private static MotionTransform[] Build(ImportPlan plan, PartialSkeleton partial, MotionTransform[] pose, bool takes,
-        IReadOnlyDictionary<string, MotionTransform> bones, Func<Bone, bool> chooses, Func<Bone, PoseImport, bool> positions, bool scale)
+    public static MotionTransform[] Target(ImportPlan plan, SkeletonSlot slot, PartialSkeleton partial, MotionTransform[] pose)
     {
         var target = (MotionTransform[])pose.Clone();
+        var body = slot == SkeletonSlot.Body;
+        var takes = body ? plan.Takes(partial.Index) : plan.Slots.Contains(slot);
         if (plan.Source.Live != null || !takes || partial.Description is not { } skeleton || pose.Length != skeleton.Bones.Length ||
             partial.Bones.Length != pose.Length)
             return target;
+        var bones = plan.File.SlotBones(slot);
         var current = MotionMath.LocalSpace(skeleton, pose);
         var import = PoseImports.FromModel(skeleton, bones, current);
+        var every = !body || plan.Options.EveryPosition || plan.Options.EveryPositionOf?.Contains(partial.Index) == true;
+        var fit = body && partial.Index == 0 && plan.FitBody;
+        var scale = !fit && (plan.Options.Scale || body && plan.Options.ScaleOf?.Contains(partial.Index) == true);
+        // A previous raw import may already have stretched the actor. A matching file would otherwise leave those edits in place
+        // wherever it didn't move a joint. Restore those joints too, keeping any individual moves the new file actually made.
+        var repair = !every && partial.Index == 0 && partial.Human && plan.Options.FitToBody && import is { BodyMismatch: false, Stretched: true };
         var changed = new bool[pose.Length];
         for (var b = 0; b < pose.Length; b++)
         {
             var bone = partial.Bones[b];
             var parent = skeleton.Bones[b].Parent;
-            var chosen = import.Local.TryGetValue(bone.Name, out var file) && chooses(bone);
+            var chosen = import.Local.TryGetValue(bone.Name, out var file) &&
+                         (body ? plan.Chooses(bone) : !bone.IsPartialRoot || bone.IsSkeletonRoot);
             // Nothing chosen here or above: the bone stays exactly where it is.
             if (!chosen && (parent < 0 || !changed[parent]))
                 continue;
@@ -400,8 +415,16 @@ internal static class ImportChoice
             {
                 if (plan.Options.Rotation)
                     local = local with { Rotation = file.Rotation };
-                if (positions(bone, import))
-                    local = local with { Position = file.Position };
+                if (plan.Positions && (!body || !plan.Anchored(bone)))
+                {
+                    var moved = import.Moved.Contains(bone.Name);
+                    if (fit && bone.Name == PoseImports.Body)
+                        local = local with { Position = PoseImports.FittedPlacement(partial, import, local.Position) };
+                    else if ((fit || repair && !moved) && PoseImports.Positional(bone.Name))
+                        local = local with { Position = skeleton.Bones[b].Reference.Position };
+                    else if (every || moved)
+                        local = local with { Position = file.Position };
+                }
             }
             var model = parent < 0 ? local : MotionMath.Compose(target[parent], local);
             target[b] = model with { Scale = chosen && scale ? bones[bone.Name].Scale : pose[b].Scale };

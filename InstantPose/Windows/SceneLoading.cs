@@ -23,7 +23,7 @@ internal sealed class SceneLoading : ISceneLoadGame, IDisposable
     /// <summary>What a scene's pose takes: every bone and slot the file has, its positions (<see cref="ScenePose.Every"/>) and scales, no face guard (the pose was made on this look), no actor transform (the scene has its own).</summary>
     private static readonly ImportOptions PoseOptions = new()
     {
-        Position = true, Scale = true, LeftOut = [], FaceGuard = false, Weapons = true, Prop = true, Ornament = true, ModelTransform = false,
+        Position = true, Scale = true, LeftOut = [], FaceGuard = false, FitToBody = false, Weapons = true, Prop = true, Ornament = true, ModelTransform = false,
     };
 
     private readonly PoseSession session;
