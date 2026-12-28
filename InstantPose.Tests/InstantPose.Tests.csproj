@@ -51,6 +51,7 @@
     <Compile Include="..\InstantPose\Game\BoneLinks.cs" Link="Plugin\BoneLinks.cs" />
     <Compile Include="..\InstantPose\Game\LightPresets.cs" Link="Plugin\LightPresets.cs" />
     <Compile Include="..\InstantPose\Game\LightSetupRecord.cs" Link="Plugin\LightSetupRecord.cs" />
+    <Compile Include="..\InstantPose\Game\LightPlacement.cs" Link="Plugin\LightPlacement.cs" />
     <Compile Include="..\InstantPose\Game\LightSetups.cs" Link="Plugin\LightSetups.cs" />
     <Compile Include="..\InstantPose\Game\LightSetupGroups.cs" Link="Plugin\LightSetupGroups.cs" />
     <Compile Include="..\InstantPose\Game\CutsceneFile.cs" Link="Plugin\CutsceneFile.cs" />
@@ -177,6 +178,7 @@
     <Compile Include="..\InstantPose\Posing\Bone.cs" Link="Plugin\Bone.cs" />
     <Compile Include="..\InstantPose\Posing\PartialSkeleton.cs" Link="Plugin\PartialSkeleton.cs" />
     <Compile Include="..\InstantPose\Posing\Skeleton.cs" Link="Plugin\Skeleton.cs" />
+    <Compile Include="..\InstantPose\Posing\LiveSlot.cs" Link="Plugin\LiveSlot.cs" />
     <Compile Include="..\InstantPose\Camera\PoseGizmo.cs" Link="Plugin\PoseGizmo.cs" />
     <Compile Include="..\InstantPose\Camera\OverlayViewport.cs" Link="Plugin\OverlayViewport.cs" />
     <Compile Include="..\InstantPose\Camera\GizmoSnap.cs" Link="Plugin\GizmoSnap.cs" />

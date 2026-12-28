@@ -1,5 +1,6 @@
 using System.Numerics;
 using System.Text.Json.Nodes;
+using InstantPose.Camera;
 using InstantPose.Game;
 using InstantPose.Posing;
 using InstantPose.Windows;
@@ -156,6 +157,8 @@ internal sealed partial class BridgeTools
             }
             case "probe":
                 return LightProbe(arguments);
+            case "place_probe" or "place_drag":
+                return PlaceLight(arguments, action == "place_drag");
             case "world":
                 return OnFramework(() => WorldLightsNode(arguments));
             case "import":
@@ -314,8 +317,83 @@ internal sealed partial class BridgeTools
                 });
             default:
                 throw new ArgumentException($"Unknown action '{action}': get, spawn, set, fixtures, clone, move_to_camera, visible, delete, camera_light, probe, world, import, "
-                    + "preset_list, preset_save, preset_load, preset_delete, record, attach, detach, gobo_set, gobo_clear, gobo_update or gobo_list.");
+                    + "place_probe, place_drag, preset_list, preset_save, preset_load, preset_delete, record, attach, detach, gobo_set, gobo_clear, gobo_update or gobo_list.");
         }
+    }
+
+    /// <summary>Only the worker waits for the mesh. Keep press through release on one framework tick so an interrupted
+    /// test can never leave a light held. The build identifies the pick if it ended while we waited.</summary>
+    private JsonObject PlaceLight(JsonObject arguments, bool drag)
+    {
+        var id = Int(arguments, "id") ?? throw new ArgumentException("Give a light id.");
+        var mode = String(arguments, "mode") switch
+        {
+            null or "Key" => LightPlacementMode.Key,
+            "Highlight" => LightPlacementMode.Highlight,
+            "Rim" => LightPlacementMode.Rim,
+            _ => throw new ArgumentException("Pick Key, Highlight or Rim."),
+        };
+        var wheel = arguments["wheel"] == null ? 0 : Float(arguments, "wheel");
+        var build = OnFramework(() =>
+        {
+            var tool = window.Lights.GetPlacement(session);
+            if (tool.Begin(id, Int(arguments, "index") ?? editor.ActorIndex, mode, bridge: true, ignoreHair: Bool(arguments, "ignore_hair")) is { } why)
+                throw new ArgumentException(why);
+            return tool.Build!;
+        });
+
+        try
+        {
+            if (!build.Wait(TimeSpan.FromSeconds(10)))
+                throw new ArgumentException("Timed out reading the actor.");
+            return OnFramework(() =>
+            {
+                if (window.Lights.Placement is not { Bridge: true } tool || tool.Build != build)
+                    throw new ArgumentException("The placement ended while reading the actor.");
+                var start = LightRay(arguments);
+                var end = drag && arguments["end"] is { } to ? LightRay(to.AsObject()) : start;
+                var problem = tool.Input(drag ? LightPlacementInput.Press : LightPlacementInput.Hover, start);
+                if (tool.Dragging)
+                    problem = tool.Input(LightPlacementInput.Move, end, wheel);
+                var hit = tool.Hit;
+                var cancel = Bool(arguments, "cancel");
+                if (tool.Active)
+                {
+                    var finish = tool.Dragging && !cancel ? tool.Input(LightPlacementInput.Release, end) : tool.Cancel();
+                    problem = finish ?? problem;
+                }
+                return new JsonObject
+                {
+                    ["id"] = tool.LightId, ["index"] = tool.ActorIndex, ["mode"] = tool.Mode.ToString(),
+                    ["kept"] = drag && !cancel && problem == null, ["problem"] = problem, ["buildMs"] = build.Result.Timings.TotalMs,
+                    ["hit"] = hit is { } h ? new JsonObject
+                    {
+                        ["point"] = Vector(h.Point), ["bone"] = h.Bone, ["normal"] = Vector(h.Normal),
+                        ["direction"] = Vector(h.Direction), ["distance"] = h.Distance,
+                    } : null,
+                    ["values"] = session.Lights.Read(tool.LightId) is { } read ? LightValuesNode(read.Values) : null,
+                };
+            });
+        }
+        catch
+        {
+            OnFramework(() => window.Lights.Placement is { Bridge: true } tool && tool.Build == build ? tool.Cancel() : null);
+            throw;
+        }
+    }
+
+    private (Vector3 Origin, Vector3 Direction)? LightRay(JsonObject arguments)
+    {
+        if (arguments["screen"] is { } screen)
+        {
+            if (GameCamera.Read() is not { } camera)
+                throw new ArgumentException("The game camera can't be read.");
+            var xy = Numbers(screen, "screen", 2);
+            return PosingOverlay.MouseRay(camera.View, camera.Projection, new Vector2(xy[0], xy[1]), overlay.Viewport);
+        }
+        if (arguments["origin"] is JsonArray && arguments["direction"] is JsonArray)
+            return (Vector3Of(arguments, "origin"), Vector3Of(arguments, "direction"));
+        throw new ArgumentException("Give screen [x, y] or a world ray with origin and direction.");
     }
 
     /// <summary>id or camera when given (exactly one), else the light picked in the Scene window; refused when none is picked. Framework thread.</summary>

@@ -502,6 +502,7 @@ internal sealed class PosingWindow : ToolWindow
     /// while an actor is picked. Then it mustn't close the window being drawn too.
     /// </summary>
     internal bool EscapeRunsHotkey(PoseEditor editor, bool focused) =>
+        Lights.Placing && !ShortcutKeys.GameTyping() ||
         HotkeysListen(editor, focused) && !PopupBlocks() &&
         !ImGui.IsAnyItemActive() && Hotkeys.EscapeFires(editor.HotkeyTable, editor.Selection.Count > 0);
 
@@ -1928,6 +1929,8 @@ internal sealed class PosingWindow : ToolWindow
     /// </summary>
     private void HandleKeys(PoseEditor editor, bool focused)
     {
+        if (CancelLightOnEscape() || Lights.Placement?.Dragging == true)
+            return;
         // Escape cancels Place on body's pick and does nothing else that press, whichever window or the game has the keyboard (this window's
         // Escape guard keeps it from the game and the windows); not while a field or the game's chat takes text, or a popup is open.
         if (editor.Placing && !ImGui.GetIO().WantTextInput && !PopupBlocks() && !ShortcutKeys.GameTyping() &&
@@ -1996,6 +1999,17 @@ internal sealed class PosingWindow : ToolWindow
 
     /// <summary>A hotkey was bound again: the keys taken from the game start over.</summary>
     public void HotkeysChanged() => keys.Forget();
+
+    // Checked before the overlay handles a release too, when the Posing window isn't open and HandleKeys runs after the overlay.
+    internal bool CancelLightOnEscape()
+    {
+        if (!Lights.Placing || ImGui.GetIO().WantTextInput || PopupBlocks() || ShortcutKeys.GameTyping() ||
+            !keys.Pressed(ImGuiKey.Escape, VirtualKey.ESCAPE, Hotkeys.Modifiers(false, false, false)))
+            return false;
+        Lights.PlacementProblem(Lights.Placement!.Cancel());
+        escapeRanFrame = ImGui.GetFrameCount();
+        return true;
+    }
 
     /// <summary>Escape closes the popup being drawn (ImGui leaves it open without keyboard navigation).</summary>
     internal void CloseOnEscape()

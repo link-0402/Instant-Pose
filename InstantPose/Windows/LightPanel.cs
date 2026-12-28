@@ -69,6 +69,15 @@ internal sealed class LightPanel(ITextureProvider textures, Action closeOnEscape
     private int? aroundIndex;
     private bool keepPointed;
     private LightSetupActions? setups;
+    private LightPlacementMode mode;
+    private bool ignoreHair;
+    private int placementFrame = -1;
+
+    public LightPlacementTool? Placement { get; private set; }
+    public LightPlacementTool GetPlacement(PoseSession session) => Placement ??= new LightPlacementTool(session);
+    public bool Placing => Placement is { Active: true, Bridge: false };
+    public bool PlacementShown => placementFrame == ImGui.GetFrameCount();
+    public void PlacementProblem(string? why) => problem = why;
 
     // The light the editor draws this frame: what it is, its values as the game holds them, and its camera baseline's changed fields.
     private Pick editing;
@@ -369,12 +378,15 @@ internal sealed class LightPanel(ITextureProvider textures, Action closeOnEscape
         switch (tab)
         {
             case TransformTab:
-                DrawPlace(lights, pick);
+                using (Ui.Disabled(Placement?.Active == true))
+                    DrawPlace(lights, pick);
                 // A camera light's place is relative to the camera, so it has none around an actor.
-                if (pick.Id != null && roster != null)
-                    DrawAround(session, roster, pick);
+                if (view != null && roster != null)
+                    DrawAround(session, roster, view, now);
+                else if (pick.Camera != null)
+                    Ui.HintWrapped("To place a light on an actor, clone this camera light first.");
                 // A camera light is GPose's own: only a light made here goes on a bone.
-                if (pick.Id is { } made && BoneLinkRow.Draw(session, editor, BoneLinkTarget.Light(made)) is { } linkProblem)
+                if (Placement?.Active != true && pick.Id is { } made && BoneLinkRow.Draw(session, editor, BoneLinkTarget.Light(made)) is { } linkProblem)
                     problem = linkProblem;
                 break;
             case ShadowsTab:
@@ -576,7 +588,7 @@ internal sealed class LightPanel(ITextureProvider textures, Action closeOnEscape
     /// the angle, height and distance, each keeping the other two and pointing the light at the head; and Keep pointed at actor, which does the
     /// same for the gizmo and the Position fields (<see cref="WritePlace"/>). The head is read as it is now, never followed.
     /// </summary>
-    private void DrawAround(PoseSession session, ActorRoster roster, Pick pick)
+    private void DrawAround(PoseSession session, ActorRoster roster, LightView view, LightRead read)
     {
         setups ??= new LightSetupActions(session, roster);
         Ui.SectionHeader("Around an actor");
@@ -592,6 +604,12 @@ internal sealed class LightPanel(ITextureProvider textures, Action closeOnEscape
         var aim = Ui.Combo("##light-around-actor", ref at, [.. rows.Select(row => row.Shown)]);
         if (aim)
             aroundIndex = rows[at].Index;
+        var tool = GetPlacement(session);
+        if (Placing && (tool.LightId != view.Id || tool.ActorIndex != rows[at].Index))
+            problem = tool.Cancel();
+        DrawPlacement(tool, view, read, rows[at].Index);
+        if (tool.Active)
+            return;
         if (setups.Head(rows[at].Id, out var why) is not { } head)
         {
             Ui.HintWrapped(why ?? "The actor's head can't be read right now.");
@@ -611,6 +629,47 @@ internal sealed class LightPanel(ITextureProvider textures, Action closeOnEscape
         if (aim && keepPointed)
             Write(session.Lights, LightSetupMath.PointAt(live, head.Head), LightFields.Rotation);
         Ui.Tooltip("Points the light at the actor's head whenever you drag its gizmo or change its position.");
+    }
+
+    private static readonly string[] PlacementModes = ["Key", "Highlight", "Rim"];
+
+    private void DrawPlacement(LightPlacementTool tool, LightView view, LightRead read, int actor)
+    {
+        if (tool.Active)
+        {
+            if (tool.Bridge)
+            {
+                Ui.Hint("The test bridge is placing a light.");
+                return;
+            }
+            placementFrame = ImGui.GetFrameCount();
+            if (Ui.IconTextButton(FontAwesomeIcon.Times, "Cancel##place-light", "Cancel placement (Escape or right-click)."))
+                problem = tool.Cancel();
+            Ui.HintWrapped(tool.Build is { IsCompleted: false } ? "Reading the actor…" :
+                $"{mode} — Click or drag on this actor. Release to keep. Escape cancels.");
+            if (view.Id == tool.LightId && live.LightShape != (uint)LightShapeId.PointLight)
+                Ui.HintWrapped($"Wheel while dragging for edge softness ({live.AngularFalloffDegrees:F0}°).");
+            return;
+        }
+        var selected = (int)mode;
+        if (Ui.LabeledCombo("Placement", "##place-mode", ref selected, PlacementModes,
+                "Key lights the surface directly. Highlight aims a reflection at the camera. Rim lights the outline from behind."))
+            mode = (LightPlacementMode)selected;
+        Ui.Checkbox("Ignore hair##place-hair", ref ignoreHair);
+        Ui.Tooltip("Pick through hair, including transparent parts that can cover the face.");
+        var why = tool.Refusal(view, read);
+        if (Ui.IconTextButton(FontAwesomeIcon.Lightbulb, "Place on actor##place-light",
+                why ?? "Pick a spot on the paused actor. Only this actor counts, even behind props or other actors.", enabled: why == null))
+        {
+            placementFrame = ImGui.GetFrameCount();
+            problem = tool.Begin(view.Id, actor, mode, ignoreHair: ignoreHair);
+        }
+        if (why != null)
+            Ui.HintWrapped(why);
+        else if (mode == LightPlacementMode.Highlight && (live.LightFlags & (uint)CsLightFlags.SpecularHighlights) == 0)
+            Ui.HintWrapped("Specular highlights are off. Turn them on for reflections.");
+        else if (mode == LightPlacementMode.Rim && (live.LightFlags & (uint)CsLightFlags.CharacterShadows) == 0)
+            Ui.HintWrapped("Character shadows are off. The rim may shine through the actor.");
     }
 
     /// <summary>The actor lights are moved around: the one picked while it is there, else the GPose target, else you.</summary>

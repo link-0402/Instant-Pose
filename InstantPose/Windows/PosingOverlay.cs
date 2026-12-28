@@ -92,6 +92,7 @@ internal sealed partial class PosingOverlay : Window
         CheckLightGizmo();
         CheckPlaceGizmo();
         CheckBodyPick();
+        CheckLightPlacement();
         return Wanted || LightsWanted || PlacesWanted || GuidesWanted || BodyPickWanted;
     }
 
@@ -101,7 +102,8 @@ internal sealed partial class PosingOverlay : Window
         ImGui.SetNextWindowPos(viewport.Pos);
         ImGui.SetNextWindowSize(viewport.Size);
         // While a gizmo (a bone's or a light's) is dragged the window takes the mouse, so the game's camera stays put.
-        Flags = editor is { Drag: DragSource.Mouse, Settling: false } || LightDragging || placeDrag != null ? Still & ~ImGuiWindowFlags.NoInputs : Still;
+        var placing = window.Lights.Placement is { Dragging: true, Bridge: false };
+        Flags = editor is { Drag: DragSource.Mouse, Settling: false } || LightDragging || placing || placeDrag != null ? Still & ~ImGuiWindowFlags.NoInputs : Still;
         ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, Vector2.Zero);
         ImGui.PushStyleVar(ImGuiStyleVar.WindowBorderSize, 0f);
     }

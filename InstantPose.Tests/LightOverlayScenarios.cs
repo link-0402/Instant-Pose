@@ -1,6 +1,8 @@
 using System.Numerics;
 using InstantPose.Camera;
 using InstantPose.Game;
+using InstantPose.Posing.Contact;
+using InstantPose.Resize;
 using InstantPose.Tests.Support;
 using InstantPose.Windows;
 
@@ -27,6 +29,7 @@ internal static class LightOverlayScenarios
         Scenarios.Run(ProjectSplitsBehindCamera);
         Scenarios.Run(SegmentDistance);
         Scenarios.Run(HitNearestLight);
+        Scenarios.Run(PickThroughPreview);
         Scenarios.Run(GizmoWritesOnlyChanges);
         Scenarios.Run(MarkersByRange);
         Scenarios.Run(MarkerScale);
@@ -262,6 +265,42 @@ internal static class LightOverlayScenarios
         Assertions.Check(LightShapes.Hit([], Vector2.Zero, 100) == -1, "no lights: none");
         IReadOnlyList<Vector2[]> two = [[new(500, 500), new(600, 500)], [new(0, 30), new(100, 30)]];
         Assertions.Check(LightShapes.Hit([low, two], new Vector2(50, 27), 10) == 1, "any of a light's lines counts");
+    }
+
+    // Two small triangles under one off-centre cursor. A back-facing hair card is nearer than the cheek.
+    // Exercise the same projection, ray and mesh pick as placing a light, including rotated letterboxing.
+    static void PickThroughPreview()
+    {
+        var face = new Vector3(.06f, .045f, 0);
+        var hair = face + new Vector3(0, 0, .02f);
+        var up = new Vector3(0, .06f, 0);
+        var right = new Vector3(.06f, 0, 0);
+        var z = Vector3.UnitZ;
+        var surface = new BodySurface([face - right - up, face + right - up, face + up,
+                hair - right - up, hair + right - up, hair + up],
+            [z, z, z, -z, -z, -z], [0, 1, 2, 3, 4, 5], [0, 0], [false, true], [0, 0, 0, 1, 1, 1],
+            ["cheek", "hair"], [201]);
+        var light = Light(LightShapeId.SpotLight, z);
+        var view = Matrix4x4.CreateLookAt(z, Vector3.Zero, Vector3.UnitY);
+        var fit = new PreviewMouseTransform(1, new(320, 180), new(1280, 720), new(1920, 1080), Vector2.One);
+        foreach (var mapping in new PreviewMouseTransform?[] { null, fit, fit with { Rotated = true, Origin = new(717, 108), Size = new(486, 864) } })
+        foreach (var ortho in new[] { false, true })
+        {
+            var frame = new OverlayViewport(new(-150, 70), fit.RenderSize / 2, mapping);
+            var lens = ortho ? Matrix4x4.CreateOrthographic(.8f, .45f, .1f, 10)
+                : Matrix4x4.CreatePerspectiveFieldOfView(.5f, 16f / 9, .1f, 10);
+            var projection = frame.Projection(lens);
+            Assertions.Require(PoseGizmo.Project(face, view * projection, frame.Pos, frame.Size, out var mouse) &&
+                frame.Contains(mouse) && !frame.Contains(frame.Pos - Vector2.One), "only the shown image is pickable");
+            var ray = BodyPlace.Ray(view, projection, mouse, frame.Pos, frame.Size)!.Value;
+            var problem = LightPlacement.Pick(surface, ray.Origin, ray.Direction, LightPlacementMode.Key, light, null, out var nearest);
+            Assertions.Check(problem == null && nearest is { Bone: "hair" } card && Near(card.Point.Z, hair.Z) &&
+                Near(card.Normal, z), "the first triangle wins, including a card facing away");
+            problem = LightPlacement.Pick(surface, ray.Origin, ray.Direction, LightPlacementMode.Highlight, light, null,
+                out var skipped, ignoreHair: true);
+            Assertions.Check(problem == null && skipped is { Bone: "cheek" } cheek && Near(cheek.Point, face) &&
+                Near(cheek.Direction, Vector3.Reflect(ray.Direction, z)), "ignoring hair picks the cheek under the same cursor");
+        }
     }
 
     static void GizmoWritesOnlyChanges()

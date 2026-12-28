@@ -59,6 +59,15 @@ internal sealed partial class PosingOverlay
         if (GameCamera.Read() is not { } camera)
         {
             EndLightDrag();
+            if (panel.Placing)
+                panel.PlacementProblem(panel.Placement!.Cancel() ?? "Couldn't read the camera.");
+            return;
+        }
+        if (panel.Placement is { Active: true } placement)
+        {
+            EndLightDrag();
+            if (!placement.Bridge)
+                DrawLightPlacement(placement, camera, viewport);
             return;
         }
         var projection = viewport.Projection(camera.Projection);
