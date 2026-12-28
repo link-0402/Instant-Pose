@@ -89,7 +89,10 @@ internal static unsafe class DepthLightingGpuScenarios
                 var outRim = ReadBack(context, colorTex, staging, W, H);
                 var cylCenterX = W * 3 / 4;
                 var cylCenter = Pixel(outRim, W, cylCenterX, H / 2);
-                var cylEdge = Pixel(outRim, W, cylCenterX + 18, H / 2);
+                var cylSide = Pixel(outRim, W, cylCenterX + 18, H / 2);
+                var cylEdge = Pixel(outRim, W, cylCenterX + 23, H / 2);
+                Assertions.Check(cylSide.B <= 2,
+                    $"DepthLighting WARP leaves the curved cylinder dark away from its outline ({cylSide.B})");
                 Assertions.Check(cylEdge.B > cylCenter.B + 40,
                     $"DepthLighting WARP RimOnly highlights silhouette edge ({cylEdge.B}) vs facing center ({cylCenter.B})");
             }
@@ -754,7 +757,7 @@ internal static unsafe class DepthLightingGpuScenarios
         var view = Matrix4x4.Identity;
         var proj = Matrix4x4.CreatePerspectiveFieldOfView(MathF.PI / 3f, (float)W / H, 0.1f, 1000f);
 
-        // Solid background plane at 4.0 m; hair strip on right side (x in [52..72]) at 2.0 m
+        // In the 64x64 active depth rectangle, a face at 1 m and a hair strip at 2 m sit in front of a 4 m wall.
         var solidDepth = new float[W * H];
         var hairDepth = new float[W * H];
         var solidNorm = new byte[W * H * 4];
@@ -768,18 +771,17 @@ internal static unsafe class DepthLightingGpuScenarios
                 var idx = y * W + x;
                 var active = x < (int)(W * 0.67f) && y < (int)(H * 0.67f);
                 var sx = active ? (float)x / (W * 0.67f) : 0f;
-                solidDepth[idx] = 0.1f / 4.0f;
-                var inHair = active && sx > 0.55f && sx < 0.78f;
-                hairDepth[idx] = inHair ? (0.1f / 2.0f) : (0.1f / 4.0f);
+                // A 2 cm eye socket. Above it, a steep continuous plane (linear in reciprocal depth).
+                var faceZ = x is >= 17 and <= 22 ? 1.02f : 1f;
+                solidDepth[idx] = x > 28 ? 0.1f / 4f
+                    : y < 16 ? 0.1f * (1f - 0.06f * (x - 16)) : 0.1f / faceZ;
+                var inHair = active && sx > 0.55f && sx < 0.78f && (y < 40 || (x + y) % 2 == 0);
+                hairDepth[idx] = inHair ? 0.1f / 2f : solidDepth[idx];
 
-                // Solid normal varies smoothly horizontally across left half (for DLSS bilinear smoothness), facing +Z on right
-                var nx = Math.Clamp((sx - 0.25f) * 1.4f, -0.8f, 0.8f);
-                var nz = MathF.Sqrt(MathF.Max(0.05f, 1f - nx * nx));
-                var bEnc = (byte)Math.Clamp((nz * 0.5f + 0.5f) * 255f, 0, 255);
-                var rEnc = (byte)Math.Clamp((nx * 0.5f + 0.5f) * 255f, 0, 255);
-                solidNorm[idx * 4 + 0] = bEnc;
+                // The same grazing normal on the eye, outline and just behind it. The wall under the hair faces the camera.
+                solidNorm[idx * 4 + 0] = x < 32 ? (byte)128 : (byte)255;
                 solidNorm[idx * 4 + 1] = 128;
-                solidNorm[idx * 4 + 2] = rEnc;
+                solidNorm[idx * 4 + 2] = x < 32 ? (byte)255 : (byte)128;
                 solidNorm[idx * 4 + 3] = 255;
 
                 // Hair normal faces +Y/+X (grazing view -> bright rim) with coverage 0.90 where hair sits
@@ -842,10 +844,26 @@ internal static unsafe class DepthLightingGpuScenarios
             Assertions.Check(pipeline.Render(context, colorTex, hairDepthTex, frame, captures, solidDepthTex) && pipeline.Problem == null,
                 "DepthLighting DLSS + Hair GBuffer RimOnly renders cleanly");
             var px = ReadBack(context, colorTex, staging, W, H);
-            var solidFace = Pixel(px, W, (int)(W * 0.25f), H / 2);
-            var hairStrand = Pixel(px, W, (int)(W * 0.66f), H / 2);
-            Assertions.Check(hairStrand.R > solidFace.R + 40,
-                $"DepthLighting RimOnly picks up grazing hair GBuffer normal ({hairStrand.R}) over solid center ({solidFace.R})");
+            var eyelid = Pixel(px, W, 24, 48).R;
+            var slope = Pixel(px, W, 24, 12).R;
+            var outline = Pixel(px, W, 42, 48).R;
+            var behind = Pixel(px, W, 44, 48).R;
+            Assertions.Check(eyelid <= 2 && slope <= 2 && behind <= 2 && outline > 100,
+                $"DepthLighting lights only the near outline ({outline}), leaving eyelid ({eyelid}), slope ({slope}) and wall ({behind}) dark");
+            var hairEdge = Pixel(px, W, 74, 48).R;
+            var hairMiddle = Pixel(px, W, 63, 48).R;
+            var dither = Pixel(px, W, 63, 72).R;
+            Assertions.Check(hairEdge > 40 && hairMiddle <= 2 && dither <= 2,
+                $"DepthLighting picks up the hair GBuffer at the silhouette ({hairEdge}), leaving solid ({hairMiddle}) and dithered ({dither}) interiors dark");
+
+            D3D11Interop.SafeRelease(ref colorTex);
+            colorTex = CreateColorTexture(device, W, H, MakeSolidColor(W, H, 80, 80, 80));
+            built.DebugView = (uint)DepthLightDebugView.Final;
+            Assertions.Check(pipeline.Render(context, colorTex, hairDepthTex, frame with { DepthLighting = built }, captures, solidDepthTex),
+                "DepthLighting DLSS rim composite renders");
+            var final = ReadBack(context, colorTex, staging, W, H);
+            Assertions.Check(Math.Abs(Pixel(final, W, 24, 48).R - 80) <= 1 && Pixel(final, W, 42, 48).R > 120,
+                "DepthLighting final image preserves the eyelid colour while brightening the outline");
         }
         finally
         {

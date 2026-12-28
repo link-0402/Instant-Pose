@@ -2,7 +2,7 @@ namespace InstantPose.Graphics;
 
 /// <summary>
 /// HLSL Shader Model 5.0 silhouette rim light (Order 200): edge-preserving DLSS-safe view normals (G-Buffer, hair G-Buffer or
-/// depth-reconstructed) and a Fresnel rim added onto linear <c>RGBA16F</c>. The contact shadows live in
+/// depth-reconstructed) and a Fresnel rim on the foreground side of depth edges. The contact shadows live in
 /// <see cref="AmbientOcclusionShaderSource"/>.
 /// </summary>
 internal static class DepthLightingShaderSource
@@ -61,6 +61,20 @@ float2 DepthStepUv()
     return max(Screen0.zw, 1.0 / activeDims);
 }
 
+float LinearDepth(float raw)
+{
+    if ((Flags0.x & FLAG_REVERSED_Z) != 0u)
+    {
+        if (raw <= 1e-5)
+            return Plane0.y;
+        return clamp(Plane0.x / raw, Plane0.x, Plane0.y);
+    }
+
+    float z = saturate(raw);
+    float denom = max(Plane0.y - z * (Plane0.y - Plane0.x), 1e-5);
+    return clamp((Plane0.x * Plane0.y) / denom, Plane0.x, Plane0.y);
+}
+
 float SampleLinearDepth(Texture2D<float> tex, float2 uv)
 {
     if ((Flags0.x & FLAG_HAS_DEPTH) == 0u)
@@ -72,18 +86,7 @@ float SampleLinearDepth(Texture2D<float> tex, float2 uv)
     float2 halfTexel = 0.5 / dSize;
     float2 maxUv = max(Proj0.xy - halfTexel, halfTexel);
     float2 sampleUv = clamp(uv * Proj0.xy, halfTexel, maxUv);
-    float raw = tex.SampleLevel(PointClamp, sampleUv, 0).x;
-
-    if ((Flags0.x & FLAG_REVERSED_Z) != 0u)
-    {
-        if (raw <= 1e-5)
-            return Plane0.y;
-        return clamp(Plane0.x / raw, Plane0.x, Plane0.y);
-    }
-
-    float z = saturate(raw);
-    float denom = max(Plane0.y - z * (Plane0.y - Plane0.x), 1e-5);
-    return clamp((Plane0.x * Plane0.y) / denom, Plane0.x, Plane0.y);
+    return LinearDepth(tex.SampleLevel(PointClamp, sampleUv, 0).x);
 }
 
 float SampleLinearViewZ(float2 uv)
@@ -247,6 +250,47 @@ float3 SampleViewNormal(float2 uv, float zC)
     return ReconstructViewNormal(uv, zC);
 }
 
+// Keep the whole 2x2 footprint inside the active DLSS rectangle. Taking its nearest depth
+// prevents a hole in the game's dithered hair from counting as open background.
+float NearestDepth(float2 uv, float2 texel)
+{
+    float2 sampleUv = clamp(uv, texel, 1.0 - texel) * Proj0.xy;
+    float4 d = DepthTex.GatherRed(PointClamp, sampleUv);
+    return LinearDepth((Flags0.x & FLAG_REVERSED_Z) != 0u
+        ? max(max(d.x, d.y), max(d.z, d.w))
+        : min(min(d.x, d.y), min(d.z, d.w)));
+}
+
+float SilhouetteMask(float2 uv, float zC, float3 n)
+{
+    // Probe along the projected normal over 2 cm, capped for close-ups and at least four depth texels wide.
+    bool ortho = (Flags0.x & FLAG_IS_ORTHO) != 0u;
+    float viewHeight = 2.0 * abs(Proj0.w) * (ortho ? 1.0 : zC);
+    float radiusPx = Screen0.y * min(0.03, 0.02 / viewHeight);
+    float2 texel = DepthStepUv();
+    float2 dir = float2(n.x, -n.y) * rsqrt(max(dot(n.xy, n.xy), 1e-6));
+    float2 radiusUv = dir * max(4.0 * texel, radiusPx * Screen0.zw);
+
+    // Bisect the distance to the edge so a wide rim fades smoothly in close-ups. A hit moves
+    // the next pair inward, a miss moves it outward. Ignore small relief such as eyelids.
+    float gap = max(0.05, 0.02 * zC);
+    float coverage = 0.0;
+    float weight = 0.5;
+    [unroll]
+    for (int k = 0; k < 5; k++)
+    {
+        float2 offset = radiusUv * (1.0 - coverage - weight);
+        float a = NearestDepth(uv + offset, texel);
+        float b = NearestDepth(uv - offset, texel);
+        // Opposite samples cancel a plane's slope (inverse depth is linear in perspective).
+        // Only the foreground side of a break scores positively.
+        float drop = ortho ? a + b - 2.0 * zC : zC * (2.0 - zC / a - zC / b);
+        coverage += weight * smoothstep(gap, 2.0 * gap, drop);
+        weight *= 0.5;
+    }
+    return smoothstep(0.0, 1.0, coverage);
+}
+
 float4 PS_DepthLightCombine(VSOut i) : SV_Target
 {
     float4 src = InputTex.SampleLevel(PointClamp, i.Uv, 0);
@@ -266,7 +310,10 @@ float4 PS_DepthLightCombine(VSOut i) : SV_Target
         float3 rimDir = normalize(RimDir0.xyz);
         float dirMask = saturate(0.35 + 0.65 * dot(nC, rimDir));
         float distFade = 1.0 - smoothstep(Rim0.z * 0.65, Rim0.z, zC);
-        rim = RimCol0.rgb * (fresnel * dirMask * distFade * Rim0.x * 0.65);
+        float strength = fresnel * dirMask * distFade * Rim0.x * 0.65;
+        [branch]
+        if (strength > 1e-5)
+            rim = RimCol0.rgb * (strength * SilhouetteMask(i.Uv, zC, nC));
     }
 
     if (Flags0.y == 3u) // RimOnly
