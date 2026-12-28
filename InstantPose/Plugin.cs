@@ -479,7 +479,7 @@ public sealed class Plugin : IAsyncDalamudPlugin
             framework.Update += groupPoses.Tick;
             groupPoseWindow.Groups = groupPoses;
             // The gizmo's ray snap: the world surface under the mouse, by the game's collision (Dalamud's, no signature).
-            var overlay = new PosingOverlay(posingWindow, editor, keys, at => gameGui.ScreenToWorld(at, out var hit) ? hit : null);
+            var overlay = new PosingOverlay(posingWindow, editor, keys, windowSizer, at => gameGui.ScreenToWorld(at, out var hit) ? hit : null);
             // Drawn with the other windows, so a cutscene's hide skips it too.
             var reopen = new ReopenButton(sceneWindow, gpose, configuration, settings.Save);
             posingWindow.Reopen = reopen;

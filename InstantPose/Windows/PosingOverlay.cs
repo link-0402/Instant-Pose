@@ -4,6 +4,7 @@ using Dalamud.Bindings.ImGuizmo;
 using Dalamud.Interface.Windowing;
 using InstantPose.Camera;
 using InstantPose.Posing;
+using InstantPose.Resize;
 using LinkUi;
 
 namespace InstantPose.Windows;
@@ -33,6 +34,7 @@ internal sealed partial class PosingOverlay : Window
     private readonly PosingWindow window;
     private readonly PoseEditor editor;
     private readonly ShortcutKeys keys;
+    private readonly WindowSizer? windowSizer;
     // The world surface under a point of the screen (Dalamud's ScreenToWorld), null where the ray hits nothing.
     private readonly Func<Vector2, Vector3?> worldAt;
 
@@ -50,12 +52,13 @@ internal sealed partial class PosingOverlay : Window
     // Where the gizmo was when it was taken again with the last drag's hand still on its way, until the new drag begins.
     private Matrix4x4? regrabbed;
 
-    public PosingOverlay(PosingWindow window, PoseEditor editor, ShortcutKeys keys, Func<Vector2, Vector3?> worldAt)
+    public PosingOverlay(PosingWindow window, PoseEditor editor, ShortcutKeys keys, WindowSizer? windowSizer, Func<Vector2, Vector3?> worldAt)
         : base("##InstantPoseOverlay", Still, true)
     {
         this.window = window;
         this.editor = editor;
         this.keys = keys;
+        this.windowSizer = windowSizer;
         this.worldAt = worldAt;
         // Always open; whether it draws is the posing window's call.
         IsOpen = true;
@@ -105,6 +108,18 @@ internal sealed partial class PosingOverlay : Window
 
     public override void PostDraw() => ImGui.PopStyleVar(2);
 
+    internal OverlayViewport Viewport
+    {
+        get
+        {
+            var main = ImGui.GetMainViewport();
+            return new(main.Pos, main.Size, windowSizer?.Preview);
+        }
+    }
+
+    private Vector3? MouseHit(OverlayViewport viewport) =>
+        viewport.GamePoint(ImGui.GetMousePos()) is { } point ? worldAt(point) : null;
+
     public override void Draw()
     {
         // Behind every other window, the posing window included.
@@ -120,6 +135,21 @@ internal sealed partial class PosingOverlay : Window
         DrawGuides();
         if (!Wanted && !LightsWanted && !PlacesWanted && !BodyPickWanted)
             return;
+        var viewport = Viewport;
+        var draw = ImGui.GetWindowDrawList();
+        draw.PushClipRect(viewport.Pos, viewport.Pos + viewport.Size, true);
+        try
+        {
+            DrawTools(viewport);
+        }
+        finally
+        {
+            draw.PopClipRect();
+        }
+    }
+
+    private void DrawTools(OverlayViewport viewport)
+    {
         editor.Refresh();
         PlaceMatrix = null;
         if (BodyPickWanted)
@@ -128,7 +158,7 @@ internal sealed partial class PosingOverlay : Window
             EndMouseDrag();
             gizmoOver = false;
             if (GameCamera.Read() is { } pickCamera)
-                DrawBodyPick(pickCamera);
+                DrawBodyPick(pickCamera, viewport);
             return;
         }
         if (LightsWanted)
@@ -137,7 +167,7 @@ internal sealed partial class PosingOverlay : Window
             EndMouseDrag();
             EndPlaceDrag();
             gizmoOver = false;
-            DrawLights();
+            DrawLights(viewport);
             return;
         }
         if (PlacesWanted)
@@ -145,7 +175,7 @@ internal sealed partial class PosingOverlay : Window
             // A field's place shown: only its gizmo draws, for the same reason.
             EndMouseDrag();
             gizmoOver = false;
-            DrawPlace();
+            DrawPlace(viewport);
             return;
         }
         if (editor.Actor == null || editor.Live() is not { } live || GameCamera.Read() is not { } camera)
@@ -153,10 +183,10 @@ internal sealed partial class PosingOverlay : Window
             EndMouseDrag();
             return;
         }
-        var viewport = ImGui.GetMainViewport();
         var world = PoseGizmo.World(live.Position, live.Rotation, live.Scale);
         var modelView = world * camera.View;
-        var toClip = modelView * camera.Projection;
+        var projection = viewport.Projection(camera.Projection);
+        var toClip = modelView * projection;
         BuildDots(live.Model!);
 
         var mode = editor.OverlayMode;
@@ -174,13 +204,14 @@ internal sealed partial class PosingOverlay : Window
 
         // A dot takes the mouse when no window, field, popup, drag or the gizmo (as of last frame) has it.
         var hover = -1;
-        if ((editor.Drag == null || editor.Settling) && !gizmoOver && !ImGui.IsWindowHovered(ImGuiHoveredFlags.AnyWindow) && !ImGui.IsAnyItemActive() &&
+        if ((editor.Drag == null || editor.Settling) && !gizmoOver && viewport.Contains(ImGui.GetMousePos()) &&
+            !ImGui.IsWindowHovered(ImGuiHoveredFlags.AnyWindow) && !ImGui.IsAnyItemActive() &&
             !ImGui.IsPopupOpen("", ImGuiPopupFlags.AnyPopupId | ImGuiPopupFlags.AnyPopupLevel) &&
             (!ImGui.IsAnyMouseDown() || ImGui.IsMouseClicked(ImGuiMouseButton.Left)))
             hover = BoneOverlayModes.Nearest(dotAt, dotShown, ImGui.GetMousePos(), Scaled(10), dotHelper);
         // The dots first, so the gizmo draws over them.
         DrawDots(hover);
-        DrawGizmo(world, modelView, camera.Projection, toClip, viewport);
+        DrawGizmo(world, modelView, projection, toClip, viewport);
 
         // The mouse reached the gizmo this frame: it takes the click.
         if (hover < 0 || gizmoOver)
@@ -287,7 +318,7 @@ internal sealed partial class PosingOverlay : Window
     /// hit back into model space, so with IK a hand reaches for it. Where the ray hits nothing the gizmo stays as dragged. Alt held switches a
     /// hand's Hand contact box for the drag (<see cref="PoseEditor.ContactHeld"/>).
     /// </summary>
-    private void DrawGizmo(Matrix4x4 world, Matrix4x4 modelView, Matrix4x4 projection, Matrix4x4 toClip, ImGuiViewportPtr viewport)
+    private void DrawGizmo(Matrix4x4 world, Matrix4x4 modelView, Matrix4x4 projection, Matrix4x4 toClip, OverlayViewport viewport)
     {
         gizmoOver = false;
         if (editor.GizmoMatrix() is not { } matrix)
@@ -355,7 +386,7 @@ internal sealed partial class PosingOverlay : Window
             return;
         }
         // The ray snap puts the gizmo as it shows on the hit; the dot offset comes off below as after any drag.
-        if (GizmoSnap.Drops(keys.Ctrl, keys.Shift, editor.AllowHoldSnap, editor.AllowRaySnap) && worldAt(ImGui.GetMousePos()) is { } hit &&
+        if (GizmoSnap.Drops(keys.Ctrl, keys.Shift, editor.AllowHoldSnap, editor.AllowRaySnap) && MouseHit(viewport) is { } hit &&
             PoseGizmo.ToModel(hit, world) is { } dropped)
             matrix.Translation = dropped;
         if (moved || matrix != shown)

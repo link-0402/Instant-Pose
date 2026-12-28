@@ -50,9 +50,8 @@ internal sealed partial class PosingOverlay
     /// The pick this frame, as the class says. The game takes no click on a body (<see cref="BodyPlace.Capture"/>); over a window nothing is
     /// picked.
     /// </summary>
-    private void DrawBodyPick((Matrix4x4 View, Matrix4x4 Projection) camera)
+    private void DrawBodyPick((Matrix4x4 View, Matrix4x4 Projection) camera, OverlayViewport viewport)
     {
-        var viewport = ImGui.GetMainViewport();
         var io = ImGui.GetIO();
         var mouse = ImGui.GetMousePos();
         var now = ImGui.GetTime();
@@ -81,7 +80,7 @@ internal sealed partial class PosingOverlay
             ImGui.SetNextFrameWantCaptureMouse(true);
         if (spot is { } at)
         {
-            DrawSpot(at, camera.View * camera.Projection, viewport);
+            DrawSpot(at, camera.View * viewport.Projection(camera.Projection), viewport);
             ImGui.SetTooltip(BodyPlace.Label(at, editor.PlaceOwner(at)));
         }
         else if (free && editor.PlaceReading)
@@ -98,12 +97,12 @@ internal sealed partial class PosingOverlay
         }
     }
 
-    /// <summary>The world ray under the mouse on the main viewport (<see cref="BodyPlace.Ray"/>); the Bridge's place_on_body casts the same.</summary>
-    internal static (Vector3 Origin, Vector3 Direction)? MouseRay(Matrix4x4 view, Matrix4x4 projection, Vector2 mouse, ImGuiViewportPtr viewport) =>
-        BodyPlace.Ray(view, projection, mouse, viewport.Pos, viewport.Size);
+    /// <summary>The world ray under the mouse on the displayed image. The Bridge's place_on_body casts the same.</summary>
+    internal static (Vector3 Origin, Vector3 Direction)? MouseRay(Matrix4x4 view, Matrix4x4 projection, Vector2 mouse, OverlayViewport viewport) =>
+        viewport.Contains(mouse) ? BodyPlace.Ray(view, viewport.Projection(projection), mouse, viewport.Pos, viewport.Size) : null;
 
     /// <summary>The spot as a disc on the surface square to its normal, with a short tick along the normal.</summary>
-    private static void DrawSpot(PlaceSpot spot, Matrix4x4 toClip, ImGuiViewportPtr viewport)
+    private static void DrawSpot(PlaceSpot spot, Matrix4x4 toClip, OverlayViewport viewport)
     {
         var normal = spot.Normal;
         var u = Vector3.Normalize(Vector3.Cross(normal, MathF.Abs(normal.Y) < 0.9f ? Vector3.UnitY : Vector3.UnitX));

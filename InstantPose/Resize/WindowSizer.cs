@@ -111,6 +111,9 @@ internal sealed class WindowSizer : IAsyncDisposable
     /// <summary>The ReShade add-on's link, for the setup's loaded check.</summary>
     public LinkState LinkState => link.State;
 
+    /// <summary>The fitted game image for overlays, only while the add-on confirms it drew this layout.</summary>
+    public PreviewMouseTransform? Preview { get; private set; }
+
     private void Start()
     {
         try
@@ -222,11 +225,13 @@ internal sealed class WindowSizer : IAsyncDisposable
                 var state = linkState.Create(inputs);
                 link.Update(state);
                 previewAvailable = link.Connected && ReShadeState.PreviewEligible(inputs);
+                var now = (ulong)Environment.TickCount64;
+                Preview = PreviewMouseTransform.Create(state, link.LastStatus, geometryNow, now);
                 // The native HUD follows the fitted preview while it shows (window geometry otherwise).
                 // A preview no longer requested (disabled, hidden, rotated, resize or restore starting)
                 // returns it at once; the session only applies it while preservation is running.
                 hudPreservation.SetPreviewGeometry(previewHud.Update(state, link.LastStatus,
-                    geometryNow, (ulong)Environment.TickCount64,
+                    geometryNow, now,
                     (state.Flags & (WrpFlags.Preview | WrpFlags.Rotated)) != WrpFlags.Preview));
                 previewMouse.Update(state, link.LastStatus, geometryNow, link.Connected && config.ReShadeCompanionEnabled);
             }

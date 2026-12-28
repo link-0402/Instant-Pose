@@ -25,7 +25,7 @@ internal sealed partial class PosingOverlay
     /// <summary>The place gizmo's matrix (world) at the last draw; null when it didn't draw.</summary>
     public Matrix4x4? PlaceMatrix { get; private set; }
 
-    private void DrawPlace()
+    private void DrawPlace(OverlayViewport viewport)
     {
         PlaceMatrix = null;
         var places = window.Places;
@@ -37,18 +37,17 @@ internal sealed partial class PosingOverlay
         // Another place shown mid-drag: that drag ends.
         if (placeDrag != null && placeDrag != target)
             EndPlaceDrag();
-        var viewport = ImGui.GetMainViewport();
+        var projection = viewport.Projection(camera.Projection);
         Matrix4x4 matrix;
         if (placeDrag != null)
             matrix = placeHeld;
-        else if (target.Read() is { } place && PoseGizmo.Project(place.Position, camera.View * camera.Projection, viewport.Pos, viewport.Size, out _))
+        else if (target.Read() is { } place && PoseGizmo.Project(place.Position, camera.View * projection, viewport.Pos, viewport.Size, out _))
             matrix = PoseGizmo.Bone(place.Position, place.Rotation);
         else
             return;
         PlaceMatrix = matrix;
         var shown = matrix;
         var view = camera.View;
-        var projection = camera.Projection;
         // A field being dragged in an editor keeps the gizmo still.
         var free = placeDrag != null || !ImGui.IsAnyItemActive();
         var operation = target.Turns ? ImGuizmoOperation.Translate | ImGuizmoOperation.Rotate : ImGuizmoOperation.Translate;
@@ -81,7 +80,7 @@ internal sealed partial class PosingOverlay
         }
         // Before it is held, so ImGuizmo goes on from the dropped place; only on a frame that doesn't turn it.
         if (GizmoSnap.Drops(keys.Ctrl, keys.Shift, editor.AllowHoldSnap, editor.AllowRaySnap) &&
-            Quaternion.Dot(PoseGizmo.Rotation(matrix), PoseGizmo.Rotation(shown)) is > .99999f or < -.99999f && worldAt(ImGui.GetMousePos()) is { } hit)
+            Quaternion.Dot(PoseGizmo.Rotation(matrix), PoseGizmo.Rotation(shown)) is > .99999f or < -.99999f && MouseHit(viewport) is { } hit)
             matrix.Translation = hit;
         placeHeld = matrix;
         if (!moved && matrix == shown)
@@ -113,7 +112,7 @@ internal sealed partial class PosingOverlay
     /// One ImGuizmo with its own id over the whole view, greyed and still unless <paramref name="free"/>, ImGuizmo's state put back after it.
     /// True when it moved <paramref name="matrix"/>.
     /// </summary>
-    private bool Manipulate(int id, ImGuiViewportPtr viewport, ref Matrix4x4 view, ref Matrix4x4 projection, ImGuizmoOperation operation, ImGuizmoMode mode,
+    private bool Manipulate(int id, OverlayViewport viewport, ref Matrix4x4 view, ref Matrix4x4 projection, ImGuizmoOperation operation, ImGuizmoMode mode,
         bool free, Vector3? snap, ref Matrix4x4 matrix, out bool dragging, out bool over)
     {
         ImGuizmo.SetID(id);

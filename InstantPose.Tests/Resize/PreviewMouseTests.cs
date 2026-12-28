@@ -1,3 +1,5 @@
+using InstantPose.Camera;
+using InstantPose.Posing.Contact;
 using InstantPose.Resize;
 using System.Drawing;
 using System.Numerics;
@@ -29,6 +31,46 @@ public class PreviewMouseTests
         Assert.True(Mapping.Contains(client));
         Assert.Equal(new(expectedX, expectedY), Mapping.Map(client));
         Assert.Equal(new(12, -6), Mapping.MapDelta(new(8, -4)));
+    }
+
+    [Fact]
+    public void OffCentreBoneFollowsTheFittedFrameEvenWithNoCameraRoll()
+    {
+        var projection = Matrix4x4.CreatePerspectiveFieldOfView(MathF.PI / 2, 16f / 9, .1f, 100);
+        var bone = new Vector3(-5f / 3, -.5f, -2);
+        var full = new OverlayViewport(Vector2.Zero, Mapping.RenderSize, null);
+        var fitted = new OverlayViewport(Vector2.Zero, Mapping.RenderSize, Mapping);
+        Assert.True(PoseGizmo.Project(bone, full.Projection(projection), full.Pos, full.Size, out var raw));
+        Assert.True(Vector2.Distance(raw, new(1020, 1350)) < .01f);
+        Assert.Equal(raw, full.GamePoint(raw)!.Value);
+        Assert.True(PoseGizmo.Project(bone, fitted.Projection(projection), fitted.Pos, fitted.Size, out var dot));
+        Assert.True(Vector2.Distance(dot, new(1320, 1260)) < .01f);
+        Assert.True(Vector2.Distance(fitted.GamePoint(dot)!.Value, raw) < .01f);
+        Assert.Null(fitted.GamePoint(new(639, 1080)));
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public void TurnedCameraGizmoAndPickMatchThePreview(bool rotated, bool ortho)
+    {
+        var preview = rotated ? Mapping with { Origin = new(1515, 360), Size = new(810, 1440), Rotated = true } : Mapping;
+        var origin = new Vector2(-200, 30);
+        var viewport = new OverlayViewport(origin, preview.RenderSize / 2, preview);
+        var projection = ortho ? Matrix4x4.CreateOrthographic(4, 2.25f, .1f, 100)
+            : Matrix4x4.CreatePerspectiveFieldOfView(.9f, 16f / 9, .1f, 100);
+        var view = Matrix4x4.CreateLookAt(new(2, 1, 3), Vector3.Zero, Vector3.UnitY) * Matrix4x4.CreateRotationZ(.5f);
+        var bone = PoseGizmo.Bone(new(-.5f, .3f, .2f), Quaternion.CreateFromYawPitchRoll(.1f, .4f, .3f));
+        Assert.True(PoseGizmo.Project(bone.Translation, view * projection, Vector2.Zero, preview.RenderSize, out var rendered));
+        var shown = viewport.Projection(projection);
+        Assert.True(PoseGizmo.Project(Vector3.Zero, bone * view * shown, viewport.Pos, viewport.Size, out var handle));
+        // The shader must sample the rendered bone at the pixel occupied by the handle.
+        Assert.True(Vector2.Distance(preview.Map((handle - origin) * 2), rendered) < .01f);
+        Assert.True(Vector2.Distance(viewport.GamePoint(handle)!.Value, origin + rendered / 2) < .01f);
+        var ray = BodyPlace.Ray(view, shown, handle, viewport.Pos, viewport.Size)!.Value;
+        Assert.True(Vector3.Cross(bone.Translation - ray.Origin, ray.Direction).Length() < .001f);
     }
 
     [Fact]

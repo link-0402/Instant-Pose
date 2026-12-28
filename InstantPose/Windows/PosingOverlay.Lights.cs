@@ -52,7 +52,7 @@ internal sealed partial class PosingOverlay
     /// <summary>Whether the light gizmo is being dragged.</summary>
     public bool LightDragging => lightDrag != null;
 
-    private void DrawLights()
+    private void DrawLights(OverlayViewport viewport)
     {
         var lights = editor.Session.Lights;
         var panel = window.Lights;
@@ -61,8 +61,8 @@ internal sealed partial class PosingOverlay
             EndLightDrag();
             return;
         }
-        var viewport = ImGui.GetMainViewport();
-        var toClip = camera.View * camera.Projection;
+        var projection = viewport.Projection(camera.Projection);
+        var toClip = camera.View * projection;
         var picked = panel.Picked;
 
         // Every light made. GPose's camera lights get no shape or gizmo, picked or not: the game holds them relative to the camera, so their
@@ -109,7 +109,8 @@ internal sealed partial class PosingOverlay
         // before a marker.
         var hover = -1;
         var markerHover = -1;
-        if (lightDrag == null && !lightGizmoOver && !ImGui.IsWindowHovered(ImGuiHoveredFlags.AnyWindow) && !ImGui.IsAnyItemActive() &&
+        if (lightDrag == null && !lightGizmoOver && viewport.Contains(ImGui.GetMousePos()) &&
+            !ImGui.IsWindowHovered(ImGuiHoveredFlags.AnyWindow) && !ImGui.IsAnyItemActive() &&
             !ImGui.IsPopupOpen("", ImGuiPopupFlags.AnyPopupId | ImGuiPopupFlags.AnyPopupLevel) &&
             (!ImGui.IsAnyMouseDown() || ImGui.IsMouseClicked(ImGuiMouseButton.Left)))
         {
@@ -141,7 +142,7 @@ internal sealed partial class PosingOverlay
         }
         DrawMarkers(drawList, markers, markerAt, markerShown, markerHover);
         var chosen = targets.FindIndex(target => target.Pick == picked);
-        DrawLightGizmo(lights, panel, chosen >= 0 ? targets[chosen] : null, camera.View, camera.Projection, toClip, viewport);
+        DrawLightGizmo(lights, panel, chosen >= 0 ? targets[chosen] : null, camera.View, projection, toClip, viewport);
 
         // The mouse reached the gizmo this frame: it takes the click.
         if (lightGizmoOver)
@@ -211,7 +212,7 @@ internal sealed partial class PosingOverlay
     /// under the mouse, so a turn, or a frame the mouse stood still, never jumps it there. Where the ray hits nothing the light stays as dragged.
     /// No gizmo either on a light another GPose Together member is editing.
     /// </summary>
-    private void DrawLightGizmo(LightList lights, LightPanel panel, LightTarget? target, Matrix4x4 view, Matrix4x4 projection, Matrix4x4 toClip, ImGuiViewportPtr viewport)
+    private void DrawLightGizmo(LightList lights, LightPanel panel, LightTarget? target, Matrix4x4 view, Matrix4x4 projection, Matrix4x4 toClip, OverlayViewport viewport)
     {
         lightGizmoOver = false;
         // No gizmo on a light another GPose Together member is editing (its editor says who); a drag going on ends.
@@ -251,7 +252,7 @@ internal sealed partial class PosingOverlay
         lightDrag = light.Pick;
         // Before it is held, so ImGuizmo goes on from the dropped place.
         if (GizmoSnap.Drops(keys.Ctrl, keys.Shift, editor.AllowHoldSnap, editor.AllowRaySnap) && LightShapes.Moved(light.Values, shown, matrix).Fields == LightFields.Position &&
-            worldAt(ImGui.GetMousePos()) is { } hit)
+            MouseHit(viewport) is { } hit)
             matrix.Translation = hit;
         lightHeld = matrix;
         if (!moved && matrix == shown)

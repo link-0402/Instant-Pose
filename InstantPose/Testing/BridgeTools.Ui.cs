@@ -490,8 +490,8 @@ internal sealed partial class BridgeTools
         JsonArray? gizmoNow = null;
         if (gizmo is { } matrix && live != null && GameCamera.Read() is { } camera)
         {
-            var viewport = ImGui.GetMainViewport();
-            var toClip = PoseGizmo.World(live.Position, live.Rotation, live.Scale) * camera.View * camera.Projection;
+            var viewport = overlay.Viewport;
+            var toClip = PoseGizmo.World(live.Position, live.Rotation, live.Scale) * camera.View * viewport.Projection(camera.Projection);
             if (PoseGizmo.Project(matrix.Translation, toClip, viewport.Pos, viewport.Size, out var screen))
                 gizmoNow = new JsonArray(Round(screen.X), Round(screen.Y));
         }
@@ -753,7 +753,7 @@ internal sealed partial class BridgeTools
         {
             if (GameCamera.Read() is not { } camera)
                 throw new ArgumentException("The game camera can't be read.");
-            var viewport = ImGui.GetMainViewport();
+            var viewport = overlay.Viewport;
             var at = new Vector2(screen[0]!.GetValue<float>(), screen[1]!.GetValue<float>());
             spot = PosingOverlay.MouseRay(camera.View, camera.Projection, at, viewport) is var (origin, direction) ? editor.PlaceAim(origin, direction) : null;
         }

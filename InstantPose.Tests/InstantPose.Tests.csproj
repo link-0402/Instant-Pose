@@ -178,6 +178,7 @@
     <Compile Include="..\InstantPose\Posing\PartialSkeleton.cs" Link="Plugin\PartialSkeleton.cs" />
     <Compile Include="..\InstantPose\Posing\Skeleton.cs" Link="Plugin\Skeleton.cs" />
     <Compile Include="..\InstantPose\Camera\PoseGizmo.cs" Link="Plugin\PoseGizmo.cs" />
+    <Compile Include="..\InstantPose\Camera\OverlayViewport.cs" Link="Plugin\OverlayViewport.cs" />
     <Compile Include="..\InstantPose\Camera\GizmoSnap.cs" Link="Plugin\GizmoSnap.cs" />
     <Compile Include="..\InstantPose\Posing\SkeletonSlot.cs" Link="Plugin\SkeletonSlot.cs" />
     <Compile Include="..\InstantPose\Posing\BoneOffset.cs" Link="Plugin\BoneOffset.cs" />
