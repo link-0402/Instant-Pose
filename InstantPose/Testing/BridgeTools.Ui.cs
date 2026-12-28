@@ -211,8 +211,16 @@ internal sealed partial class BridgeTools
                 // The window's Freeze actor button (all: Shift+click, every GPose actor).
                 return editor.FreezeMotion(Bool(arguments, "all"));
             case "gizmo":
-                if (String(arguments, "operation") is not null)
-                    throw new ArgumentException("The gizmo only moves now; turn with the ball (ik_drag's turn still drags a turn).");
+                if (String(arguments, "operation") is { } operation)
+                {
+                    var requested = Parse<GizmoOperation>(operation);
+                    if (requested is not (GizmoOperation.Translate or GizmoOperation.Rotate))
+                        throw new ArgumentException("Choose translate or rotate.");
+                    if (!editor.CanSwitchGizmo)
+                        throw new ArgumentException("Finish the current drag first.");
+                    if (requested != editor.GizmoMode)
+                        editor.Run(HotkeyAction.ToggleGizmoMode);
+                }
                 if (String(arguments, "axes") is { } axes)
                     editor.Axes = Parse<GizmoAxes>(axes);
                 if (String(arguments, "ball_axes") is { } ballAxes)
@@ -231,8 +239,8 @@ internal sealed partial class BridgeTools
                 if (!overlay.Wanted)
                     throw new ArgumentException("The overlay doesn't draw (overlay Off, the window closed or out of GPose): a drag ends when it stops drawing.");
                 var matrix = editor.GizmoMatrix() ?? throw new ArgumentException("No primary bone, or it can't be read this frame.");
-                editor.ContactHeld = Bool(arguments, "alt");
-                if (!editor.GizmoBegin(matrix, DragSource.Tool))
+                editor.ContactHeld = editor.GizmoMode == GizmoOperation.Translate && Bool(arguments, "alt");
+                if (!editor.GizmoBegin(matrix, DragSource.Tool, editor.GizmoMode))
                     throw new ArgumentException(Refusal("The drag didn't begin: a gesture is under way or the pose isn't copied yet."));
                 return "Drag began.";
             }
@@ -562,6 +570,7 @@ internal sealed partial class BridgeTools
             },
             ["gizmo"] = new JsonObject
             {
+                ["operation"] = editor.GizmoMode.ToString(),
                 ["axes"] = editor.Axes.ToString(),
                 ["ballAxes"] = editor.BallAxes.ToString(),
                 ["axisFlip"] = editor.AllowAxisFlip,
@@ -652,8 +661,8 @@ internal sealed partial class BridgeTools
 
     /// <summary>
     /// ik_drag: one gizmo drag through the handlers ImGuizmo's drag calls (begin, steps, end), the gizmo matrix moved by move (model
-    /// space) or turned by turn (degrees, turn_space) over steps equal steps. IK runs as the IK box has it. A move is the on-actor gizmo's
-    /// drag; a turn is a rotate drag only the Bridge makes (the window turns with the ball), kept for the IK turn checks. alt holds the Hand
+    /// space) or turned by turn (degrees, turn_space) over steps equal steps. The arguments choose the operation independently
+    /// of the on-screen mode. IK runs as the IK box has it. alt holds the Hand
     /// contact modifier for the drag; with contact on, the tool waits after the begin (up to 10 s) for the bodies to be read.
     /// </summary>
     private sealed record IkDragPlan(Vector3 Scale, NQuaternion Rotation, Vector3 Position, Vector3 Move, NQuaternion Turn, bool BoneSpace, int Steps);

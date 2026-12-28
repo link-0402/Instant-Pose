@@ -108,7 +108,7 @@ internal sealed class SettingsWindow : ToolWindow
         var holdSnap = editor.AllowHoldSnap;
         if (Ui.Checkbox("Ctrl snaps##hold-snap", ref holdSnap))
             editor.AllowHoldSnap = holdSnap;
-        Ui.Tooltip("Hold Ctrl while dragging the arrows to move in 10 cm steps, or Ctrl+Shift for 1 cm.");
+        Ui.Tooltip("Hold Ctrl to move in 10 cm steps or rotate a bone in 5° steps. Ctrl+Shift uses 1 cm or 0.5°.");
         var raySnap = editor.AllowRaySnap;
         if (Ui.Checkbox("Shift drops##ray-snap", ref raySnap))
             editor.AllowRaySnap = raySnap;

@@ -14,7 +14,7 @@ public enum HotkeyAction
     /// <summary>Redo's second key: today's Ctrl+Y next to Ctrl+Shift+Z.</summary>
     RedoAlternate,
 
-    /// <summary>Retired: the gizmo only moves since the ball/gizmo split (<see cref="Hotkeys.Retired"/>); kept so saved tables still load.</summary>
+    /// <summary>Retired direct operation key (<see cref="Hotkeys.Retired"/>). Kept so saved tables still load.</summary>
     GizmoTranslate,
 
     /// <summary>Retired (<see cref="Hotkeys.Retired"/>).</summary>
@@ -88,6 +88,9 @@ public enum HotkeyAction
 
     /// <summary>Redraws the picked actors, or the posed one, in place and in their pose (<c>ActorRoster.RedrawPicked</c>): unbound by default.</summary>
     RedrawActors,
+
+    /// <summary>Switch the on-screen bone gizmo between Move and Rotate.</summary>
+    ToggleGizmoMode,
 }
 
 /// <summary>
@@ -130,19 +133,19 @@ internal static class Hotkeys
     public const int ShiftKey = 0x10, ControlKey = 0x11, AltKey = 0x12;
 
     /// <summary>
-    /// The gizmo operation keys, retired when the gizmo became move only and the ball the one way to turn: never listed, polled or run. Kept
-    /// in the enum so a saved table that names them still loads.
+    /// The old separate operation keys stay inactive even if a saved table has bindings for them.
     /// </summary>
     public static readonly HotkeyAction[] Retired = [HotkeyAction.GizmoTranslate, HotkeyAction.GizmoRotate, HotkeyAction.GizmoScale, HotkeyAction.GizmoUniversal];
 
     /// <summary>Every live action in the order the settings list them: the enum's, with the scene's undo keys after the pose's and the ball's axes key after the gizmo's.</summary>
     public static readonly HotkeyAction[] Order =
     [
-        .. Enum.GetValues<HotkeyAction>().Where(action => !Retired.Contains(action) && action is not (HotkeyAction.ToggleBallAxes or HotkeyAction.SceneUndo or HotkeyAction.SceneRedo))
+        .. Enum.GetValues<HotkeyAction>().Where(action => !Retired.Contains(action) &&
+            action is not (HotkeyAction.ToggleGizmoMode or HotkeyAction.ToggleBallAxes or HotkeyAction.SceneUndo or HotkeyAction.SceneRedo))
             .SelectMany(action => action switch
             {
                 HotkeyAction.RedoAlternate => [action, HotkeyAction.SceneUndo, HotkeyAction.SceneRedo],
-                HotkeyAction.ToggleAxes => [action, HotkeyAction.ToggleBallAxes],
+                HotkeyAction.ToggleAxes => [HotkeyAction.ToggleGizmoMode, action, HotkeyAction.ToggleBallAxes],
                 _ => new[] { action },
             }),
     ];
@@ -161,8 +164,8 @@ internal static class Hotkeys
     /// game's), Ctrl+O for the overlay (Brio's), Escape to clear the selection (Brio's <c>Posing_Esc</c>), and ] and [ for the next and the
     /// camera before (Ktisis's <c>CameraNextAction</c> and <c>CameraPreviousAction</c>; Brio has no camera cycle key). The camera's own undo and redo are unbound:
     /// Brio's camera editor reuses its pose undo key, and here the pose's keys undo and redo the camera while the mouse is over its section
-    /// (<see cref="Route"/>; Ctrl+Z, first in the order, would win a shared key). The gizmo and the other
-    /// toggles are unbound, as Brio leaves its tool keys: plain letters are the game's movement and camera keys. The free camera flies on
+    /// (<see cref="Route"/>; Ctrl+Z, first in the order, would win a shared key). Plain Z switches the bone gizmo between Move and Rotate.
+    /// The axes toggles are unbound. The free camera flies on
     /// W A S D, E and Space up, Q down (Instant Edit's; Brio has Q up and E down), Shift faster (Instant Edit's) and Ctrl slower (Brio's Alt is
     /// left to the game's own shortcuts). The cutscene stops on Shift+B (Brio's <c>Interface_StopCutscene</c>); its play key is unbound, as
     /// Brio has none.
@@ -172,6 +175,7 @@ internal static class Hotkeys
         [HotkeyAction.Undo] = new(Z, Ctrl: true),
         [HotkeyAction.Redo] = new(Z, Ctrl: true, Shift: true),
         [HotkeyAction.RedoAlternate] = new(Y, Ctrl: true),
+        [HotkeyAction.ToggleGizmoMode] = new(Z),
         [HotkeyAction.CycleMirrorMode] = new(M, Ctrl: true),
         [HotkeyAction.ToggleOverlay] = new(O, Ctrl: true),
         [HotkeyAction.ClearSelection] = new(Escape),
@@ -389,6 +393,7 @@ internal static class Hotkeys
         HotkeyAction.RedoAlternate => "Redo (second key)",
         HotkeyAction.SceneUndo => "Scene: undo",
         HotkeyAction.SceneRedo => "Scene: redo",
+        HotkeyAction.ToggleGizmoMode => "Gizmo: Move / Rotate",
         HotkeyAction.ToggleAxes => "Switch gizmo axes",
         HotkeyAction.ToggleBallAxes => "Switch ball axes",
         HotkeyAction.ToggleOverlay => "Bone overlay",

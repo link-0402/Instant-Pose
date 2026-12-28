@@ -11,6 +11,11 @@ internal static class SavedSettingsScenarios
     {
         var settings = new JsonSerializerSettings { TypeNameHandling = TypeNameHandling.Objects };
         var made = new Configuration { AutoSaveSeconds = 77 };
+        made.Hotkeys.Remove(HotkeyAction.ToggleGizmoMode);
+        var older = JsonConvert.DeserializeObject<Configuration>(JsonConvert.SerializeObject(made, settings), settings)!;
+        Assertions.Check(Hotkeys.Of(older.Hotkeys, HotkeyAction.ToggleGizmoMode) == new HotkeyBinding(Hotkeys.Z),
+            "hotkeys: old configurations get plain Z for the gizmo switch");
+        made.Hotkeys[HotkeyAction.ToggleGizmoMode] = new HotkeyBinding(Hotkeys.Y, Shift: true);
         made.Hotkeys[HotkeyAction.ToggleIk] = new HotkeyBinding(0x4B, Ctrl: true);
         made.Hotkeys[HotkeyAction.Undo] = HotkeyBinding.None;
         var text = JsonConvert.SerializeObject(made, settings);

@@ -30,8 +30,10 @@ internal readonly record struct MapSpot(Bone Bone, string Section, Vector2 At, b
 /// </summary>
 internal sealed class PosingWindow : ToolWindow
 {
+    private static readonly string[] GizmoNames = ["Move", "Rotate"];
+    private static readonly string[] GizmoTips = ["Drag the arrows to move the bone. With IK, the chain follows.", "Drag a ring to rotate the bone."];
     private static readonly string[] AxesNames = ["Bone axes", "Actor axes"];
-    private static readonly string[] AxesTips = ["The gizmo moves along the bone's own axes.", "The gizmo moves along the actor's axes."];
+    private static readonly string[] AxesTips = ["Use the bone's own axes for the gizmo.", "Use the actor's axes for the gizmo."];
     private static readonly string[] BallAxesTips = ["The ball turns around the bone's own axes.", "The ball turns around the actor's axes."];
     private static readonly string[] OverlayNames = ["Off", "Selected", "All"];
     private static readonly string[] OverlayTips = ["Hide the dots and the gizmo.", "Show the gizmo and the selected bones' dots.", "Show the gizmo and every bone's dot."];
@@ -1618,15 +1620,21 @@ internal sealed class PosingWindow : ToolWindow
     // ---- Bone editor ----
 
     /// <summary>
-    /// The bone editor, split as Instant Edit's: the on-actor gizmo moves (its axes, IK and Pivot always shown), the rotation ball here turns.
+    /// The bone editor always shows the on-actor gizmo's mode and axes, IK and Pivot.
     /// With a bone selected, its name, lock and mirror mode, then the ball with its own axes (sized so the fields under it stay in view) and
     /// the value fields, where scale is set.
     /// </summary>
     private void DrawEditor(PoseEditor editor)
     {
         ballHovered = false;
-        Ui.SectionHeader("Move gizmo");
-        Ui.Tooltip("The gizmo on the actor moves the bone. With IK, a hand, foot, hips or head pulls the body along. Rotate with the ball below.");
+        const HotkeyAction toggle = HotkeyAction.ToggleGizmoMode;
+        Ui.SectionHeader("On-screen gizmo", editor.HotkeyOf(toggle).IsBound ? KeyText(editor, toggle) : null);
+        var modeStart = ImGui.GetCursorScreenPos();
+        var mode = (int)editor.GizmoMode;
+        using (Ui.Disabled(!editor.CanSwitchGizmo))
+            if (Ui.TabStrip("gizmo-mode", GizmoNames, ref mode))
+                editor.Run(toggle);
+        UiHelpers.SegmentTips(modeStart, GizmoNames, GizmoTips);
         var axesStart = ImGui.GetCursorScreenPos();
         var axes = (int)editor.Axes;
         if (Ui.TabStrip("axes", AxesNames, ref axes))

@@ -17,7 +17,7 @@ public sealed class Configuration : IPluginConfiguration
     /// <summary>Which areas' bones (body, face, hair) get a dot on the GPose character; all by default. Selected bones keep theirs.</summary>
     public OverlayAreas OverlayAreas { get; set; } = OverlayAreas.All;
 
-    /// <summary>Whose axes the on-actor move gizmo uses; the bone's own by default.</summary>
+    /// <summary>Whose axes the on-actor gizmo uses for moves and rotations. Defaults to the bone's own.</summary>
     public GizmoAxes GizmoAxes { get; set; } = GizmoAxes.Bone;
 
     /// <summary>Whose axes the rotation ball turns about, apart from the gizmo's; the bone's own by default.</summary>

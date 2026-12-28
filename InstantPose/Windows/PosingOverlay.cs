@@ -308,9 +308,8 @@ internal sealed partial class PosingOverlay : Window
     }
 
     /// <summary>
-    /// The move gizmo on the primary bone, in the character's model space: its own axes are the bone's, its world axes the
-    /// character's (the gizmo's own axes setting, apart from the ball's). It only moves: with IK a hand, a foot, the hips or the head drag their
-    /// chain, otherwise the bone moves alone; turns are the rotation ball's in the window. A drag begins a gesture on the first frame ImGuizmo uses it and sends the change from where it began
+    /// The move arrows or rotation rings on the primary bone, in the character's model space. Local axes are the bone's and world axes
+    /// the character's, independent of the rotation ball. A drag begins a gesture on the first frame ImGuizmo uses it and sends the change from where it began
     /// each frame it moves (Brio feeds the moved matrix back in, as <see cref="PoseEditor.GizmoMatrix"/> does); letting go
     /// ends it as one undo step. While the mouse is over its handles it takes the click, and the dots under it don't. Ctrl snaps the drag to
     /// steps; Shift during a move (not Ctrl+Shift with the hold snap on, the finer steps) drops it onto the world
@@ -335,9 +334,9 @@ internal sealed partial class PosingOverlay : Window
         matrix = DotOffsets.Shown(matrix, shift);
         var shown = matrix;
         var view = modelView;
-        // The on-actor gizmo only moves (IK where the bone allows it); the rotation ball in the window turns.
-        const GizmoOperation chosen = GizmoOperation.Translate;
-        const ImGuizmoOperation operation = ImGuizmoOperation.Translate;
+        var chosen = editor.GizmoMode;
+        var moving = chosen == GizmoOperation.Translate;
+        var operation = moving ? ImGuizmoOperation.Translate : ImGuizmoOperation.Rotate;
         var mode = editor.Axes == GizmoAxes.Bone ? ImGuizmoMode.Local : ImGuizmoMode.World;
         // Another edit under way (the ball, a field, a Bridge drag) keeps the gizmo still, and a locked bone's gizmo shows greyed.
         // A field being typed in doesn't: the gizmo's drag ends it first.
@@ -366,8 +365,8 @@ internal sealed partial class PosingOverlay : Window
             return;
         // Alt switches the Hand contact box for the drag while it is held; the release keeps the last frame's.
         if (dragging && free && (editor.Drag == null || editor.Drag == DragSource.Mouse))
-            editor.ContactHeld = keys.Alt;
-        if (dragging && free && editor.Drag == null && !editor.GizmoBegin(before, DragSource.Mouse))
+            editor.ContactHeld = moving && keys.Alt;
+        if (dragging && free && editor.Drag == null && !editor.GizmoBegin(before, DragSource.Mouse, chosen))
         {
             // No gesture could begin (the pose isn't copied yet): ImGuizmo lets go too, so the drag doesn't go on unseen.
             Abandon();
@@ -386,12 +385,12 @@ internal sealed partial class PosingOverlay : Window
             return;
         }
         // The ray snap puts the gizmo as it shows on the hit; the dot offset comes off below as after any drag.
-        if (GizmoSnap.Drops(keys.Ctrl, keys.Shift, editor.AllowHoldSnap, editor.AllowRaySnap) && MouseHit(viewport) is { } hit &&
+        if (moving && GizmoSnap.Drops(keys.Ctrl, keys.Shift, editor.AllowHoldSnap, editor.AllowRaySnap) && MouseHit(viewport) is { } hit &&
             PoseGizmo.ToModel(hit, world) is { } dropped)
             matrix.Translation = dropped;
         if (moved || matrix != shown)
             editor.GizmoStep(DotOffsets.Unshown(matrix, shift));
-        else
+        else if (moving)
             // Alt pressed or let go, or the bodies came in, with the mouse still: the hand follows anyway.
             editor.ContactCheck();
     }

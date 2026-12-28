@@ -240,7 +240,13 @@ internal sealed partial class PoseEditor(PoseSession session, Configuration conf
         set => Set(config.OverlayAreas != value, () => config.OverlayAreas = value);
     }
 
-    /// <summary>Whose axes the on-actor move gizmo uses.</summary>
+    /// <summary>The selected tool for the on-screen bone gizmo. The ball always rotates.</summary>
+    public GizmoOperation GizmoMode { get; private set; } = GizmoOperation.Translate;
+
+    /// <summary>Keep ImGuizmo's handles and the gesture on the same operation until the mouse lets go.</summary>
+    public bool CanSwitchGizmo => Drag == null || Settling;
+
+    /// <summary>Whose axes the on-actor gizmo uses.</summary>
     public GizmoAxes Axes
     {
         get => config.GizmoAxes;
@@ -1810,9 +1816,8 @@ internal sealed partial class PoseEditor(PoseSession session, Configuration conf
     // ---- Gizmo ----
 
     /// <summary>
-    /// A gizmo drag begins from the gizmo's matrix <paramref name="start"/> (model space). The on-actor gizmo only moves
-    /// (<paramref name="operation"/> Translate, the default): with IK it drags the bone where it can, else it moves the bone alone. The other
-    /// operations are the Bridge's (a turn solves the joints with IK; a scale never uses it). A hand's IK move settles its palm on a body near it
+    /// A gizmo drag begins from the gizmo's matrix <paramref name="start"/> (model space). The operation is fixed for the gesture.
+    /// With IK a move drags the chain where possible and a turn solves the joints as the ball does. A hand's IK move settles its palm on a body near it
     /// while the Hand contact box (switched by <see cref="ContactHeld"/>) is on, unless <paramref name="contact"/> is false (Reach to's one-step move):
     /// the bodies are read from the drag's start, and nothing settles until they are.
     /// </summary>
@@ -2451,7 +2456,12 @@ internal sealed partial class PoseEditor(PoseSession session, Configuration conf
             case HotkeyAction.GizmoRotate:
             case HotkeyAction.GizmoScale:
             case HotkeyAction.GizmoUniversal:
-                return "The gizmo only moves now. Rotate with the ball.";
+                return "This shortcut is retired. Use ToggleGizmoMode.";
+            case HotkeyAction.ToggleGizmoMode:
+                if (!CanSwitchGizmo)
+                    return Refused(Unfinished);
+                GizmoMode = BoneOverlayModes.NextGizmo(GizmoMode);
+                return GizmoMode == GizmoOperation.Rotate ? "Rotate gizmo." : "Move gizmo.";
             case HotkeyAction.ToggleAxes:
                 Axes = Axes == GizmoAxes.Bone ? GizmoAxes.Character : GizmoAxes.Bone;
                 return Axes == GizmoAxes.Character ? "Gizmo: actor axes." : "Gizmo: bone axes.";

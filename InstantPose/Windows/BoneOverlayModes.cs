@@ -27,8 +27,7 @@ public enum OverlayAreas : byte
 }
 
 /// <summary>
-/// What a gizmo drag does (Brio's <c>PosingOperation</c>). The on-actor bone gizmo only moves (the rotation ball turns); the others remain for
-/// the snap steps, the light gizmo and the Bridge's turn drags.
+/// What a gizmo drag does (Brio's <c>PosingOperation</c>). The bone gizmo switches between Translate and Rotate.
 /// </summary>
 public enum GizmoOperation : byte
 {
@@ -57,6 +56,9 @@ public enum GizmoAxes : byte
 /// </summary>
 internal static class BoneOverlayModes
 {
+    public static GizmoOperation NextGizmo(GizmoOperation mode) =>
+        mode == GizmoOperation.Translate ? GizmoOperation.Rotate : GizmoOperation.Translate;
+
     /// <summary>The mode after <paramref name="mode"/>: off, selected, all and round again.</summary>
     public static BoneOverlayMode Next(BoneOverlayMode mode) => mode switch
     {

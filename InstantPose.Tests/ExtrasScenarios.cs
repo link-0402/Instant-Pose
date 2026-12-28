@@ -12,6 +12,7 @@ internal static class ExtrasScenarios
     public static void Run()
     {
         Scenarios.Run(HotkeyModifiersMatchExactly);
+        Scenarios.Run(BoneGizmoSwitch);
         Scenarios.Run(HotkeyConflictsFound);
         Scenarios.Run(RetiredGizmoKeysLeaveTheList);
         Scenarios.Run(PhotoKey);
@@ -185,20 +186,37 @@ internal static class ExtrasScenarios
         Assertions.Check(Hotkeys.Match(table, Hotkeys.Z, true, false, false) == HotkeyAction.Undo, "Ctrl+Z undoes");
         Assertions.Check(Hotkeys.Match(table, Hotkeys.Z, true, true, false) == HotkeyAction.Redo, "Ctrl+Shift+Z redoes, not undoes");
         Assertions.Check(Hotkeys.Match(table, Hotkeys.Y, true, false, false) == HotkeyAction.RedoAlternate, "Ctrl+Y redoes");
-        Assertions.Check(Hotkeys.Match(table, Hotkeys.Z, false, false, false) == null, "a plain Z stays the game's");
+        Assertions.Check(Hotkeys.Match(table, Hotkeys.Z, false, false, false) == HotkeyAction.ToggleGizmoMode, "plain Z switches the bone gizmo");
         Assertions.Check(Hotkeys.Match(table, Hotkeys.Z, true, false, true) == null, "Ctrl+Alt+Z is no binding");
         Assertions.Check(Hotkeys.Match(table, Hotkeys.Escape, false, false, false) == HotkeyAction.ClearSelection, "Escape clears the selection");
         Assertions.Check(Hotkeys.Match(table, Hotkeys.Escape, true, false, false) == null, "Ctrl+Escape doesn't");
         Assertions.Check(!Hotkeys.Matches(HotkeyBinding.None, false, false, false), "an unbound action never matches");
         Assertions.Check(Hotkeys.Of(new Dictionary<HotkeyAction, HotkeyBinding>(), HotkeyAction.Undo) == Hotkeys.Defaults[HotkeyAction.Undo],
             "an action missing from the saved table takes its default");
-        Assertions.Check(Hotkeys.Of(table, HotkeyAction.GizmoTranslate) == HotkeyBinding.None, "the gizmo keys start unbound");
+        Assertions.Check(Hotkeys.Of(table, HotkeyAction.GizmoTranslate) == HotkeyBinding.None, "the old direct gizmo keys stay unbound");
         table[HotkeyAction.Undo] = HotkeyBinding.None;
         Assertions.Check(Hotkeys.Match(table, Hotkeys.Z, true, false, false) == null && !Hotkeys.Keys(table).Contains(-1),
             "an unbound action is no longer matched");
         Assertions.Check(Hotkeys.Keys(Hotkeys.Defaults).Length == Hotkeys.Keys(Hotkeys.Defaults).Distinct().Count() &&
                          Hotkeys.Keys(Hotkeys.Defaults).Contains(Hotkeys.Z), "every bound key is polled once");
         Assertions.Check(Hotkeys.Describe(new HotkeyBinding(Hotkeys.Z, true, true), key => ((char)key).ToString()) == "Ctrl+Shift+Z", "a binding reads Ctrl+Shift+Z");
+    }
+
+    static void BoneGizmoSwitch()
+    {
+        const HotkeyAction toggle = HotkeyAction.ToggleGizmoMode;
+        var rotate = BoneOverlayModes.NextGizmo(GizmoOperation.Translate);
+        Assertions.Check(rotate == GizmoOperation.Rotate && BoneOverlayModes.NextGizmo(rotate) == GizmoOperation.Translate,
+            "the bone gizmo switches between Move and Rotate only");
+        var index = Array.IndexOf(Hotkeys.Order, toggle);
+        Assertions.Check(index >= 0 && Hotkeys.Order[index + 1] == HotkeyAction.ToggleAxes && Hotkeys.Pressing.Contains(toggle),
+            "the mode switch is a posing shortcut beside the gizmo axes");
+        var table = new Dictionary<HotkeyAction, HotkeyBinding>(Hotkeys.Defaults) { [toggle] = new(Hotkeys.Y, Shift: true) };
+        Assertions.Check(Hotkeys.Match(table, Hotkeys.Z, false, false, false) == null && Hotkeys.Match(table, Hotkeys.Y, false, true, false) == toggle &&
+                         Hotkeys.Match(table, Hotkeys.Y, false, false, false) == null, "rebinding the switch frees Z and takes only the new combination");
+        table[toggle] = HotkeyBinding.None;
+        Assertions.Check(Hotkeys.Match(table, Hotkeys.Y, false, true, false) == null && Hotkeys.Match(table, Hotkeys.Z, false, false, false) == null,
+            "clearing the switch leaves both keys free");
     }
 
     static void PlaceInAFrame()
@@ -215,7 +233,7 @@ internal static class ExtrasScenarios
     static void RetiredGizmoKeysLeaveTheList()
     {
         Assertions.Check(Hotkeys.Retired.All(action => !Hotkeys.Order.Contains(action) && !Hotkeys.Pressing.Contains(action)),
-            "the gizmo operation keys are neither listed nor polled");
+            "the retired direct gizmo keys are neither listed nor polled");
         var table = new Dictionary<HotkeyAction, HotkeyBinding>(Hotkeys.Defaults) { [HotkeyAction.GizmoRotate] = new(Hotkeys.Z, Ctrl: true, Alt: true) };
         Assertions.Check(Hotkeys.Match(table, Hotkeys.Z, true, false, true) == null && Hotkeys.Conflicts(table).Count == 0,
             "a saved binding on a retired key never fires");
