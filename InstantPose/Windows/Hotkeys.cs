@@ -112,8 +112,8 @@ public sealed record HotkeyBinding(int Key, bool Ctrl = false, bool Shift = fals
 /// are down (<see cref="FlightInput"/>), and never polled or matched as the pressed ones are. The cutscene's keys are apart too: pressed, but
 /// read on the framework tick with the game or the posing window in front (<c>CutsceneKeys</c>), so they work with the windows hidden,
 /// and never by the window's own key handling. The pressed ones run while the posing window is open and has the keyboard, or the game
-/// has it in GPose (<see cref="Listening"/>); undo and redo also with the main window in front, the others only while an actor is picked
-/// unless the posing window has the keyboard (<see cref="Runs"/>). Pure; the offline tests compile this file.
+/// has it in GPose (<see cref="Listening"/>). Undo, redo and the visible bone gizmo's mode switch also listen with the main window
+/// in front (<see cref="Runs"/>). The offline tests compile this file.
 /// </summary>
 internal static class Hotkeys
 {
@@ -368,15 +368,18 @@ internal static class Hotkeys
     };
 
     /// <summary>
-    /// Whether a pressed action runs now: the undo keys (<see cref="IsUndoKey"/>) by <see cref="Listening"/> with the Posing window or the
-    /// main window in front (<paramref name="posingFocused"/>, <paramref name="mainFocused"/>), whatever is picked; the others by
-    /// <see cref="BonesListening"/>, where only the Posing window's focus counts.
+    /// The main window's pick can stay on World even after a bone is clicked. While its gizmo is visible, the mode switch listens
+    /// with either window or the game in front regardless of the pick, like undo. Other bone keys keep <see cref="BonesListening"/>.
     /// </summary>
     public static bool Runs(HotkeyAction action, bool posingFocused, bool mainFocused, bool actorPicked, bool wantText, bool gposing, bool gameInFront,
-        bool wantKeyboard, bool gameTyping) =>
-        IsUndoKey(action)
+        bool wantKeyboard, bool gameTyping, bool boneGizmoShown = false)
+    {
+        if (action == HotkeyAction.ToggleGizmoMode && boneGizmoShown)
+            return gposing && !gameTyping && Listening(posingFocused || mainFocused, wantText, gposing, gameInFront, wantKeyboard, gameTyping);
+        return IsUndoKey(action)
             ? Listening(posingFocused || mainFocused, wantText, gposing, gameInFront, wantKeyboard, gameTyping)
             : BonesListening(posingFocused, actorPicked, wantText, gposing, gameInFront, wantKeyboard, gameTyping);
+    }
 
     /// <summary>
     /// Whether a pressed action on <paramref name="key"/> stands aside for the free camera: only with the game in front (not

@@ -70,10 +70,10 @@ internal sealed class PosingWindow : ToolWindow
     // The ImGui frames this window and the main window last drew on, for the end of the frame (FrameEnd).
     private int drawnFrame = -1;
     private int mainDrawnFrame = -1;
-    // The ImGui frames the main window last had the keyboard and the mouse was last over its camera section, for the undo keys (HandleKeys):
-    // the windows draw in no fixed order, so this frame's or the last one's count.
+    // The windows and overlay draw in no fixed order. HandleKeys accepts this frame or the last one.
     private int mainFocusedFrame = -2;
     private int cameraHoveredFrame = -2;
+    private int boneGizmoFrame = -2;
     // The ImGui frame a hotkey on Escape last ran its action, so no window closes on the same press (EscapeRanThisFrame).
     private int escapeRanFrame = -1;
     // A popup was open when this frame began (FrameStart).
@@ -473,6 +473,8 @@ internal sealed class PosingWindow : ToolWindow
     /// <summary>The mouse is over the camera's section this frame: the pose's undo keys undo the camera (<see cref="Hotkeys.Route"/>).</summary>
     internal void CameraHovered() => cameraHoveredFrame = ImGui.GetFrameCount();
 
+    internal void BoneGizmoDrawn() => boneGizmoFrame = ImGui.GetFrameCount();
+
     /// <summary>Whether something may be dragged or typed into now (the game view's handles hold the mouse button), so the scene's change isn't done.</summary>
     internal static bool SceneBusy => ImGui.IsAnyItemActive() || ImGui.IsMouseDown(ImGuiMouseButton.Left) || ImGui.IsMouseDown(ImGuiMouseButton.Right) ||
                                       ImGui.IsMouseDown(ImGuiMouseButton.Middle);
@@ -480,8 +482,7 @@ internal sealed class PosingWindow : ToolWindow
     /// <summary>
     /// Once a frame after every window drew, on frames the main window drew: a field let go with none taken since (a Tab takes the next box,
     /// this frame or the next) ends its gesture, whichever window drew it, and the actor's sections end theirs (<see cref="ActorPanel.EndUntaken"/>).
-    /// While this window didn't draw (it is closed), the hotkeys run here: the undo keys with the main window or the game in front, the
-    /// others with the game in front only while an actor is picked (<see cref="Hotkeys.Runs"/>).
+    /// While this window didn't draw, the hotkeys run here with the main window or the game in front (<see cref="Hotkeys.Runs"/>).
     /// </summary>
     public void FrameEnd()
     {
@@ -497,9 +498,7 @@ internal sealed class PosingWindow : ToolWindow
     }
 
     /// <summary>
-    /// Whether Escape runs the action bound to it now (clearing the selection), by the hotkeys' own rule (<see cref="HotkeysListen"/>): with
-    /// this window in front (<paramref name="focused"/>; another window's focus doesn't count) whatever is picked, or with the game in front
-    /// while an actor is picked. Then it mustn't close the window being drawn too.
+    /// When Escape runs its bound action it mustn't close the window being drawn too.
     /// </summary>
     internal bool EscapeRunsHotkey(PoseEditor editor, bool focused) =>
         Lights.Placing && !ShortcutKeys.GameTyping() ||
@@ -547,7 +546,6 @@ internal sealed class PosingWindow : ToolWindow
     private void DrawPose(PoseEditor editor)
     {
         editor.Refresh();
-        // With this window in front the hotkeys run whatever is picked; with the game in front the bone keys only while an actor is (Hotkeys.Runs).
         HandleKeys(editor, ImGui.IsWindowFocused(ImGuiFocusedFlags.RootAndChildWindows));
         if (!editor.Session.GPose.IsGPosing)
         {
@@ -1918,10 +1916,8 @@ internal sealed class PosingWindow : ToolWindow
 
     /// <summary>
     /// The hotkeys (<see cref="Hotkeys"/>, Brio's action table polled as its <c>InputManagerService</c> does), by <see cref="Hotkeys.Runs"/>:
-    /// the undo keys with this window or the main window in front, or with the game in front in GPose, whatever is picked; the others with
-    /// this window in front whatever is picked, or with the game in front in GPose while an actor is picked; never while a field takes
-    /// text, nor on a frame a popup was open at its start or is open now (<see cref="EscapeRule.PopupBlocks"/>): each bound key is asked about once a frame, and only when a binding on it matches the modifiers held, so a plain Z or Y stays
-    /// the game's (as Instant Edit's Bones panel). With the game in front, a flying free camera's keys stay the camera's
+    /// each bound key is asked about once a frame with its exact modifiers, outside text fields and popups (<see cref="EscapeRule.PopupBlocks"/>).
+    /// With the game in front, a flying free camera's keys stay the camera's
     /// (<see cref="Hotkeys.YieldsToCamera"/>). The action runs through <see cref="PoseEditor.Run"/>, the pose's undo keys on the camera while
     /// the mouse is over its section, and on the scene while a light, a prop, the world or the effects are picked and this window isn't in front
     /// (<see cref="Hotkeys.Route"/>), unless a bone was the last thing clicked or dragged. <paramref name="focused"/>: this window has the keyboard (false from
@@ -1952,14 +1948,14 @@ internal sealed class PosingWindow : ToolWindow
         var io = ImGui.GetIO();
         var (gposing, gameInFront, gameTyping) = (editor.Session.GPose.IsGPosing, FreeCameraKeys.GameInFront(), ShortcutKeys.GameTyping());
         bool Runs(HotkeyAction action) => Hotkeys.Runs(action, focused, mainFocused, Pick == ScenePick.Actor, io.WantTextInput, gposing, gameInFront,
-            io.WantCaptureKeyboard, gameTyping);
+            io.WantCaptureKeyboard, gameTyping, frame - boneGizmoFrame <= 1);
         // The undo keys listen whenever the bone keys do, and more (Hotkeys.Runs).
         if (!Runs(HotkeyAction.Undo))
             return;
-        // Only the undo keys listen: the bone keys asked about before are the game's until they listen again, else Claim would take them.
+        // Return inactive keys to the game. The visible gizmo can still take its key when the other bone keys are inactive.
         if (!Runs(HotkeyAction.ClearSelection))
             foreach (var action in Hotkeys.Pressing)
-                if (!Hotkeys.IsUndoKey(action) && Hotkeys.Of(table, action) is { IsBound: true } binding &&
+                if (!Runs(action) && Hotkeys.Of(table, action) is { IsBound: true } binding &&
                     Hotkeys.Match(table, binding.Key, binding.Ctrl, binding.Shift, binding.Alt) == action)
                     keys.Unask(binding);
         keys.Claim();
@@ -1986,15 +1982,14 @@ internal sealed class PosingWindow : ToolWindow
         }
     }
 
-    /// <summary>
-    /// Whether the bone keys run now (<see cref="Hotkeys.BonesListening"/>; Escape's rule, <see cref="EscapeRunsHotkey"/>): through this window's focus (<paramref name="focused"/>) whatever
-    /// is picked, or through the game's keyboard while an actor is picked.
-    /// </summary>
+    // Escape may itself be bound to the gizmo switch. Use the same focus rule as HandleKeys.
     private bool HotkeysListen(PoseEditor editor, bool focused)
     {
         var io = ImGui.GetIO();
-        return Hotkeys.BonesListening(focused, Pick == ScenePick.Actor, io.WantTextInput, editor.Session.GPose.IsGPosing, FreeCameraKeys.GameInFront(), io.WantCaptureKeyboard,
-            ShortcutKeys.GameTyping());
+        var frame = ImGui.GetFrameCount();
+        return Hotkeys.Match(editor.HotkeyTable, Hotkeys.Escape, false, false, false) is { } action &&
+               Hotkeys.Runs(action, focused, frame - mainFocusedFrame <= 1, Pick == ScenePick.Actor, io.WantTextInput, editor.Session.GPose.IsGPosing,
+                   FreeCameraKeys.GameInFront(), io.WantCaptureKeyboard, ShortcutKeys.GameTyping(), frame - boneGizmoFrame <= 1);
     }
 
     /// <summary>A hotkey was bound again: the keys taken from the game start over.</summary>

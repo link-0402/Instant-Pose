@@ -348,6 +348,7 @@ internal sealed partial class PosingOverlay : Window
         var moved = Manipulate(GizmoId, viewport, ref view, ref projection, operation, mode, free, snap, ref matrix, out var dragging, out var over);
         gizmoOver = over;
         GizmoMatrix = before;
+        window.BoneGizmoDrawn();
         if (PoseGizmo.Project(shown.Translation, toClip, viewport.Pos, viewport.Size, out var centre))
             GizmoScreen = centre;
 

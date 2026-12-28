@@ -205,6 +205,19 @@ internal static class ExtrasScenarios
     static void BoneGizmoSwitch()
     {
         const HotkeyAction toggle = HotkeyAction.ToggleGizmoMode;
+        // A dot click leaves World picked in the main window even though the bone gizmo is on screen.
+        Assertions.Check(Hotkeys.Runs(toggle, false, true, false, false, true, true, false, false, boneGizmoShown: true) &&
+                         Hotkeys.Runs(toggle, false, true, false, false, true, true, true, false, boneGizmoShown: true),
+            "World picked with the main window focused: the visible bone gizmo takes its key with or without keyboard capture");
+        Assertions.Check(Hotkeys.Runs(toggle, false, false, false, false, true, true, false, false, boneGizmoShown: true) &&
+                         !Hotkeys.Runs(toggle, false, false, false, false, true, true, true, false, boneGizmoShown: true),
+            "the visible gizmo listens in the game view but leaves another window's keyboard alone");
+        Assertions.Check(!Hotkeys.Runs(toggle, false, true, false, true, true, true, true, false, boneGizmoShown: true) &&
+                         !Hotkeys.Runs(toggle, false, true, false, false, true, true, false, true, boneGizmoShown: true),
+            "typing in a field or game chat leaves the gizmo alone");
+        Assertions.Check(!Hotkeys.Runs(toggle, false, true, false, false, true, true, false, false, boneGizmoShown: false) &&
+                         !Hotkeys.Runs(HotkeyAction.ClearSelection, false, true, false, false, true, true, false, false, boneGizmoShown: true),
+            "World keeps its keys when the bone gizmo is hidden and other bone actions stay inactive");
         var rotate = BoneOverlayModes.NextGizmo(GizmoOperation.Translate);
         Assertions.Check(rotate == GizmoOperation.Rotate && BoneOverlayModes.NextGizmo(rotate) == GizmoOperation.Translate,
             "the bone gizmo switches between Move and Rotate only");
