@@ -116,8 +116,6 @@ internal static partial class TogetherScenarios
         public IReadOnlyDictionary<string, MotionTransform>? FullPose(int objectIndex) => null;
 
         public ActorTransform? ModelNow(int objectIndex) => null;
-
-        public bool ModelSet(int objectIndex) => false;
     }
 
     static void FaceGestureSendsUnderPosedHead()

@@ -899,8 +899,6 @@ internal static partial class TogetherDirectoryScenarios
         public IReadOnlyDictionary<string, MotionTransform>? FullPose(int objectIndex) => null;
 
         public ActorTransform? ModelNow(int objectIndex) => null;
-
-        public bool ModelSet(int objectIndex) => false;
     }
 
     sealed class NoTarget : IRemoteApplyTarget

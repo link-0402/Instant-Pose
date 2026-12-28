@@ -124,6 +124,7 @@ internal sealed class RemoteAnims(IRemoteAnimTarget target, SyncIds ids, RemoteA
         public nint OnAddress;
         public ushort Body, Overlay;
         public int Plays;
+        public bool Restart;
         public float Speed = float.NaN;
         public bool? Paused;
         public string? Refusal;
@@ -135,6 +136,7 @@ internal sealed class RemoteAnims(IRemoteAnimTarget target, SyncIds ids, RemoteA
         // After a stop: the actor whose freeze is waited for, and since when.
         public int? Settling;
         public long SettleSince;
+        public int SettleFrames;
         public double? LastCorrection;
         public int Corrections;
     }
@@ -175,6 +177,12 @@ internal sealed class RemoteAnims(IRemoteAnimTarget target, SyncIds ids, RemoteA
         {
             Stale++;
             return;
+        }
+        // A stop and a fresh play can arrive in one tick, even with identical clip ids and play counts.
+        if (anim.Playing && kept.State is { Playing: false })
+        {
+            kept.Restart = kept.On != null;
+            kept.RetryAt = 0;
         }
         kept.State = anim;
         kept.At = anim.At > 0 ? anim.At : seq;
@@ -256,30 +264,27 @@ internal sealed class RemoteAnims(IRemoteAnimTarget target, SyncIds ids, RemoteA
         if (now < anim.RetryAt)
             return;
         // The player let it go (GPose ended and a new stand-in came at the same index): played again as on a new actor.
-        if (anim.On == on && (anim.Body != 0 || anim.Overlay != 0) && !target.Playing(on))
+        if (anim.On == on && (!Same(anim, on) || !target.Playing(on)))
             anim.On = null;
-        // Played again on another actor, after a restart, or for other clips: the body first (it ends any overlay), the overlay on a later tick.
-        var again = anim.On != on || anim.Plays != state.Plays;
-        if (again || anim.Body != state.Body || anim.Overlay != 0 && anim.Overlay != state.Overlay)
+        // Release both slots before attempting a replacement. Even a deferred or refused play must end the previous timeline's effects.
+        // Keep the latest offsets for the new clip. A missing overlay may simply be waiting for its body's first tick.
+        var replacing = anim.On == on && (anim.Restart || anim.Plays != state.Plays || anim.Body != state.Body || anim.Overlay != 0 && anim.Overlay != state.Overlay);
+        if (replacing)
+            EndPlayback(anim, now);
+        if (anim.On != on)
         {
-            if (state.Body != 0)
-            {
-                if (!Played(anim, on, state.Body))
-                    return;
-            }
-            else if (anim.On == on && anim.Body != 0)
-                target.Stop(on);
-            if (anim.On != on)
-            {
-                // What the absolute poses left is forgotten: the clip moves the base under it.
+            // With no body, the overlay itself must start before we exempt this actor from the freeze.
+            if (!Played(anim, on, state.Body != 0 ? state.Body : state.Overlay))
+                return;
+            if (!replacing)
                 target.ClearEdits(on);
-                anim.OffsetsOn = null;
-            }
+            anim.Restart = false;
+            anim.OffsetsOn = null;
             anim.On = on;
             anim.OnAddress = target.Address(on);
             anim.Settling = null;
             anim.Body = state.Body;
-            anim.Overlay = 0;
+            anim.Overlay = state.Body == 0 ? state.Overlay : (ushort)0;
             anim.Plays = state.Plays;
             anim.Speed = float.NaN;
             anim.Paused = null;
@@ -292,6 +297,7 @@ internal sealed class RemoteAnims(IRemoteAnimTarget target, SyncIds ids, RemoteA
             if (!Played(anim, on, state.Overlay))
                 return;
             anim.Overlay = state.Overlay;
+            anim.Refusal = null;
             anim.Speed = float.NaN;
             anim.Paused = null;
         }
@@ -325,18 +331,6 @@ internal sealed class RemoteAnims(IRemoteAnimTarget target, SyncIds ids, RemoteA
             if (anim.Refusal != problem)
                 log?.Invoke($"GPose Together: a member's animation (timeline {timeline}) didn't play on the actor at {on}: {problem}");
             anim.Refusal = problem;
-            // A body refused while another of theirs plays: that one stops with its offsets, and the actor settles back on the absolute poses
-            // (Settle).
-            if (anim.On == on && anim.Body != 0 && timeline != anim.Overlay)
-            {
-                target.Stop(on);
-                target.ClearEdits(on);
-                anim.On = null;
-                anim.Body = anim.Overlay = 0;
-                anim.OffsetsOn = null;
-                anim.Settling = on;
-                anim.SettleSince = clock();
-            }
         }
         return false;
     }
@@ -365,24 +359,36 @@ internal sealed class RemoteAnims(IRemoteAnimTarget target, SyncIds ids, RemoteA
     /// <summary>The clip stopped: the actor's playback and its offsets go, and absolute poses wait for its freeze (<see cref="Settle"/>).</summary>
     private void Stop(Anim anim, long now)
     {
-        if (anim.On is { } on)
+        EndPlayback(anim, now);
+        anim.Offsets = anim.Incoming = null;
+        anim.Refusal = null;
+        anim.RetryAt = 0;
+    }
+
+    private void EndPlayback(Anim anim, long now)
+    {
+        if (anim.On is not { } on)
+            return;
+        if (Same(anim, on))
         {
             target.Stop(on);
             target.ClearEdits(on);
-            anim.On = null;
-            anim.Body = anim.Overlay = 0;
-            anim.OffsetsOn = null;
             anim.Settling = on;
             anim.SettleSince = now;
+            anim.SettleFrames = 0;
         }
-        anim.Offsets = anim.Incoming = null;
-        anim.Refusal = null;
+        anim.On = null;
+        anim.Body = anim.Overlay = 0;
+        anim.OffsetsOn = null;
     }
 
     /// <summary>Each tick after a clip stopped (or a body clip was refused): once the actor's motion is frozen again, or the wait ran out, the kept pose goes on again.</summary>
     private void Settle(Guid id, Anim anim, long now)
     {
-        if (anim.On != null || anim.Settling is not { } settling || !target.Frozen(settling) && now - anim.SettleSince < SettleMilliseconds)
+        if (anim.On != null || anim.Settling is not { } settling)
+            return;
+        // The restored base blends in over 3-4 game frames even under motion freeze. Building offsets against a blend moves the pose again.
+        if (now - anim.SettleSince < SettleMilliseconds && (++anim.SettleFrames <= 4 || !target.Frozen(settling)))
             return;
         anim.Settling = null;
         apply.Reapply(id);

@@ -179,8 +179,13 @@ internal sealed class RemoteApply(IRemoteApplyTarget target, SyncIds ids, Change
     /// <summary>The synced status effects, or null when this apply carries poses and model transforms only.</summary>
     public StatusSync? Statuses => statuses;
 
-    /// <summary>A tracked actor went: the status effects synced onto it are forgotten, with no game call (it went, they went with it).</summary>
-    public void ActorRemoved(int objectIndex) => statuses?.ActorRemoved(objectIndex);
+    /// <summary>The tracker dropped this actor's edits and transform. A replacement can reuse its index before the next tick.</summary>
+    public void ActorRemoved(int objectIndex)
+    {
+        statuses?.ActorRemoved(objectIndex);
+        foreach (var part in landed.Where(part => part.Value == objectIndex).Select(part => part.Key).ToArray())
+            landed.Remove(part);
+    }
 
     /// <summary>Applies what can be applied now, the kept state first queued again for an id that shows on another actor.</summary>
     public void Tick()

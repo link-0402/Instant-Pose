@@ -21,9 +21,6 @@ internal interface ITogetherGame
     /// <summary>Where the actor stands now: its override, else the original waiting to be written back, else the game's; null when unreadable.</summary>
     ActorTransform? ModelNow(int objectIndex);
 
-    /// <summary>Whether the actor has a model transform of Instant Pose's (one worth sending to a member who just came).</summary>
-    bool ModelSet(int objectIndex);
-
     /// <summary>The status effects Instant Pose added to the actor that the game shows, by id (<see cref="Game.ActorStatuses.Ours"/>).</summary>
     IReadOnlyList<ushort> Statuses(int objectIndex) => [];
 
@@ -44,11 +41,7 @@ internal interface ITogetherGame
 /// What the Animation window plays on an actor (together-animation-sync-plan section 2): the body and overlay timelines (0 for none), the
 /// speed, the pause, how many plays and restarts it had, and each clip's time in seconds, null while it can't be read (not started yet).
 /// </summary>
-internal readonly record struct TogetherAnimation(ushort Body, ushort Overlay, float Speed, bool Paused, int Plays, float? BodyTime = null, float? OverlayTime = null)
-{
-    /// <summary>As told while GPose's motion freeze holds the actor: paused on the frame it holds.</summary>
-    public TogetherAnimation HeldBy(bool motionFrozen) => motionFrozen ? this with { Paused = true } : this;
-}
+internal readonly record struct TogetherAnimation(ushort Body, ushort Overlay, float Speed, bool Paused, int Plays, float? BodyTime = null, float? OverlayTime = null);
 
 /// <summary>
 /// GPose Together's change feed for pose and model transform (gpose-together-map sections 3.3 and 3.8): it hears every gesture
@@ -65,7 +58,8 @@ internal readonly record struct TogetherAnimation(ushort Body, ushort Overlay, f
 /// <see cref="Take"/>: an <c>anim</c> payload goes on every change (play, restart, pause, speed, stop), at most every <see cref="Interval"/>,
 /// again every <see cref="AnimBeat"/> while it plays (the first <see cref="FirstAnimBeat"/> after a play, once the clip runs) and on a member's
 /// hello; while it plays its edits go as <c>offsets</c> in place of absolute poses (they ride the motion), on a gesture's changes and every
-/// <see cref="AnimBeat"/>, and its stop asks for the whole pose. The stop goes once an id told playing plays no more, whatever ended it (GPose's
+/// <see cref="AnimBeat"/>, and its stop asks for the whole pose. GPose motion freeze stops remote playback and sends the frozen pose and world
+/// transform, even if the local player still holds a clip. The stop goes once an id told playing plays no more, whatever ended it (GPose's
 /// end, the actor going, a lost connection meanwhile: the ids told are kept over those), and a member's hello gets one for each owned actor
 /// that played in this lobby and plays nothing now. The <c>anim</c> payload's time stamp is the session's to set. An owned actor that comes
 /// while in the lobby (GPose entered again, a new spawn) goes out whole once, as at a hello, so nobody shows an older one of it; an actor whose
@@ -126,8 +120,6 @@ internal sealed class ChangeFeed : IDisposable
     private bool statusesDue = true;
     // The actors whose statuses are to go once more, none too (asked for again).
     private readonly HashSet<int> statusesAgain = [];
-    // The ids whose model transform was sent in this lobby: sent to each newcomer, and again after a lost connection, one put back meanwhile too.
-    private readonly HashSet<Guid> moved = [];
     // The owned actors at the last read, null before the first since the feed was switched on.
     private HashSet<int>? known;
     // Other members' actors changed here by hand since the last TakeStrays.
@@ -144,7 +136,7 @@ internal sealed class ChangeFeed : IDisposable
         /// <summary>The bones (partial, index) the open gesture changed at some update: sent again whenever they move, back to where they began included.</summary>
         public readonly HashSet<(PartialKey Key, int Bone)> Touched = [];
 
-        public bool Open, Full, End, Model;
+        public bool Open, Full, End, Model, Frozen;
         public long PoseAt = long.MinValue / 2, ModelAt = long.MinValue / 2, KeyframeAt;
 
         /// <summary>The writer frame in which the whole pose was asked for: it is read from a later one.</summary>
@@ -236,8 +228,7 @@ internal sealed class ChangeFeed : IDisposable
 
     /// <summary>
     /// A member came: every owned actor's whole pose goes out again (its edits, while it plays), what it plays (a stop when nothing and it
-    /// played before in this lobby, so a stop they missed isn't lost), its model transform (your own character's only when Instant Pose set one
-    /// or one was sent before in this lobby: the members see where it stands), and its status effects (none too).
+    /// played before in this lobby, so a stop they missed isn't lost), its absolute model transform and its status effects (none too).
     /// </summary>
     public void SendAll()
     {
@@ -282,19 +273,19 @@ internal sealed class ChangeFeed : IDisposable
         var actor = Feed(objectIndex);
         AskFull(actor, false);
         actor.AnimDue = actor.OffsetsDue = true;
-        // A spawn is made on the other side where your copy of that side stands, not where it stands here.
-        actor.Model |= game.ModelSet(objectIndex) || moved.Contains(id) || id != ids.Self;
-        if (played.ContainsKey(id) && game.Animation(objectIndex) == null)
+        // The other client may have entered GPose before you moved. Its copy can be at a different height even with no override here.
+        actor.Model = true;
+        // Take filters out the ids still playing when this hello goes out.
+        if (played.ContainsKey(id))
             helloStops.Add(id);
     }
 
-    /// <summary>The lobby was left for good: no stop and no model transform put back is owed to the next one.</summary>
+    /// <summary>The lobby was left for good: no stop is owed to the next one.</summary>
     public void ForgetPlays()
     {
         toldPlaying.Clear();
         played.Clear();
         helloStops.Clear();
-        moved.Clear();
     }
 
     /// <summary>The payloads due now, oldest kind first: the locks, then each actor's playback, its pose (or edits) and its model transform.</summary>
@@ -322,12 +313,28 @@ internal sealed class ChangeFeed : IDisposable
         var playing = new Dictionary<int, TogetherAnimation>();
         var playingIds = new HashSet<Guid>();
         foreach (var objectIndex in owned)
+        {
+            // A paused timeline still owns its effects, and seeking can't reproduce a frozen frame without a readable clip clock.
+            // Send the frame the owner actually sees. Leave their local player alone so a thaw resumes at its current time.
+            if (game.Still(objectIndex))
+            {
+                var actor = Feed(objectIndex);
+                if (!actor.Frozen)
+                {
+                    actor.Frozen = actor.Model = true;
+                    AskFull(actor, true);
+                }
+                continue;
+            }
+            if (actors.TryGetValue(objectIndex, out var previous))
+                previous.Frozen = false;
             if (game.Animation(objectIndex) is { } anim)
             {
                 playing[objectIndex] = anim;
                 playingIds.Add(ids.IdOf(objectIndex));
                 Feed(objectIndex);
             }
+        }
         // Told playing and plays no more (stopped, GPose ended, the actor went, a stop owed from before a lost connection), or a hello to be
         // told it plays nothing: the members stop it.
         foreach (var (id, plays) in toldPlaying.ToArray())
@@ -363,15 +370,15 @@ internal sealed class ChangeFeed : IDisposable
                 {
                     // Stopped (its stop went above): the whole pose, absolute again, once the writer has written a frame of it.
                     actor.Anim = null;
-                    AskFull(actor, true);
+                    if (!actor.Frozen)
+                        AskFull(actor, true);
                 }
                 Drift(objectIndex, actor, now);
                 Posed(due, objectIndex, id, actor, now);
             }
-            if (actor.Model && now - actor.ModelAt >= Interval && game.ModelNow(objectIndex) is { } model)
+            if (actor.Model && now - actor.ModelAt >= Interval && game.ModelNow(objectIndex) is { IsValid: true } model)
             {
                 due.Add(new ModelPayload(id, model));
-                moved.Add(id);
                 actor.SentModel = model;
                 actor.Model = false;
                 actor.ModelAt = now;
@@ -388,7 +395,7 @@ internal sealed class ChangeFeed : IDisposable
     /// </summary>
     private void Drift(int objectIndex, ActorFeed actor, long now)
     {
-        if (actor.Open || actor.Full || actor.Dirty.Count > 0 || !game.Still(objectIndex))
+        if (actor.Open || actor.Full || actor.Dirty.Count > 0 || !actor.Frozen)
         {
             actor.Looked = null;
             return;

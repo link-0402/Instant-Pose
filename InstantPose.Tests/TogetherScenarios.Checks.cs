@@ -265,6 +265,7 @@ internal static partial class TogetherScenarios
         b.Session.LookReceived += (_, _, received) => shown = received;
         var id = a.Character;
 
+        b.Recorder.Models.Clear();
         // Everything Ada changes now is lost on its way to Bea alone.
         b.Wire!.Miss = kind => kind is "pose" or "model" or "status" or "look";
         Turn(a, 0.7f);
@@ -663,6 +664,7 @@ internal static partial class TogetherScenarios
         var (a, b) = (new Player(relay, "Ada", 1), new Player(relay, "Bea", 2));
         SeeEachOther(a, b);
         var players = Lobby(relay, a, b);
+        b.Recorder.Models.Clear();
         b.Recorder.Result = ApplyResult.Failed;
         Turn(a, 0.6f);
         a.Transforms.Set(You, Origin, new ActorTransform(new Vector3(1, 0, 0), Quaternion.Identity, Vector3.One));
@@ -715,18 +717,29 @@ internal static partial class TogetherScenarios
         a.Game.Owns.Clear();
         var players = Lobby(relay, a, b);
         Tick(players, 30);
-        Assertions.Check(b.Recorder.Poses.Count == 0, "Ada out of GPose: nothing of hers");
+        Assertions.Check(b.Recorder.Poses.Count == 0 && b.Recorder.Models.Count == 0, "Ada out of GPose: nothing of hers");
+        var rail = Origin with { Position = Origin.Position + Vector3.UnitY };
+        a.Game.Place = rail;
         a.Game.Owns.Add(You);
         Tick(players, 3);
-        Assertions.Check(PoseDifference(a, b, Other) == null, "Ada enters GPose while in the lobby: her whole pose goes, untouched as it is");
-        // Another GPose, another frame of her idle.
+        Assertions.Check(PoseDifference(a, b, Other) == null && b.Recorder.Models is [(Other, var first)] && first == rail,
+            "Ada enters GPose on the rail: her whole pose and height go without any edits");
+        // Bea stays in GPose while Ada jumps down and enters again. The draw object isn't readable immediately.
         a.Session.ActorRemoved(You);
         a.Game.Owns.Clear();
         Tick(players, 3);
         a.Bases[You] = PoseFixture.Model(PoseFixture.Locals(77));
+        a.Game.Place = null;
         a.Game.Owns.Add(You);
         Tick(players, 4);
-        Assertions.Check(PoseDifference(a, b, Other) == null, "GPose again: the pose she stands in now, not the last GPose's");
+        a.Game.Place = Origin;
+        Tick(players, 2);
+        Assertions.Check(PoseDifference(a, b, Other) == null && b.Recorder.Models.Count == 2 && b.Recorder.Models[^1] == (Other, Origin),
+            "Ada's new pose and ground height replace the rail without a gizmo edit");
+        b.Session.ActorRemoved(Other);
+        Tick(players, 2);
+        Assertions.Check(b.Recorder.Models.Count == 3 && b.Recorder.Models[^1] == (Other, Origin) && b.Recorder.Poses.Count == 3,
+            "a stand-in remade at the same index between ticks gets both again");
         a.Session.Dispose();
         b.Session.Dispose();
     }
@@ -742,18 +755,21 @@ internal static partial class TogetherScenarios
         a.Bases[You] = PoseFixture.Model(PoseFixture.Locals(55));
         Tick(players, 40);
         Assertions.Check(a.Wire.Data == sent && PoseDifference(a, b, Other) != null, "an actor that moves by itself isn't followed (its motion runs)");
+        b.Recorder.Models.Clear();
         a.Game.MotionFrozen.Add(You);
         Tick(players, 30);
-        Assertions.Check(a.Wire.Data == sent + 1 && PoseDifference(a, b, Other) == null, "frozen on another frame than was sent: its whole pose goes, once");
+        Assertions.Check(a.Wire.Data == sent + 2 && PoseDifference(a, b, Other) == null && b.Recorder.Models is [(Other, var at)] && at == Origin,
+            "a freeze sends the actual pose and world transform once, even without a model override");
+        sent = a.Wire.Data;
         // Something that never holds still under the freeze.
         for (var i = 0; i < 40; i++)
         {
             a.Bases[You] = PoseFixture.Model(PoseFixture.Locals(200 + i));
             Tick(players, 1);
         }
-        Assertions.Check(a.Wire.Data == sent + 1, "while it still moves nothing goes");
+        Assertions.Check(a.Wire.Data == sent, "while it still moves nothing goes");
         Tick(players, 30);
-        Assertions.Check(a.Wire.Data == sent + 2 && PoseDifference(a, b, Other) == null, "settled: once more");
+        Assertions.Check(a.Wire.Data == sent + 1 && PoseDifference(a, b, Other) == null, "settled: once more");
         a.Session.Dispose();
         b.Session.Dispose();
     }

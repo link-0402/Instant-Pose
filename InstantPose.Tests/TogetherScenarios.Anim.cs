@@ -37,6 +37,9 @@ internal static partial class TogetherScenarios
         Scenarios.Run(AnimStopOverGPose);
         Scenarios.Run(AnimStopDuringDrop);
         Scenarios.Run(AnimMotionFreeze);
+        Scenarios.Run(FrozenPair);
+        Scenarios.Run(AnimOverlayReplacement);
+        Scenarios.Run(AnimStopAndPlayTogether);
         Scenarios.Run(AnimRefusedBodySettles);
         Scenarios.Run(AnimMovesActor);
         Scenarios.Run(AnimLeaverSpawns);
@@ -346,8 +349,6 @@ internal static partial class TogetherScenarios
             new Dictionary<string, MotionTransform>(StringComparer.Ordinal) { ["0/0/j_kosi"] = new(Vector3.Zero, Quaternion.Identity, Vector3.One) };
 
         public ActorTransform? ModelNow(int objectIndex) => null;
-
-        public bool ModelSet(int objectIndex) => false;
 
         public TogetherAnimation? Animation(int objectIndex) => objectIndex == You ? Playing : null;
 
@@ -707,7 +708,7 @@ internal static partial class TogetherScenarios
         Assertions.Check(b.AnimTarget.Stops.SequenceEqual([Other]) && !b.Anims!.Animating(Other) && b.Anims!.Holds(a.Character) && b.Recorder.Poses.Count == poses,
             "the whole pose sent after it stops it; the pose waits for the freeze");
         b.AnimTarget.FrozenActors.Add(Other);
-        Step(players, clip, 2);
+        Step(players, clip, 4);
         Assertions.Check(b.Recorder.Poses.Count > poses && !b.Anims!.Holds(a.Character), "frozen again: the pose goes on it");
     }
 
@@ -762,15 +763,87 @@ internal static partial class TogetherScenarios
         a.Game.Anim = clip.Read;
         clip.Play(Dance);
         Step(players, clip, 20);
+        var poses = b.Recorder.Poses.Count;
         clip.Frozen = true;
         a.Game.MotionFrozen.Add(You);
+        a.Bases[You] = PoseFixture.Model(PoseFixture.Locals(83));
+        Step(players, clip);
+        b.AnimTarget.FrozenActors.Add(Other);
+        Step(players, clip, 2);
+        Assertions.Check(b.AnimTarget.Stops.SequenceEqual([Other]) && b.Anims!.Holds(a.Character) && b.Recorder.Poses.Count == poses,
+            "motion freeze stops remote playback and waits for the restored base to finish blending");
         Step(players, clip, 150);
-        Assertions.Check(b.AnimTarget.Rates[Other].Paused && Math.Abs(b.AnimTarget.Clips[(Other, false)] - clip.Time) < 1e-3,
-            $"a's motion frozen in GPose: held here on its frame, past the beats: {b.AnimTarget.Clips[(Other, false)]} against {clip.Time}");
+        Assertions.Check(!b.AnimTarget.Playing(Other) && b.AnimTarget.Plays.Count == 1 && PoseDifference(a, b, Other) == null,
+            "past several beats the actual frozen pose holds without restarting the timeline");
         clip.Frozen = false;
         a.Game.MotionFrozen.Remove(You);
         Step(players, clip, 20);
         Assertions.Check(!b.AnimTarget.Rates[Other].Paused && Math.Abs(b.AnimTarget.Clips[(Other, false)] - clip.Time) < 1e-3, "unfrozen: playing again, in step");
+    }
+
+    static void FrozenPair()
+    {
+        var relay = new LoopbackRelay(() => Epoch);
+        var a = new Player(relay, "Ada", 1, realApply: true);
+        var b = new Player(relay, "Bea", 2, realApply: true);
+        a.Sees(b);
+        b.Sees(a);
+        var players = AnimLobby(a, b);
+        // Neither clip has a readable clock. Each player moves their own actor and freezes a different frame.
+        a.Game.Anim = _ => new TogetherAnimation(Dance, Wave, 1, false, 1);
+        b.Game.Anim = _ => new TogetherAnimation(Twirl, 0, 1, false, 1);
+        Step(players, rounds: 8);
+        var left = Origin with { Position = new Vector3(3, 0.1f, 4) };
+        var right = Origin with { Position = new Vector3(4, 0.2f, 4), Rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitY, 1.2f) };
+        a.Transforms.Set(You, Origin, left);
+        b.Transforms.Set(You, Origin, right);
+        Step(players, rounds: 6);
+        // A stand-in lost its override without raising Changed. A matching wire checksum alone can't repair that.
+        b.Transforms.Forget(Other);
+        foreach (var player in players)
+        {
+            var frame = PoseFixture.Locals(player.Seed + 10);
+            player.Bases[You] = PoseFixture.Model([.. PoseFixture.Locals(player.Seed).Select((bone, i) => bone with { Rotation = frame[i].Rotation })]);
+            player.Game.MotionFrozen.Add(You);
+            player.AnimTarget.FrozenActors.Add(Other);
+        }
+        Step(players, rounds: 12);
+        Assertions.Check(a.AnimTarget.Stops.SequenceEqual([Other]) && b.AnimTarget.Stops.SequenceEqual([Other]) &&
+                         !a.AnimTarget.Playing(Other) && !b.AnimTarget.Playing(Other), "both timelines and the overlay ended on the stand-ins");
+        Assertions.Check(a.Transforms.Get(Other)?.Value.IsApproximately(right) == true && b.Transforms.Get(Other)?.Value.IsApproximately(left) == true,
+            "the freeze restores both owners' positions and turns, including the lost override");
+        Assertions.Check(PoseFixture.FirstDifference(a.Final(You), b.Final(Other)) == -1 && PoseFixture.FirstDifference(b.Final(You), a.Final(Other)) == -1,
+            "both actual frozen frames land through the same pose planning the game uses");
+        a.Session.Dispose();
+        b.Session.Dispose();
+    }
+
+    static void AnimOverlayReplacement()
+    {
+        var (a, b, players) = AnimPair();
+        var clip = new SenderClip();
+        a.Game.Anim = clip.Read;
+        clip.Play(0, Wave);
+        Step(players, clip, 6);
+        Assertions.Require(b.AnimTarget.Playing(Other), "an overlay plays alone");
+        b.AnimTarget.Refuse = AnimationRules.Mounted;
+        clip.Play(Twirl);
+        Step(players, clip, 6);
+        Assertions.Check(b.AnimTarget.Stops.SequenceEqual([Other]) && !b.AnimTarget.Playing(Other) && !b.Anims!.Animating(Other),
+            "a refused replacement still releases the previous overlay");
+    }
+
+    static void AnimStopAndPlayTogether()
+    {
+        var (a, b, players) = AnimPair();
+        var play = new AnimPayload(a.Character, 1, Dance, 0, 1, false, 1, 0, 0, 0);
+        a.Session.Send(play);
+        Step(players);
+        a.Session.Send(play with { Version = 2, Body = 0 });
+        a.Session.Send(play with { Version = 3 });
+        Step(players, rounds: 2);
+        Assertions.Check(b.AnimTarget.Stops.SequenceEqual([Other]) && b.AnimTarget.Plays.SequenceEqual([(Other, Dance), (Other, Dance)]),
+            "stop and replay of the same timeline received together: the old playback ends exactly once");
     }
 
     static void AnimRefusedBodySettles()

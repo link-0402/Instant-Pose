@@ -483,9 +483,9 @@ internal static partial class TogetherScenarios
         public IReadOnlyDictionary<string, MotionTransform>? FullPose(int objectIndex) =>
             Pose != null ? Pose(objectIndex) : TogetherCodec.FromCaptures(player.Captures, [Key(objectIndex)]);
 
-        public ActorTransform? ModelNow(int objectIndex) => player.Transforms.Get(objectIndex)?.Value ?? Origin;
+        public ActorTransform? Place = Origin;
 
-        public bool ModelSet(int objectIndex) => player.Transforms.Get(objectIndex) != null;
+        public ActorTransform? ModelNow(int objectIndex) => player.Transforms.Get(objectIndex)?.Value ?? Place;
 
         // The statuses ours the game shows, as TogetherGame reads them; none without a status game.
         public IReadOnlyList<ushort> Statuses(int objectIndex) =>
@@ -498,12 +498,12 @@ internal static partial class TogetherScenarios
         /// <summary>What the Animation window plays on each actor, when set (animation sync); nothing otherwise.</summary>
         public Func<int, TogetherAnimation?>? Anim;
 
-        /// <summary>The actors GPose's motion freeze holds: told paused, as <c>TogetherGame</c> tells them.</summary>
+        /// <summary>The actors GPose's motion freeze holds, even if the local player still has a clip.</summary>
         public readonly HashSet<int> MotionFrozen = [];
 
         public bool Still(int objectIndex) => MotionFrozen.Contains(objectIndex);
 
-        public TogetherAnimation? Animation(int objectIndex) => Anim?.Invoke(objectIndex)?.HeldBy(MotionFrozen.Contains(objectIndex));
+        public TogetherAnimation? Animation(int objectIndex) => Anim?.Invoke(objectIndex);
 
         public IReadOnlyDictionary<string, BoneOffset> Offsets(int objectIndex)
         {
@@ -1048,6 +1048,7 @@ internal static partial class TogetherScenarios
         b.Sees(a);
         var players = Lobby(relay, a, b, c);
         b.Recorder.Poses.Clear();
+        b.Recorder.Models.Clear();
         var bones = new Dictionary<string, MotionTransform> { [TogetherCodec.BoneKey(SkeletonSlot.Body, 0, "j_kao")] = MotionTransform.Identity };
         c.Session.Send(new PosePayload(a.Character, false, bones, false));
         c.Session.Send(new ModelPayload(a.Character, Origin));
@@ -1114,11 +1115,12 @@ internal static partial class TogetherScenarios
         b.PoseGame!.State = new PoseBusy(You, SceneLoading: true);
         b.Gestures.Cancel();
         Tick(players, 1);
-        Assertions.Check(b.Apply.Pending == 1, "a scene loading: it still waits, whichever actor the posing window works on");
+        Assertions.Check(b.Apply.Pending == 2 && b.Apply.Applied == applied,
+            "cancelling the gesture queues the owner's transform again with the pose, both wait for the scene load");
         b.PoseGame.State = default;
         Tick(players, 2);
-        Assertions.Check(b.Apply.Pending == 0 && b.Apply.Applied > applied && PoseFixture.FirstDifference(b.Final(Other), a.Final(You)) == -1,
-            "once nothing is in the way it lands, never dropped");
+        Assertions.Check(b.Apply.Pending == 0 && b.Apply.Applied == applied + 2 && b.Transforms.Get(Other)?.Value == Origin &&
+                         PoseFixture.FirstDifference(b.Final(Other), a.Final(You)) == -1, "the pose and transform both land after the scene load");
         a.Session.Dispose();
         b.Session.Dispose();
     }
@@ -1217,8 +1219,8 @@ internal static partial class TogetherScenarios
             held = Math.Max(held, a.Session.Held);
         }
         Assertions.Check(held > 0 && a.Session.Held == 0 && relay.RateLimitedFrames == 0 && a.Session.Problem == null && a.Session.State == TogetherState.Joined,
-            $"71 owned actors' whole poses (142 frames) and 70 spawns' places for a newcomer: held back past the bucket ({held} at most) and sent on later ticks, the relay never limiting");
-        Assertions.Check(b.Apply.Pending == 141 && received == 213, $"and every frame arrived, in order: Ada's hello, both halves of each pose and where each spawn stands ({received})");
+            $"71 owned actors' whole poses (142 frames) and 71 places for a newcomer: held back past the bucket ({held} at most) and sent on later ticks, the relay never limiting");
+        Assertions.Check(b.Apply.Pending == 142 && received == 214, $"and every frame arrived, in order: Ada's hello, both halves of each pose and where each actor stands ({received})");
         a.Session.Dispose();
         b.Session.Dispose();
     }
