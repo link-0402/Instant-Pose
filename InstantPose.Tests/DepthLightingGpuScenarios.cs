@@ -570,6 +570,19 @@ internal static unsafe class DepthLightingGpuScenarios
             }
         }
 
+        // 1b. At 12 cm a depth texel spans 0.18 mm at the front. Check out to the curved sides, where
+        // a fixed cutoff on the depth normal's length used to put a dark band across the open surface.
+        var (closeDepth, closeNormals, _) = rig.Cylinders(-0.9f, 3f, 0f, 0f, 0f, (0f, -0.26f, 0.14f, 0.4f));
+        using (var gb = rig.GBufferPx((x, y) => closeNormals[y * rig.W + x], 200))
+        {
+            var close = rig.Render(closeDepth, studio, captures: gb.Captures);
+            var openMin = rig.Min(close, 80, rig.W - 80, 240, rig.H - 240);
+            Assertions.Check(openMin > 0.97f, $"A close-up torso has no self-shadow band (minimum visibility {openMin:F3})");
+        }
+        var touching = rig.Cylinders(-0.9f, 3f, 0f, 0f, 0f, (-0.075f, -0.195f, 0.075f, 0.2f), (0.075f, -0.195f, 0.075f, 0.2f));
+        var closeGroove = rig.Mean(rig.Render(touching.Depth, studio), rig.W / 2 - 3, rig.W / 2 + 3, 240, rig.H - 240);
+        Assertions.Check(closeGroove < 0.45f, $"Touching surfaces still cast a close-up contact shadow (visibility {closeGroove:F3})");
+
         var tex = CreateDepthTexture(rig.Device, rig.W, rig.H, new float[rig.W * rig.H]);
         try
         {

@@ -217,7 +217,9 @@ float3 DepthNormal(float2 uv, float3 pC, float rawC, float2 stepUv, bool front)
     float3 dy = useU ? ViewPosAt(uv - oy, LinearZ(rU1)) - pC : pC - ViewPosAt(uv + oy, LinearZ(rD1));
     float3 n = cross(dx, dy);
     float len2 = dot(n, n);
-    return len2 > 1e-14 ? n * rsqrt(len2) : float3(0.0, 0.0, 1.0);
+    // Squared area shrinks with the fourth power of the texel width. A fixed cutoff flips valid close-up
+    // normals to face the camera in patches, so only fall back when the cross product vanishes.
+    return len2 > 0.0 ? n * rsqrt(len2) : float3(0.0, 0.0, 1.0);
 }
 
 // A texel showing through dithered hair: no hair of its own, but hair in front of it on at least three of its four sides.
