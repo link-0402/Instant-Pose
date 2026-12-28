@@ -143,7 +143,10 @@ float4 PS_SsgiTrace(VSOut i) : SV_Target
 
     uint dirs = clamp(Flags0.x, 2u, 12u);
     uint steps = clamp(Flags0.y, 2u, 8u);
-    float baseAng = IGN(i.Pos.xy) * (2.0 * PI);
+    // The ray set repeats after one sector. Rotating through a full turn folds the noise pattern
+    // onto itself once per direction, leaving diagonal bands after the bilateral filter.
+    float sector = 2.0 * PI / dirs;
+    float baseAng = IGN(i.Pos.xy) * sector;
     float jitter = frac(IGN(i.Pos.xy * 1.9 + 11.3));
     float maxRangeSq = max(Gi0.z * (1.2 + Gi0.w), 0.2);
     maxRangeSq *= maxRangeSq;
@@ -153,7 +156,7 @@ float4 PS_SsgiTrace(VSOut i) : SV_Target
 
     for (uint d = 0u; d < dirs; d++)
     {
-        float ang = baseAng + (2.0 * PI * d) / dirs;
+        float ang = baseAng + sector * d;
         float2 dirUv = float2(cos(ang), sin(ang));
 
         for (uint s = 1u; s <= steps; s++)

@@ -36,9 +36,9 @@ internal static unsafe class SsgiGpuScenarios
         using var gbuf = new GBufferCaptureResources(device);
 
         const int W = 96;
-        const int H = 96;
+        const int H = 192;
         var view = Matrix4x4.CreateLookAt(new Vector3(0f, 1.0f, 5f), new Vector3(0f, 1.0f, 0f), Vector3.UnitY);
-        var proj = new Matrix4x4 { M11 = 2.0f, M22 = 2.0f, M33 = 0f, M34 = -1f, M43 = 0.1f };
+        var proj = new Matrix4x4 { M11 = 2.0f, M22 = 2.0f * W / H, M33 = 0f, M34 = -1f, M43 = 0.1f };
 
         // 1. SSGI Red Wall Bounce: Left half = closer bright red wall facing +X; Right half = white wall facing +Z
         var giRt0 = new byte[W * H * 4];
@@ -107,6 +107,33 @@ internal static unsafe class SsgiGpuScenarios
             var pxGi = Pixel(ReadBack(context, colorTex, staging, W, H), W, W / 2 + 6, H / 2);
             Assertions.Check(pxGi.R > pxGi.G + 20 && pxGi.R > pxGi.B + 20,
                 $"SSGI bounces bright red wall onto nearby white surface (R={pxGi.R}, G={pxGi.G}, B={pxGi.B})");
+
+            // 1b. With an orthographic camera the red bounce varies only across the wall. The tall target
+            // keeps rays from the middle rows clear of the top and bottom, so variation down a column is noise.
+            var ortho = Matrix4x4.CreateOrthographic(1f, (float)H / W, 0.1f, 1000f);
+            var wallView = new EffectView(W, H, 0.1f, 1000f, Vector2.One, true, true, true, (view, ortho));
+            foreach (var name in new[] { "Warm Studio GI", "Vivid Color Bleed" })
+            {
+                var preset = SsgiPresets.Apply(SsgiSettings.Default, name)! with { Enabled = true, DebugView = SsgiDebugView.RawBounce };
+                var wallFrame = frameGi with { IsOrtho = true, Ssgi = SsgiMath.Build(preset, wallView, Vector2.One, true) };
+                D3D11Interop.SafeRelease(ref colorTex);
+                colorTex = CreateRgba8FromBytes(device, W, H, giColor);
+                Assertions.Check(pipeline.Render(context, colorTex, depthTex, wallFrame, captures), $"{name} renders");
+                var bounce = ReadBack(context, colorTex, staging, W, H);
+                var mean = 0.0;
+                var variance = 0.0;
+                for (var x = W / 2 + 2; x < W / 2 + 2 + W / 4; x++)
+                {
+                    var column = Enumerable.Range(H / 4, H / 2).Select(y => (double)Pixel(bounce, W, x, y).R).ToArray();
+                    var red = column.Average();
+                    mean += red;
+                    variance += column.Average(r => (r - red) * (r - red));
+                }
+                mean /= W / 4;
+                var rms = Math.Sqrt(variance / (W / 4));
+                Assertions.Check(mean > 100 && rms < 0.01 * mean,
+                    $"{name} keeps the red bounce even down the wall (mean {mean:F1}, column RMS {rms:F2} under 1%)");
+            }
 
             // 2. No G-Buffer this frame: SSGI draws nothing and the pipeline reports it is waiting for one.
             D3D11Interop.SafeRelease(ref colorTex); colorTex = CreateRgba8FromBytes(device, W, H, giColor);
