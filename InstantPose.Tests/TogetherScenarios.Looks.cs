@@ -12,7 +12,7 @@ namespace InstantPose.Tests;
 /// gets it then) and sent again on the way back, a look on another member's character dropped; on the stand-ins, a member's look put on their
 /// clone only where it differs, once per look and clone (an equal one sent again changes nothing), what needs a redraw left off and said once,
 /// put again when the clone loses it, given up on after three puts that wrote (a Penumbra outage counts none), put on the new clone a refresh
-/// makes, never a refresh for itself, never on an adopted copy, and a withdrawn one taken off by making the clone again. And the refresh fixes:
+/// makes, never a refresh for itself, on a separate clone for an adopted copy, and a withdrawn one taken off by making the clone again. And the refresh fixes:
 /// none while the member is held or the connection is made again, a look change the clone caught up on called off, a redraw heard while the
 /// source was away forgotten, and a light on a stand-in's bone kept on every client through a refresh.
 /// </summary>
@@ -30,6 +30,7 @@ internal static partial class TogetherScenarios
         Scenarios.Run(LookPenumbraOut);
         Scenarios.Run(LookThroughRefresh);
         Scenarios.Run(LookNeverOnCopy);
+        Scenarios.Run(LookOnCopyLifecycle);
         Scenarios.Run(StandInRefreshHeld);
         Scenarios.Run(StandInRefreshCaughtUp);
         Scenarios.Run(StandInRefreshSourceAway);
@@ -330,8 +331,7 @@ internal static partial class TogetherScenarios
     }
 
     /// <summary>
-    /// Bea's adopted GPose copy carries her own name, so Glamourer would take a put on it for hers: her look never touches it (said once), and
-    /// goes on once she is back on a clone.
+    /// A clone of the adopted copy takes the look. When the copy goes, an overworld clone takes over.
     /// </summary>
     static void LookNeverOnCopy()
     {
@@ -349,8 +349,11 @@ internal static partial class TogetherScenarios
             now += StandIns.RetryMilliseconds;
             standIns.Reconcile(bea);
         }
-        Assertions.Check(world.DressCalls.Count == 0 && logged.Count(line => line.Contains("member 2's look left off their GPose copy at 204")) == 1,
-            "copy: Bea's look never asked on her adopted copy, said once by member id");
+        var first = world.Live.Single();
+        Assertions.Check(world.Dresses.SequenceEqual([(first, LookBits.GearSlot(1))]) && world.Hidden.SetEquals([BeaCopy]) &&
+                         world.Parents[first.ObjectIndex] == BeaSource.ObjectIndex && standIns.Resolve("Bea", 40) == first.ObjectIndex &&
+                         standIns.CoveredCopy(BeaCopy.ObjectIndex) && standIns.IsStandIn(first.ObjectIndex),
+            "copy: only the owned clone gets dressed and it follows Bea's overworld identity");
         // The copy goes, and her overworld character has its draw object back: a clone stands in again.
         world.TrackedActors.Remove(BeaCopy.ObjectIndex);
         world.Parents.Remove(BeaCopy.ObjectIndex);
@@ -360,9 +363,65 @@ internal static partial class TogetherScenarios
             now += 100;
             standIns.Reconcile(bea);
         }
-        Assertions.Check(standIns.Resolve("Bea", 40) == Other && world.Dresses.SequenceEqual([(world.Live.Single(), LookBits.GearSlot(1))]) &&
-                         world.DressCalls.All(actor => actor != BeaCopy),
+        Assertions.Check(standIns.Resolve("Bea", 40) == Other && world.Deleted.SequenceEqual([first]) && world.Hidden.SetEquals([BeaSource]) &&
+                         world.Dresses.Count == 2 && world.Dresses[1].Actor == world.Live.Single() && world.DressCalls.All(actor => actor != BeaCopy),
             "copy: back on a clone, her look goes on it");
+    }
+
+    static void LookOnCopyLifecycle()
+    {
+        long now = 0;
+        var world = WithBeaCopy();
+        var standIns = new StandIns(world, () => now);
+        var bea = new[] { Member(2, "Bea") };
+        void Step()
+        {
+            now += StandIns.RetryMilliseconds;
+            for (var tick = 0; tick < 5; tick++)
+                standIns.Reconcile(bea);
+        }
+        var original = AppearanceScenarios.Look();
+        var matching = CharaFiles.From(original, new Dictionary<HeldField, Vector4>(), null);
+        standIns.Look("Bea", 40, matching);
+        Step();
+        Assertions.Check(world.Clones == 0 && standIns.Resolve("Bea", 40) == 204, "copy: no extra actor for matching looks");
+        world.CloneProblem = "out of slots";
+        standIns.Look("Bea", 40, LookWith(1, 777));
+        Step();
+        Assertions.Check(world.Hidden.Count == 0 && world.DressCalls.Count == 0 && standIns.Resolve("Bea", 40) == 204,
+            "copy: no room, leave the original visible and untouched");
+        world.CloneProblem = null;
+        world.AutoReady = false;
+        Step();
+        var clone = world.Live.Single();
+        Assertions.Check(world.Hidden.Count == 0 && world.DressCalls.Count == 0, "copy: visible until the clone draws");
+        world.AutoReady = true;
+        Step();
+        standIns.Look("Bea", 40, ViaCodec(LookWith(1, 778)));
+        Step();
+        Assertions.Check(world.Clones == 1 && world.Dresses.Count == 2 && world.Drawn[clone].Gear[1].Id == 778 &&
+                         world.DressCalls.All(actor => actor == clone), "copy: further edits update the same clone");
+        standIns.Look("Bea", 40, matching);
+        Step();
+        Assertions.Check(world.Hidden.Count == 0 && world.Live.Count == 0 && standIns.Resolve("Bea", 40) == 204,
+            "copy: a matching look gives the member back their original copy");
+        standIns.Look("Bea", 40, LookWith(1, 779));
+        Step();
+        standIns.Look("Bea", 40, null);
+        Step();
+        Assertions.Check(world.Deleted.Count == 2 && world.Hidden.Count == 0 && standIns.Resolve("Bea", 40) == 204,
+            "copy: withdrawal restores the copy without remaking anything");
+        standIns.Look("Bea", 40, LookWith(1, 780));
+        Step();
+        world.Redrawn.Add(BeaSource);
+        Step();
+        Step();
+        Step();
+        Assertions.Check(world.Clones == 4 && world.Drawn[world.Live.Single()].Gear[1].Id == 780 && world.Hidden.SetEquals([BeaCopy]),
+            "copy: a redraw on the synced parent loads the new files and keeps the member's gear");
+        standIns.Clear();
+        Assertions.Check(world.Deleted.Count == 4 && world.Hidden.Count == 0 && world.Restored.SequenceEqual([BeaCopy]),
+            "copy: stopping restores the original adoption once and leaves no clone");
     }
 
     /// <summary>A refresh due while the member is held (they left, or the connection is being made again) waits until they are back.</summary>

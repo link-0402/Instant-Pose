@@ -44,6 +44,8 @@ internal sealed unsafe class StandInGame(PoseSession session, IObjectTable objec
     // Each adopted copy: the tracker's entry for it, whether its motion was frozen before any toggle of ours (null until first read: a copy
     // adopted in GPose's first frame may not be readable yet) and its model transform's override at adoption (null for none).
     private readonly Dictionary<StandInActor, (ActorPose? Pose, bool? Frozen, ModelPose? Model)> adopted = [];
+    // Only undo hides we made. A copy hidden by the user before the change stays hidden.
+    private readonly HashSet<StandInActor> covered = [];
 
     public bool InGPose => session.GPose.IsGPosing;
 
@@ -62,10 +64,13 @@ internal sealed unsafe class StandInGame(PoseSession session, IObjectTable objec
         return null;
     }
 
-    public (StandInActor? Spawned, string? Problem) Clone(StandInActor source)
+    public (StandInActor? Spawned, string? Problem) Clone(StandInActor source, int? followParent = null)
     {
-        // Following its source, the clone takes its mods and Glamourer look through Penumbra, as a synced player's can't be copied.
-        var (view, problem) = session.Spawns.AddWorld(source.ObjectIndex, source.Address, follow: true);
+        if (followParent != null && (!StillThere(source) || session.Collections.ParentOf(source.ObjectIndex) != followParent))
+            return (null, "The GPose copy or its parent changed.");
+        var (view, problem) = followParent != null
+            ? session.Spawns.Clone(source.ObjectIndex, copyPosition: true, copyLook: false, followParent: followParent)
+            : session.Spawns.AddWorld(source.ObjectIndex, source.Address, follow: true);
         if (view == null)
             return (null, problem);
         // A source still hidden here has its weapon slots hidden by us: the clone gets the character's own slots, whatever the copy took.
@@ -155,6 +160,7 @@ internal sealed unsafe class StandInGame(PoseSession session, IObjectTable objec
     public void Release(StandInActor actor)
     {
         freezeTries.Remove(actor);
+        covered.Remove(actor);
         adopted.Remove(actor);
     }
 
@@ -168,11 +174,19 @@ internal sealed unsafe class StandInGame(PoseSession session, IObjectTable objec
         {
             if (session.Spawns.Owns(actor.ObjectIndex) || Tracked(actor.ObjectIndex) is not { } copy)
                 continue;
-            var parent = session.Collections.ParentOf(actor.ObjectIndex);
-            if (parent is > 0 and < GPoseIndices.First - 1 && objects[parent] is IPlayerCharacter pc && Is(parent, pc.Address, name, world))
-                copies.Add((copy, parent));
+            if (CopyParent(copy, name, world) is { } parent)
+                copies.Add((copy, parent.ObjectIndex));
         }
         return copies;
+    }
+
+    public StandInActor? CopyParent(StandInActor copy, string name, uint world)
+    {
+        if (!session.Collections.Available)
+            return null;
+        var index = session.Collections.ParentOf(copy.ObjectIndex);
+        return index is > 0 and < GPoseIndices.First - 1 && objects[index] is IPlayerCharacter pc && Is(index, pc.Address, name, world)
+            ? new StandInActor(index, pc.Address) : null;
     }
 
     public void Adopt(StandInActor copy)
@@ -196,6 +210,7 @@ internal sealed unsafe class StandInGame(PoseSession session, IObjectTable objec
     // Each part on its own, so one that throws doesn't keep the others from running; never throws.
     public void Restore(StandInActor copy)
     {
+        Show(copy);
         if (!StillThere(copy) || !adopted.Remove(copy, out var was))
         {
             adopted.Remove(copy);
@@ -240,6 +255,14 @@ internal sealed unsafe class StandInGame(PoseSession session, IObjectTable objec
 
     public bool Hide(StandInActor source, string name, uint world)
     {
+        if (adopted.ContainsKey(source))
+        {
+            if (!StillThere(source))
+                return false;
+            if (!session.Actions.Hidden(source.ObjectIndex) && session.Actions.SetVisible(source.ObjectIndex, false) == null)
+                covered.Add(source);
+            return true;
+        }
         if (!Is(source.ObjectIndex, source.Address, name, world))
         {
             // Unloaded or another character at the index: what was hidden went with it.
@@ -261,6 +284,8 @@ internal sealed unsafe class StandInGame(PoseSession session, IObjectTable objec
 
     public void Show(StandInActor source)
     {
+        if (covered.Remove(source) && StillThere(source) && session.Actions.Hidden(source.ObjectIndex))
+            session.Actions.SetVisible(source.ObjectIndex, true);
         if (!hidden.Remove(source, out var was))
             return;
         try

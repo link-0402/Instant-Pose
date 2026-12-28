@@ -110,6 +110,9 @@ internal sealed class ActorRoster : IDisposable
     /// </summary>
     public Func<int, (string Name, uint World)?>? StandIn { get; set; }
 
+    /// <summary>A GPose copy whose member is already listed on their appearance clone.</summary>
+    public Func<int, bool>? CoveredCopy { get; set; }
+
     /// <summary>
     /// The name of the GPose Together member whose spawn the actor at an index is (<c>RemoteActors.CreatorAt</c>), while Together runs; null
     /// otherwise. Such a row is <see cref="ActorKind.Together"/>: never deleted nor renamed here, its look refused too.
@@ -137,6 +140,8 @@ internal sealed class ActorRoster : IDisposable
             var id = new ActorId(actor.ObjectIndex, actor.Address);
             var spawn = views.FirstOrDefault(view => view.Actor.ObjectIndex == actor.ObjectIndex);
             var member = standIn?.Invoke(actor.ObjectIndex)?.Name;
+            if (member != null && CoveredCopy?.Invoke(actor.ObjectIndex) == true)
+                continue;
             // Another member's spawn: its maker, shown as a player's name is (hidden, they are "another member").
             var creator = member == null && remoteSpawn?.Invoke(actor.ObjectIndex) is { } maker ? hide ? "Another member" : maker : null;
             var kind = ActorRules.Kind(actor.ObjectIndex, spawn != null, yourCopy, member != null || creator != null);

@@ -328,7 +328,7 @@ internal sealed partial class ActorSpawns(ISpawnGame game, ISpawnCollections col
     /// the source's collection; the next frames draw it and, with <paramref name="copyLook"/>, give it the source's Glamourer state and
     /// Customize+ profile. The spawn, or null with why not.
     /// </summary>
-    public (SpawnView? Spawned, string? Problem) Clone(int sourceIndex, bool copyPosition, bool copyLook = true)
+    public (SpawnView? Spawned, string? Problem) Clone(int sourceIndex, bool copyPosition, bool copyLook = true, int? followParent = null)
     {
         if (!game.InGPose)
             return (null, NotInGPose);
@@ -336,12 +336,20 @@ internal sealed partial class ActorSpawns(ISpawnGame game, ISpawnCollections col
             return (null, GuardOff(guard));
         if (game.Source(sourceIndex) == null)
             return (null, "That actor isn't loaded in GPose.");
+        if (followParent != null && (!collections.Available || switches?.Allowed(LinkPlugin.Penumbra) == false))
+            return (null, "Penumbra is unavailable or disabled.");
         if (FreeName() is not { } name)
             return (null, NoFreeName);
         var (made, problem) = game.Spawn(sourceIndex, name, copyPosition);
         if (made is not { } actor)
             return (null, problem ?? "Couldn't spawn the actor.");
-        return (Start(new Spawn(actor, name, sourceIndex, steps), copyLook), null);
+        // A venue copy has the body, but its overworld parent owns the synced collection. Link before the first draw.
+        var spawn = new Spawn(actor, name, followParent ?? sourceIndex, steps);
+        var view = Start(spawn, copyLook, followParent != null);
+        if (followParent == null || spawn.ParentBefore != null)
+            return (view, null);
+        Undo(spawn);
+        return (null, "Couldn't link the clone to the player's collection.");
     }
 
     /// <summary>
@@ -389,6 +397,9 @@ internal sealed partial class ActorSpawns(ISpawnGame game, ISpawnCollections col
             {
                 Note(spawn, $"Couldn't link it to its source: {e.Message}");
             }
+            // The caller discards a venue clone on failure. Don't assign a collection or touch any plugin state.
+            if (spawn.World == null && spawn.ParentBefore == null)
+                return View(spawn);
         }
         try
         {

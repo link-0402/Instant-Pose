@@ -23,8 +23,8 @@ internal interface IStandInGame
     /// <summary>A player character at the overworld indices 1 to 199 named <paramref name="name"/> of home world <paramref name="world"/> that a spawn can copy now (drawn), or null.</summary>
     StandInActor? FindSource(string name, uint world);
 
-    /// <summary>Clones the source into GPose (<c>ActorSpawns.AddWorld</c>): the spawn, or null with why not.</summary>
-    (StandInActor? Spawned, string? Problem) Clone(StandInActor source);
+    /// <summary>Clones the overworld player, or their adopted GPose copy when given its overworld parent to follow.</summary>
+    (StandInActor? Spawned, string? Problem) Clone(StandInActor source, int? followParent = null);
 
     /// <summary>Whether our spawn is still there: that spawn (its <see cref="StandInActor.Instance"/>), not a new one in its slot.</summary>
     bool Alive(StandInActor spawn);
@@ -58,7 +58,7 @@ internal interface IStandInGame
     void Release(StandInActor actor);
 
     /// <summary>
-    /// Hides the overworld source locally while it is still the character <paramref name="name"/> of <paramref name="world"/>; called every tick, as
+    /// Hides the overworld source or the adopted copy locally while it is still the character <paramref name="name"/> of <paramref name="world"/>; called every tick, as
     /// the game may show it again. False when the index no longer holds that character (it unloaded or another took the index): nothing is hidden
     /// and nothing is left to show.
     /// </summary>
@@ -89,6 +89,9 @@ internal interface IStandInGame
     /// None without Penumbra, and never by the copy's name alone.
     /// </summary>
     IEnumerable<(StandInActor Copy, int Source)> Copies(string name, uint world);
+
+    /// <summary>The overworld player still linked to this copy, even while undrawn.</summary>
+    StandInActor? CopyParent(StandInActor copy, string name, uint world);
 
     /// <summary>
     /// A copy starts standing in: what it has now (its model transform, whether its motion is frozen) is kept to be put back (<see cref="Restore"/>);
@@ -190,7 +193,7 @@ internal sealed record StandInStatus(int Member, string Name, uint World, StandI
 /// none gets an <c>AddWorld</c> clone of their overworld character (found by name and home world among indices 1 to 199, drawn), tried again a
 /// second after a try that found nothing, was refused or landed outside the tracked actors (deleted at once); one that goes by itself (GPose's
 /// end, a scene's Replace) is made again the same way; one whose member left, isn't wanted or is mapped by hand is deleted. While a clone stands, its source is hidden here (looked for again each
-/// second once it unloaded, and hidden again when back; the clone's Penumbra link to it cut meanwhile and made again to where it is found) and shown again as soon as the clone goes, whatever made it go. A clone whose source changes look here (Penumbra redrew the source, or its look read each second changed where the clone's didn't) is deleted and made again <see cref="RefreshMilliseconds"/> after the last such change, once the source is settled, in one tick, so the source is never drawn meanwhile (not while its member is held); an adopted copy never is (its look is the game's or another plugin's). A member's own look as they send it (<see cref="Look"/>) goes on their resolved clone where it differs, what goes in place only (<see cref="StandInLooks"/>, <see cref="IStandInGame.Dress"/>), again on each new clone and after one loses it, less and less often once <see cref="DressTries"/> puts in a row didn't hold; never on an adopted copy (it carries its player's own name, so Glamourer would take the writes as theirs); a look withdrawn makes the clone it was put on again. Each clone counts as a stand-in from the moment it is made (<see cref="IsStandIn"/>, so it is never
+/// second once it unloaded, and hidden again when back; the clone's Penumbra link to it cut meanwhile and made again to where it is found) and shown again as soon as the clone goes, whatever made it go. A clone whose source changes look here (Penumbra redrew the source, or its look read each second changed where the clone's didn't) is deleted and made again <see cref="RefreshMilliseconds"/> after the last such change, once the source is settled, in one tick, so the source is never drawn meanwhile (not while its member is held); an adopted copy never is (its look is the game's or another plugin's). A member's own look as they send it (<see cref="Look"/>) goes on their resolved clone where it differs, what goes in place only (<see cref="StandInLooks"/>, <see cref="IStandInGame.Dress"/>), again on each new clone and after one loses it, less and less often once <see cref="DressTries"/> puts in a row didn't hold; never on an adopted copy (it carries its player's own name, so Glamourer would take the writes as theirs); a look withdrawn restores the original copy or remakes an overworld clone. Each clone counts as a stand-in from the moment it is made (<see cref="IsStandIn"/>, so it is never
 /// sent as yours) and resolves (<see cref="Resolve"/>) only once Ready and Settled and its motion frozen (or the freeze given up on), as a pose
 /// applied before the freeze takes is dragged by the animation until the freeze locks it in, and its body final for a tick after that
 /// (<see cref="StandInFreeze.BodyWait"/>, an adopted copy's too), as one applied as the animation attaches lands off; once resolved, a thaw (a status add) never un-resolves
@@ -253,7 +256,7 @@ internal sealed class StandIns(IStandInGame game, Func<long>? clockMilliseconds 
         public bool NotFrozen;
         public bool RodeAnimation;
         public StandInActor? Source;
-        // The actor mapped by hand, which stands in instead; or, Adopted, the member's GPose copy, mapped automatically (resolved once Frozen).
+        // A hand mapping or the adopted GPose copy. With a differing look, Spawn stands in and Mapped stays reserved for restoration.
         public StandInActor? Mapped;
         public bool Adopted;
         // The clock's time from which the next try may come; why the last was refused, or whether it found no source.
@@ -316,7 +319,7 @@ internal sealed class StandIns(IStandInGame game, Func<long>? clockMilliseconds 
     {
         foreach (var entry in entries.Values)
             if (!entry.Conflict && entry.Name == name && entry.World == world)
-                return entry.Adopted ? entry.Ready ? entry.Mapped?.ObjectIndex : null
+                return entry.Adopted ? entry.Ready ? (entry.Spawn ?? entry.Mapped)?.ObjectIndex : null
                     : entry.Mapped?.ObjectIndex ?? (entry.Ready ? entry.Spawn?.ObjectIndex : null);
         return null;
     }
@@ -326,6 +329,9 @@ internal sealed class StandIns(IStandInGame game, Func<long>? clockMilliseconds 
     /// hand): never yours to send.
     /// </summary>
     public bool IsStandIn(int objectIndex) => MemberOf(objectIndex) != null;
+
+    public bool CoveredCopy(int objectIndex) => entries.Values.Any(entry => entry.Adopted && entry.Mapped is { } copy &&
+        copy.ObjectIndex == objectIndex && entry.Spawn is { } spawn && game.Alive(spawn) && game.StillThere(copy));
 
     /// <summary>
     /// The member's character (name and home world) the actor at the index stands in for, as <see cref="IsStandIn"/> tells a stand-in: the actor
@@ -356,7 +362,7 @@ internal sealed class StandIns(IStandInGame game, Func<long>? clockMilliseconds 
             log?.Invoke($"GPose Together: member {MemberId(name, world)} withdrew their look.");
             foreach (var entry in entries.Values.Where(entry => entry.Name == name && entry.World == world))
             {
-                if (entry.Spawn is { } spawn && entry.DressedOn == spawn && entry.Dresses > 0)
+                if (!entry.Adopted && entry.Spawn is { } spawn && entry.DressedOn == spawn && entry.Dresses > 0)
                 {
                     entry.RefreshAt = clock();
                     entry.RefreshFirm = true;
@@ -510,6 +516,8 @@ internal sealed class StandIns(IStandInGame game, Func<long>? clockMilliseconds 
             entry.CopyDue = 0;
             game.Release(spawn);
             ShowSource(entry);
+            if (entry.Adopted)
+                ResetBody(entry);
         }
         entry.Ready = false;
         entry.NotFrozen = false;
@@ -525,23 +533,17 @@ internal sealed class StandIns(IStandInGame game, Func<long>? clockMilliseconds 
         // The adopted copy no longer wanted while still there (a conflict, GPose ending): put back as it was.
         if (!wanted && entry.Adopted)
             Unmap(entry);
+        if (entry.Adopted && entry.Mapped is { } copy)
+        {
+            StepCopy(entry, copy, died);
+            return;
+        }
         if (!wanted || entry.Mapped != null)
         {
             Remove(entry);
-            if (wanted && entry.Mapped is { } hand)
-            {
-                // An adopted copy resolves once its freeze settles too, as a clone does (one made at GPose entry takes no toggle until its
-                // body loads).
-                // An actor mapped by hand (dev and Bridge only) resolves at once, frozen or not, and is never re-applied on a late freeze.
-                if (entry.Adopted)
-                {
-                    Settle(entry, hand);
-                    if (entry.Ready)
-                        LeaveOn(entry, hand);
-                }
-                else if (Animating?.Invoke(hand.ObjectIndex) != true)
-                    game.KeepFrozen(hand);
-            }
+            // A hand mapping resolves at once, frozen or not.
+            if (wanted && entry.Mapped is { } hand && Animating?.Invoke(hand.ObjectIndex) != true)
+                game.KeepFrozen(hand);
             return;
         }
         if (entry.Spawn is { } live)
@@ -645,9 +647,7 @@ internal sealed class StandIns(IStandInGame game, Func<long>? clockMilliseconds 
             return;
         }
         entry.Spawn = clone;
-        entry.Frozen = false;
-        entry.Body = default;
-        entry.RodeAnimation = false;
+        ResetBody(entry);
         if (Stray(entry, clone))
             return;
         entry.Problem = null;
@@ -756,16 +756,74 @@ internal sealed class StandIns(IStandInGame game, Func<long>? clockMilliseconds 
             : $"GPose Together: member {entry.Member}'s look put on their stand-in at {actor.ObjectIndex} ({ActorLook.Describe(put & ~refused)}).");
     }
 
-    // An adopted copy carries its player's own name and home world, so Glamourer takes it for them whatever its Penumbra link: the member's
-    // look is never put on it (a probe owed), said once per look. It goes on again once they are back on a clone.
-    private void LeaveOn(Entry entry, StandInActor copy)
+    private static void ResetBody(Entry entry)
     {
-        if (!looks.TryGetValue((entry.Name, entry.World), out var held) || ReferenceEquals(entry.Dressing, held.Look) && entry.DressedOn == copy)
+        entry.Ready = entry.Frozen = entry.RodeAnimation = entry.NotFrozen = false;
+        entry.Body = default;
+    }
+
+    // Unlinking the game's copy would still leave it with the player's name. Only our separately named clone may take
+    // the writes. Keep the adoption (and its original freeze and transform) until the member actually goes.
+    private void StepCopy(Entry entry, StandInActor copy, bool died)
+    {
+        var now = clock();
+        if (!looks.TryGetValue((entry.Name, entry.World), out var held))
+        {
+            if (entry.Spawn != null)
+                Remove(entry);
+            entry.CopyDue = 0;
+        }
+        else if (!died && (entry.Frozen || entry.Spawn != null) && !game.Busy && !holding && entry.LeftAt == null && now >= entry.CopyDue)
+        {
+            entry.CopyDue = now + RetryMilliseconds;
+            var drawn = game.ReadLook(copy);
+            var needed = drawn is { Human: true, DrawObject: not 0, RenderFlags: 0 }
+                ? StandInLooks.Plan(held.Look, drawn).Put != LookFields.None : (bool?)null;
+            var parent = needed == true || entry.Spawn != null ? game.CopyParent(copy, entry.Name, entry.World) : null;
+            if (entry.Spawn is { } live)
+            {
+                // A new collection can change files without changing a single gear id. Recreate once redraws settle.
+                if (parent is { } player && game.TakeRedrawn(player))
+                    entry.RefreshAt = now + RefreshMilliseconds;
+                if (parent == null || needed == false || !game.Follow(live, parent.Value) ||
+                    needed == true && entry.RefreshAt is { } due && now >= due)
+                    Remove(entry);
+            }
+            if (entry.Spawn == null && parent is { } source && needed == true)
+            {
+                var (made, problem) = game.Clone(copy, source.ObjectIndex);
+                if (made is { } clone)
+                {
+                    entry.Spawn = clone;
+                    ResetBody(entry);
+                    if (!Stray(entry, clone))
+                    {
+                        entry.Problem = null;
+                        entry.RefreshAt = null;
+                        game.TakeRedrawn(source);
+                        GivingBack?.Invoke(copy.ObjectIndex);
+                        log?.Invoke($"GPose Together: member {entry.Member}'s look uses a clone at {clone.ObjectIndex} of their GPose copy at {copy.ObjectIndex}.");
+                    }
+                }
+                else if (problem != entry.Problem)
+                {
+                    entry.Problem = problem;
+                    log?.Invoke($"GPose Together: keeping member {entry.Member}'s GPose copy for now: {problem}");
+                }
+            }
+        }
+        if (entry.Spawn is not { } actor)
+        {
+            Settle(entry, copy);
             return;
-        entry.Dressing = held.Look;
-        entry.DressedOn = copy;
-        entry.Dresses = 0;
-        log?.Invoke($"GPose Together: member {entry.Member}'s look left off their GPose copy at {copy.ObjectIndex}: it shows the game's own copy of them.");
+        }
+        if (!game.Ready(actor))
+            return;
+        entry.Source = copy;
+        game.Hide(copy, entry.Name, entry.World);
+        Settle(entry, actor);
+        if (entry.Ready)
+            Dress(entry, actor);
     }
 
     // The clone or adopted copy's freeze kept on, read after this tick's toggle: resolved once it settled and its body read final at a tick
@@ -832,9 +890,8 @@ internal sealed class StandIns(IStandInGame game, Func<long>? clockMilliseconds 
         Remove(entry);
         entry.Mapped = pick.Copy;
         entry.Adopted = true;
-        entry.Frozen = false;
-        entry.Body = default;
-        entry.RodeAnimation = false;
+        entry.CopyDue = 0;
+        ResetBody(entry);
         entry.Problem = null;
         entry.Missing = false;
         game.Adopt(pick.Copy);
@@ -901,6 +958,7 @@ internal sealed class StandIns(IStandInGame game, Func<long>? clockMilliseconds 
                 game.Delete(spawn);
                 entry.Spawn = null;
                 game.Release(spawn);
+                ResetBody(entry);
             }
         }
         finally
@@ -928,18 +986,14 @@ internal sealed class StandIns(IStandInGame game, Func<long>? clockMilliseconds 
         if (entry.Mapped is not { } mapped)
             return;
         var adopted = entry.Adopted;
+        if (adopted && entry.Spawn != null)
+            Remove(entry);
         entry.Mapped = null;
         entry.Adopted = false;
         entry.Due = 0;
         entry.CopyDue = 0;
         if (adopted)
-        {
-            entry.Ready = false;
-            entry.Frozen = false;
-            entry.Body = default;
-            entry.NotFrozen = false;
-            entry.RodeAnimation = false;
-        }
+            ResetBody(entry);
         try
         {
             if (adopted ? game.StillThere(mapped) : game.Tracked(mapped.ObjectIndex) == mapped)
@@ -973,15 +1027,15 @@ internal sealed class StandIns(IStandInGame game, Func<long>? clockMilliseconds 
     private StandInStatus Status(Entry entry)
     {
         var state = entry.Conflict ? StandInState.Conflict
-            : entry.Mapped != null ? entry.Adopted ? StandInState.Adopted : StandInState.Mapped
+            : entry.Mapped != null && entry.Spawn == null ? entry.Adopted ? StandInState.Adopted : StandInState.Mapped
             : !gposing ? StandInState.WaitingForGPose
             : entry.Spawn != null ? entry.Ready ? StandInState.Ready : StandInState.Cloning
             : entry.Problem != null ? StandInState.Failed
             : StandInState.NotInView;
-        return new StandInStatus(entry.Member, entry.Name, entry.World, state, entry.Mapped?.ObjectIndex ?? entry.Spawn?.ObjectIndex, entry.Problem)
+        return new StandInStatus(entry.Member, entry.Name, entry.World, state, entry.Spawn?.ObjectIndex ?? entry.Mapped?.ObjectIndex, entry.Problem)
         {
             Error = entry.Error,
-            Settled = entry.Adopted && entry.Ready,
+            Settled = state == StandInState.Adopted && entry.Ready,
             NotFrozen = entry.NotFrozen,
             Held = entry.LeftAt != null,
         };

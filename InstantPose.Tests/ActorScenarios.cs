@@ -79,6 +79,7 @@ internal static partial class ActorScenarios
         Scenarios.Run(WorldLook);
         Scenarios.Run(WorldRefused);
         Scenarios.Run(StandInFollows);
+        Scenarios.Run(StandInFromCopy);
         Scenarios.Run(StandInFollowRefused);
         Scenarios.Run(StandInRelinked);
         Scenarios.Run(StandInLookRefused);
@@ -1725,6 +1726,24 @@ internal static partial class ActorScenarios
         var made = MakeWorld();
         made.Collections.Assigned[Stranger.ObjectIndex] = new CollectionInfo(false, Synced, "Synced");
         return made;
+    }
+
+    static void StandInFromCopy()
+    {
+        var (spawns, _, collections, _) = MakeSynced();
+        var (clone, problem) = spawns.Clone(240, true, copyLook: false, followParent: Stranger.ObjectIndex);
+        Settle(spawns);
+        Assertions.Check(problem == null && clone is { Parented: true, Collection: "Synced" } && order.Any(call => call.StartsWith("spawn 240 ")) &&
+                         order.IndexOf("parent 202 14") is >= 0 and var linked && linked < order.IndexOf("draw 202") &&
+                         !order.Any(call => call.StartsWith("assign") || call.StartsWith("glamourer") || call.StartsWith("profile")),
+            "venue: clone the tracked copy, linking directly to the synced overworld player before drawing" + Detail(order));
+        spawns.Delete(202);
+        collections.RefuseParent = new AssignOutcome(AssignStatus.Failed, 6);
+        order.Clear();
+        var refused = spawns.Clone(240, true, copyLook: false, followParent: Stranger.ObjectIndex);
+        Assertions.Check(refused.Spawned == null && refused.Problem != null && spawns.Count == 0 && order.Contains("delete 202") &&
+                         !order.Any(call => call.StartsWith("assign") || call.StartsWith("glamourer") || call.StartsWith("profile")),
+            "venue: a refused link leaves no clone or assignment" + Detail(order));
     }
 
     static void StandInFollows()

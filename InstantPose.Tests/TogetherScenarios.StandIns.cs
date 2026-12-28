@@ -505,7 +505,7 @@ internal static partial class TogetherScenarios
             return Sources.TryGetValue((name, world), out var source) && !Hidden.Contains(source) && !Undrawn.Contains(source) ? source : null;
         }
 
-        public (StandInActor? Spawned, string? Problem) Clone(StandInActor source)
+        public (StandInActor? Spawned, string? Problem) Clone(StandInActor source, int? followParent = null)
         {
             if (CloneProblem != null)
                 return (null, CloneProblem);
@@ -513,7 +513,7 @@ internal static partial class TogetherScenarios
             // Its own record, as ActorSpawns.Instance gives the game side's: a new spawn in the slot is another.
             var spawn = new StandInActor(NextIndex, nextAddress += 0x100, new object());
             Live.Add(spawn);
-            Parents[spawn.ObjectIndex] = source.ObjectIndex;
+            Parents[spawn.ObjectIndex] = followParent ?? source.ObjectIndex;
             return (spawn, null);
         }
 
@@ -544,6 +544,9 @@ internal static partial class TogetherScenarios
 
         /// <summary>Adopted copies whose slot the game handed to another actor at the same index and address (the tracker's entry a new one).</summary>
         public readonly HashSet<StandInActor> Replaced = [];
+
+        public StandInActor? CopyParent(StandInActor copy, string name, uint world) =>
+            Sources.TryGetValue((name, world), out var source) && Parents.GetValueOrDefault(copy.ObjectIndex) == source.ObjectIndex ? source : null;
 
         public bool StillThere(StandInActor copy) => Tracked(copy.ObjectIndex) == copy && !Replaced.Contains(copy);
 

@@ -572,6 +572,7 @@ public sealed class Plugin : IAsyncDalamudPlugin
         if (roster != null)
         {
             roster.StandIn = standIns.MemberOf;
+            roster.CoveredCopy = standIns.CoveredCopy;
             // Its maker as its record names them: still them after they left, or came back under another member id.
             roster.RemoteSpawn = index => remote.MakerAt(index) is { } made ? made.Name
                 : remote.CreatorAt(index) is { } maker ? together?.Members.FirstOrDefault(member => member.Id == maker)?.Hello?.Name ?? $"Member {maker}"
