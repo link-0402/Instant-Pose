@@ -4,6 +4,11 @@ using System.Text.Json.Nodes;
 
 namespace InstantPose.Posing;
 
+internal enum FaceAdjustment
+{
+    Blend, Eyelids, EyeRoll, Brows, Cheeks, Jaw, UpperLip, LowerLip, Tongue, TongueUp, TongueSide,
+}
+
 /// <summary>
 /// What a worn expression did to one bone: its change as put on (at the strength it was worn with), and the bone's offset without it
 /// (<paramref name="Under"/>) and with it (<paramref name="Put"/>). As long as the bone's edit still is <paramref name="Put"/>, taking the
@@ -38,11 +43,70 @@ internal sealed record WornFace(NamedFace? Eyes, NamedFace? Mouth, bool Combine,
     /// <summary>Whether no expression is chosen.</summary>
     public bool IsNone => Eyes == null && (!Combine || Mouth == null);
 
-    /// <summary>Every bone's change at 100 %, by the expression's names: the whole face's, or each half from its own.</summary>
+    // Sparse so old scenes and untouched expressions keep their shape. Tilt is in degrees, other values are fractions.
+    public ImmutableSortedDictionary<FaceAdjustment, float> Adjustments { get; init; } = ImmutableSortedDictionary<FaceAdjustment, float>.Empty;
+
+    public static bool Tilt(FaceAdjustment part) => part is FaceAdjustment.TongueUp or FaceAdjustment.TongueSide;
+    public float Value(FaceAdjustment part) => Adjustments.GetValueOrDefault(part, Default(part));
+    private static float Default(FaceAdjustment part) => part == FaceAdjustment.Blend || Tilt(part) ? 0 : 1;
+
+    public WornFace Adjust(FaceAdjustment part, float value) =>
+        this with { Adjustments = value == Default(part) ? Adjustments.Remove(part) : Adjustments.SetItem(part, value) };
+
+    // When replacing one half in Combine, keep the other half's sliders, including its blend if it has an accent.
+    public ImmutableSortedDictionary<FaceAdjustment, float> KeepHalf(bool mouth)
+    {
+        if ((mouth ? Mouth : Eyes)?.Accent == null)
+            return Adjustments.Clear();
+        return Adjustments.RemoveRange(Adjustments.Keys.Where(part => part != FaceAdjustment.Blend && Upper(part) == mouth));
+    }
+
+    private static bool Upper(FaceAdjustment part) => part is FaceAdjustment.Eyelids or FaceAdjustment.EyeRoll or FaceAdjustment.Brows;
+
+    private static FaceAdjustment Region(string name) =>
+        name is "j_f_eye_l" or "j_f_eye_r" ? FaceAdjustment.EyeRoll :
+        name.Contains("mab") || name.StartsWith("j_f_eye", StringComparison.Ordinal) ? FaceAdjustment.Eyelids :
+        name.Contains("mayu") || name.Contains("miken") ? FaceAdjustment.Brows :
+        name is "j_ago" or "j_f_ago" or "j_f_dago" ? FaceAdjustment.Jaw :
+        name.Contains("ulip") || name.Contains("uslip") || name.Contains("umlip") ? FaceAdjustment.UpperLip :
+        name.Contains("lip") ? FaceAdjustment.LowerLip :
+        name.StartsWith("j_f_bero", StringComparison.Ordinal) ? FaceAdjustment.Tongue : FaceAdjustment.Cheeks;
+
+    /// <summary>Each region's share of the chosen still, before overall strength. Keep the original division for older presets.</summary>
     public IEnumerable<KeyValuePair<string, MotionTransform>> Changes =>
-        (Eyes?.Bones.Where(bone => !Combine || !NamedFaces.OfMouth(bone.Key)) ?? [])
-        .Concat(Combine && Mouth != null ? Mouth.Bones.Where(bone => NamedFaces.OfMouth(bone.Key)) : [])
-        .Where(bone => !NamedFaces.Kept(bone.Key));
+        Half(Eyes, false).Concat(Combine ? Half(Mouth, true) : []);
+
+    private IEnumerable<KeyValuePair<string, MotionTransform>> Half(NamedFace? face, bool mouth)
+    {
+        if (face == null)
+            yield break;
+        var blend = Value(FaceAdjustment.Blend);
+        foreach (var (name, start) in face.Bones)
+        {
+            var part = Region(name);
+            if (NamedFaces.Kept(name) && part != FaceAdjustment.EyeRoll)
+                continue;
+            if (Combine && mouth != (Eyes?.Accent != null || Mouth?.Accent != null ? !Upper(part) : NamedFaces.OfMouth(name)))
+                continue;
+            if (face.Accent == null)
+            {
+                yield return new(name, start);
+                continue;
+            }
+            var change = blend == 0 ? start : face.At(name, blend);
+            if (part == FaceAdjustment.Tongue)
+            {
+                // Slappy's FaceWork.Tongue distributes the tilt from the root to the tip.
+                var share = name switch { "j_f_bero_01" => .6f, "j_f_bero_02" => .3f, "j_f_bero_03" => .1f, _ => 0 };
+                var radians = share * MathF.PI / 180;
+                var up = Value(FaceAdjustment.TongueUp);
+                var side = Value(FaceAdjustment.TongueSide);
+                if (up != 0 || side != 0)
+                    change = change with { Rotation = Quaternion.Normalize(change.Rotation * Quaternion.CreateFromYawPitchRoll(side * radians, 0, up * radians)) };
+            }
+            yield return new(name, WornFaces.At(change, Value(part)));
+        }
+    }
 
     /// <summary>
     /// What is still worn once the bones <paramref name="replaced"/> picks had their edits replaced (a reset, an import); null when the last bone
@@ -60,11 +124,12 @@ internal sealed record WornFace(NamedFace? Eyes, NamedFace? Mouth, bool Combine,
 
     public static bool Same(WornFace? a, WornFace? b) =>
         ReferenceEquals(a, b) || a != null && b != null && a.Combine == b.Combine && a.Strength == b.Strength && NamedFace.Same(a.Eyes, b.Eyes) &&
-        NamedFace.Same(a.Mouth, b.Mouth) && a.Bones.SequenceEqual(b.Bones);
+        NamedFace.Same(a.Mouth, b.Mouth) && a.Adjustments.SequenceEqual(b.Adjustments) && a.Bones.SequenceEqual(b.Bones);
 
     /// <summary>Why it can't be kept, or null.</summary>
     public static string? Problem(WornFace worn) =>
         !(worn.Strength is >= 0 and <= MaxStrength) ? "Its expression's strength isn't a number from 0 to 1.5."
+        : worn.Adjustments.Any(pair => !(Tilt(pair.Key) ? pair.Value is >= -30 and <= 30 : pair.Value is >= 0 and <= 1)) ? "Invalid expression adjustment."
         : (worn.Eyes is { } eyes ? NamedFaceFiles.Problem(eyes) : null) ?? (worn.Mouth is { } mouth ? NamedFaceFiles.Problem(mouth) : null)
         ?? NamedFaceFiles.Problem(worn.Bones.ToDictionary(bone => bone.Key, bone => bone.Value.Change), Reach);
 
@@ -73,6 +138,8 @@ internal sealed record WornFace(NamedFace? Eyes, NamedFace? Mouth, bool Combine,
     public JsonObject Write()
     {
         var node = new JsonObject { ["Combine"] = Combine, ["Strength"] = Strength };
+        if (Adjustments.Count > 0)
+            node["Adjustments"] = new JsonObject(Adjustments.Select(pair => KeyValuePair.Create(pair.Key.ToString(), (JsonNode?)pair.Value)));
         if (Eyes != null)
             node["Eyes"] = NamedFaceFiles.Write(Eyes);
         if (Mouth != null)
@@ -85,10 +152,19 @@ internal sealed record WornFace(NamedFace? Eyes, NamedFace? Mouth, bool Combine,
     /// <summary>Throws <see cref="InvalidDataException"/> (or the JSON reader's own) for anything <see cref="Problem"/> refuses.</summary>
     public static WornFace Read(JsonObject node)
     {
+        var adjustments = ImmutableSortedDictionary.CreateBuilder<FaceAdjustment, float>();
+        if (node["Adjustments"] is { } data)
+            foreach (var (key, value) in data.AsObject())
+            {
+                if (!Enum.TryParse<FaceAdjustment>(key, out var part) || !Enum.IsDefined(part) || part.ToString() != key)
+                    throw new InvalidDataException("Unknown expression adjustment.");
+                adjustments[part] = value?.GetValue<float>() ?? float.NaN;
+            }
         var worn = new WornFace(node["Eyes"] is { } eyes ? NamedFaceFiles.Read(eyes, "expression") : null,
             node["Mouth"] is { } mouth ? NamedFaceFiles.Read(mouth, "expression") : null, node["Combine"]?.GetValue<bool>() ?? false,
             node["Strength"]?.GetValue<float>() ?? 1)
         {
+            Adjustments = adjustments.ToImmutable(),
             Bones = NamedFaceFiles.ReadBones(node["Bones"], "worn expression", Reach).ToImmutableSortedDictionary(bone => bone.Key, bone => new WornBone(bone.Value), StringComparer.Ordinal),
         };
         return Problem(worn) is { } why ? throw new InvalidDataException(why) : worn;
@@ -202,6 +278,15 @@ internal static class WornFaces
         worn.AddRange(from?.Bones.Where(bone => partial.IndexOf(bone.Key) < 0) ?? []);
         for (var b = 0; b < offsets.Length; b++)
         {
+            // Save only the preset's eye roll. A manual gaze under or over it stays the actor's own.
+            var nameOnRig = partial.Bones[b].Name;
+            if (from != null && from.Bones.TryGetValue(nameOnRig, out var roll) && roll.Change != MotionTransform.Identity &&
+                nameOnRig is "j_f_eye_l" or "j_f_eye_r" or "j_eye_l" or "j_eye_r")
+            {
+                face[nameOnRig.EndsWith("_l", StringComparison.Ordinal) ? "j_f_eye_l" : "j_f_eye_r"] = roll.Change;
+                worn[nameOnRig] = roll;
+                continue;
+            }
             if (offsets[b].IsIdentity)
                 continue;
             var parent = partial.Bones[b].ParentIndex;

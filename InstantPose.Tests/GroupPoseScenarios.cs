@@ -79,11 +79,16 @@ internal static class GroupPoseScenarios
         var weights = new float[ExpressionData.Ids.Length];
         weights[0] = 0.25f;
         weights[^1] = 1;
-        // With a named expression worn under the sliders.
-        var face = NamedFaceCatalog.Load().Faces[0];
+        // An adjusted expression under the sliders. Only bones with an actual change count as worn.
+        var face = NamedFaceCatalog.Load().Find("ahegao-slappy")!;
+        var worn = new WornFace(face, null, false, 1.25f).Adjust(FaceAdjustment.Blend, .5f);
         return ExpressionWeights.Of(MiqoF, 3, weights)! with
         {
-            Worn = new WornFace(face, null, false, 1.25f) { Bones = face.Bones.ToImmutableSortedDictionary(bone => bone.Key, bone => new WornBone(WornFaces.At(bone.Value, 1.25f)), StringComparer.Ordinal) },
+            Worn = worn with
+            {
+                Bones = worn.Changes.Where(bone => bone.Value != MotionTransform.Identity)
+                    .ToImmutableSortedDictionary(bone => bone.Key, bone => new WornBone(WornFaces.At(bone.Value, worn.Strength)), StringComparer.Ordinal),
+            },
         };
     }
 

@@ -26,7 +26,7 @@ internal sealed class FacePicker(Action closeOnEscape)
     // Whether a Rename or Delete popup was open over the list this frame.
     private bool nested;
 
-    /// <summary>The section for an actor that can wear one. True while the strength slider is held.</summary>
+    /// <summary>The section for an actor that can wear one. True while a preset slider is held.</summary>
     public bool Draw(PoseEditor editor)
     {
         var worn = editor.FaceWorn;
@@ -35,24 +35,42 @@ internal sealed class FacePicker(Action closeOnEscape)
         if (combine)
             Picker(editor, "Mouth and cheeks", worn?.Mouth, true);
 
-        Ui.Label("Strength");
-        var held = false;
+        bool held;
         using (Ui.Disabled(worn is not { IsNone: false }))
+            held = Slider(editor, "Strength", worn is { IsNone: false } ? worn.Strength : 1);
+        if (worn is { IsNone: false } && (worn.Eyes?.Accent != null || combine && worn.Mouth?.Accent != null))
         {
-            var strength = (worn is { IsNone: false } ? worn.Strength : 1) * 100;
-            ImGui.SetNextItemWidth(-1);
-            var changed = ImGui.SliderFloat("##face-strength", ref strength, 0, WornFace.MaxStrength * 100, "%.0f%%", ImGuiSliderFlags.AlwaysClamp);
-            var ended = ImGui.IsItemDeactivated();
-            if (ImGui.IsItemActive())
+            var lower = combine ? worn.Mouth : worn.Eyes;
+            bool Part(string label, FaceAdjustment part) => Slider(editor, label, worn.Value(part), part);
+            held |= Part("Accent", FaceAdjustment.Blend);
+            Ui.Tooltip("Blend from the base pose to the second pose. Shared by both halves when combined.");
+            if (ImGui.TreeNode("Expression parts##face-parts"))
             {
-                held = true;
-                if (!editor.FaceDragging)
-                    editor.FaceBegin();
+                if (worn.Eyes?.Accent != null)
+                {
+                    held |= Part("Eyelids", FaceAdjustment.Eyelids);
+                    held |= Part("Brows", FaceAdjustment.Brows);
+                    if (worn.Eyes.Bones.ContainsKey("j_f_eye_l") || worn.Eyes.Bones.ContainsKey("j_f_eye_r"))
+                        held |= Part("Eye roll", FaceAdjustment.EyeRoll);
+                }
+                if (lower?.Accent != null)
+                {
+                    held |= Part("Cheeks", FaceAdjustment.Cheeks);
+                    held |= Part("Jaw", FaceAdjustment.Jaw);
+                    held |= Part("Upper lip", FaceAdjustment.UpperLip);
+                    held |= Part("Lower lip", FaceAdjustment.LowerLip);
+                    if (lower.Bones.ContainsKey("j_f_bero_01"))
+                    {
+                        held |= Part("Tongue out", FaceAdjustment.Tongue);
+                        held |= Part("Tongue up / down", FaceAdjustment.TongueUp);
+                        held |= Part("Tongue left / right", FaceAdjustment.TongueSide);
+                    }
+                }
+                if (Ui.IconTextButton(FontAwesomeIcon.UndoAlt, "Reset parts", "Restore the base pose and its parts. Keep overall strength.",
+                        enabled: editor.CanChange && worn.Adjustments.Count > 0))
+                    editor.FaceResetParts();
+                ImGui.TreePop();
             }
-            if (changed && editor.FaceDragging)
-                editor.FaceMove(strength / 100);
-            if (ended)
-                editor.FaceEnd();
         }
 
         using (Ui.Disabled(!editor.CanChange))
@@ -72,6 +90,25 @@ internal sealed class FacePicker(Action closeOnEscape)
         DrawSave(editor);
         ImGui.Separator();
         return held;
+    }
+
+    private static bool Slider(PoseEditor editor, string label, float value, FaceAdjustment? part = null)
+    {
+        Ui.Label(label);
+        var degrees = part is { } key && WornFace.Tilt(key);
+        var scale = degrees ? 1f : 100f;
+        value *= scale;
+        ImGui.SetNextItemWidth(-1);
+        var changed = ImGui.SliderFloat($"##face-{label}", ref value, degrees ? -30 : 0, degrees ? 30 : part == null ? WornFace.MaxStrength * 100 : 100,
+            degrees ? "%.0f°" : "%.0f%%", ImGuiSliderFlags.AlwaysClamp);
+        var active = ImGui.IsItemActive();
+        if ((active || changed) && !editor.FaceDragging)
+            editor.FaceBegin(label);
+        if (changed && editor.FaceDragging)
+            editor.FaceMove(value / scale, part);
+        if (ImGui.IsItemDeactivated())
+            editor.FaceEnd();
+        return active;
     }
 
     /// <summary>The label, the button naming the expression worn, and its list.</summary>
@@ -125,7 +162,8 @@ internal sealed class FacePicker(Action closeOnEscape)
                 Ui.Hint("No expressions match.");
             Rows(editor, "Yours", yours, worn, mouth, true);
             Rows(editor, "Favourites", favourites, worn, mouth, false);
-            Rows(editor, "All", all, worn, mouth, false);
+            Rows(editor, "Slappy", all.Where(face => face.Accent != null).ToArray(), worn, mouth, false);
+            Rows(editor, "Other expressions", all.Where(face => face.Accent == null).ToArray(), worn, mouth, false);
         }
         ImGui.EndChild();
         // Escape in a popup over the list closes that one alone.

@@ -10,10 +10,23 @@ namespace InstantPose.Posing;
 /// own, a size its own is multiplied by (the bone alone, as every edit scales). Bones go by the Dawntrail face's names (<c>j_f_...</c>), whatever
 /// rig it is worn on (<see cref="NamedFaces.IndexIn"/>). Never changed once made. No game access: the offline tests compile this file.
 /// </summary>
-internal sealed record NamedFace(string Id, string Name, ImmutableSortedDictionary<string, MotionTransform> Bones)
+internal sealed record NamedFace(string Id, string Name, ImmutableSortedDictionary<string, MotionTransform> Bones,
+    ImmutableSortedDictionary<string, MotionTransform>? Accent = null)
 {
     public static bool Same(NamedFace? a, NamedFace? b) =>
-        ReferenceEquals(a, b) || a != null && b != null && a.Id == b.Id && a.Name == b.Name && a.Bones.SequenceEqual(b.Bones);
+        ReferenceEquals(a, b) || a != null && b != null && a.Id == b.Id && a.Name == b.Name && a.Bones.SequenceEqual(b.Bones) &&
+        (a.Accent == b.Accent || a.Accent != null && b.Accent != null && a.Accent.SequenceEqual(b.Accent));
+
+    // Both endpoints have the same keys, with identity where a bone only moves at one end.
+    public MotionTransform At(string bone, float blend)
+    {
+        var start = Bones[bone];
+        if (Accent == null || blend == 0)
+            return start;
+        var end = Accent[bone];
+        return blend == 1 || start == end ? end : new MotionTransform(Vector3.Lerp(start.Position, end.Position, blend),
+            Quaternion.Normalize(Quaternion.Slerp(start.Rotation, end.Rotation, blend)), Vector3.Lerp(start.Scale, end.Scale, blend));
+    }
 }
 
 /// <summary>
@@ -25,7 +38,7 @@ internal static class NamedFaces
 {
     private const string Prefix = "j_f_";
 
-    /// <summary>Whether no expression touches the bone: the head and the face's roots, and where the eyes look with their iris.</summary>
+    /// <summary>Bones excluded from ordinary captures. A preset's explicit eye roll is kept separately from manual gaze.</summary>
     public static bool Kept(string bone) =>
         bone is "j_kao" or ExpressionSliders.DawntrailFace or "j_f_eye_l" or "j_f_eye_r" || bone.StartsWith("n_", StringComparison.Ordinal) ||
         bone.StartsWith("j_f_iris", StringComparison.Ordinal) || bone.StartsWith("j_f_eyeiris", StringComparison.Ordinal) ||
@@ -108,7 +121,13 @@ internal static class NamedFaceFiles
     public static JsonObject Write(IEnumerable<NamedFace> faces) =>
         new() { ["Version"] = Version, ["Faces"] = new JsonArray([.. faces.Select(face => (JsonNode)Write(face))]) };
 
-    public static JsonObject Write(NamedFace face) => new() { ["Id"] = face.Id, ["Name"] = face.Name, ["Bones"] = Write(face.Bones) };
+    public static JsonObject Write(NamedFace face)
+    {
+        var node = new JsonObject { ["Id"] = face.Id, ["Name"] = face.Name, ["Bones"] = Write(face.Bones) };
+        if (face.Accent != null)
+            node["Accent"] = Write(face.Accent);
+        return node;
+    }
 
     public static JsonObject Write(IEnumerable<KeyValuePair<string, MotionTransform>> bones) =>
         new(bones.Select(bone => KeyValuePair.Create(bone.Key, (JsonNode?)Array(bone.Value))));
@@ -118,7 +137,8 @@ internal static class NamedFaceFiles
     {
         if (node is not JsonObject given)
             throw new InvalidDataException($"its {what} isn't an object");
-        var face = new NamedFace(given["Id"]?.GetValue<string>() ?? string.Empty, given["Name"]?.GetValue<string>() ?? string.Empty, ReadBones(given["Bones"], what));
+        var face = new NamedFace(given["Id"]?.GetValue<string>() ?? string.Empty, given["Name"]?.GetValue<string>() ?? string.Empty,
+            ReadBones(given["Bones"], what), given["Accent"] is { } accent ? ReadBones(accent, "accent") : null);
         return Problem(face) is { } why ? throw new InvalidDataException(why) : face;
     }
 
@@ -143,7 +163,8 @@ internal static class NamedFaceFiles
     /// <summary>Why the face can't be kept, or null.</summary>
     public static string? Problem(NamedFace face) =>
         face.Id.Length is 0 or > MaxId ? "An expression has no usable ID."
-        : NameProblem(face.Name) ?? Problem(face.Bones);
+        : NameProblem(face.Name) ?? Problem(face.Bones) ?? (face.Accent == null ? null
+            : !face.Bones.Keys.SequenceEqual(face.Accent.Keys) ? "The expression and its accent have different bones." : Problem(face.Accent));
 
     /// <summary>Why <paramref name="name"/>, trimmed, can't name an expression, or null.</summary>
     public static string? NameProblem(string? name) => (name ?? string.Empty).Trim().Length switch
@@ -175,7 +196,7 @@ internal static class NamedFaceFiles
 
 /// <summary>
 /// The built-in named expressions: <c>Resources/Data/NamedFaces.json</c>, embedded and read once (Slappy &amp; Grabby's captured faces and the
-/// stills mixed from them, GPL-3.0, commit 7d3eb72, written by <c>scripts/make_named_faces.py</c>). No game access: the offline tests compile this file.
+/// stills mixed from them, GPL-3.0, commits 7d3eb72 and ad3be748, written by <c>scripts/make_named_faces.py</c>). No game access: the offline tests compile this file.
 /// </summary>
 internal sealed class NamedFaceCatalog(IReadOnlyList<NamedFace> faces, string? problem = null)
 {

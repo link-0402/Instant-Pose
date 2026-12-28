@@ -18,6 +18,8 @@ internal static class NamedFaceScenarios
     public static void Run()
     {
         Scenarios.Run(ListReads);
+        Scenarios.Run(StyleParts);
+        Scenarios.Run(StyleEdits);
         Scenarios.Run(CorruptListRefused);
         Scenarios.Run(CaptureBothWays);
         Scenarios.Run(OnAndOffExactly);
@@ -225,19 +227,86 @@ internal static class NamedFaceScenarios
 
     static void ListReads()
     {
-        Assertions.Check(Catalog.Problem == null && Catalog.Faces.Count == 57, $"57 expressions read whole ({Catalog.Faces.Count}, {Catalog.Problem})");
+        Assertions.Check(Catalog.Problem == null && Catalog.Faces.Count == 65 && Catalog.Faces.Count(face => face.Accent == null) == 57,
+            $"57 single expressions and eight paired styles read whole ({Catalog.Faces.Count}, {Catalog.Problem})");
         Assertions.Check(Catalog.Faces.Select(face => face.Name).SequenceEqual(Catalog.Faces.Select(face => face.Name).Order(StringComparer.Ordinal)) &&
-                         Catalog.Faces.Select(face => face.Name).Distinct(StringComparer.OrdinalIgnoreCase).Count() == 57, "by name, each once");
-        Assertions.Check(Catalog.Faces.All(face => face.Bones.Count > 10 && !face.Bones.Keys.Any(NamedFaces.Kept)), "none touches the head, the eyes' direction or the iris");
+                         Catalog.Faces.Select(face => face.Name).Distinct(StringComparer.OrdinalIgnoreCase).Count() == 65, "by name, each once");
+        Assertions.Check(Catalog.Faces.All(face => face.Bones.Count > 10 && face.Bones.Keys.Where(NamedFaces.Kept).SequenceEqual(
+            face.Id is "ahegao-slappy" or "eyes-rolling-back-slappy" ? ["j_f_eye_l", "j_f_eye_r"] : Array.Empty<string>())),
+            "only two styles roll the eyes, none touches the head or iris");
         Assertions.Check(Catalog.Faces.SelectMany(face => face.Bones.Keys).Distinct().All(bone => Miqote.IndexOf(bone) >= 0), "every bone is on the face they were captured on");
-        Assertions.Check(Catalog.Faces.All(face => face.Bones.Values.All(change => change.Position.Length() < .03f && MathF.Abs(change.Rotation.Length() - 1) < 1e-6f &&
-                                                                                    change.Scale.X is > .5f and < 2 && change.Scale.Y is > .5f and < 2 && change.Scale.Z is > .5f and < 2)),
-            "every change is a face's: under 3 cm, unit turns, sizes from half to double");
+        Assertions.Check(Catalog.Faces.All(face => face.Bones.Concat(face.Accent ?? face.Bones.Clear()).All(pair =>
+            pair.Value.Position.Length() < (pair.Key == "j_f_bero_01" ? .045f : .03f) && MathF.Abs(pair.Value.Rotation.Length() - 1) < 1e-6f &&
+            pair.Value.Scale.X is > .5f and < 2 && pair.Value.Scale.Y is > .5f and < 2 && pair.Value.Scale.Z is > .5f and < 2)),
+            "both endpoints: under 3 cm (tongue root 4.5 cm), unit turns, sizes from half to double");
         foreach (var name in new[] { "Judging", "Unimpressed", "Suspicious", "Mischievous", "Cocky", "Flustered", "Embarrassed", "Bored", "Puppy eyes", "Sulking", "Smile", "Shut eyes" })
             Assertions.Check(Catalog.Faces.Any(face => face.Name == name), $"{name} is listed");
         Assertions.Check(NamedFaces.Matches(Face("Puppy eyes"), " EYES ") && !NamedFaces.Matches(Face("Smile"), "eyes") && NamedFaces.Matches(Face("Smile"), ""),
             "the search is by name, trimmed, case ignored");
         Assertions.Check(Catalog.Faces.All(face => Catalog.Find(face.Id) == face), "each is found by its id");
+    }
+
+    static void StyleParts()
+    {
+        foreach (var face in Catalog.Faces.Where(face => NamedFaces.Matches(face, "Slappy")))
+        {
+            var start = Whole(face.Name);
+            var end = start.Adjust(FaceAdjustment.Blend, 1);
+            var middle = start.Adjust(FaceAdjustment.Blend, .5f);
+            Assertions.Require(face.Accent != null && start.Changes.SequenceEqual(face.Bones) && end.Changes.SequenceEqual(face.Accent) &&
+                !start.Changes.SequenceEqual(end.Changes), $"{face.Name}: both endpoints reproduced exactly");
+            Assertions.Check(middle.Changes.All(pair => Vector3.Distance(pair.Value.Position,
+                (face.Bones[pair.Key].Position + face.Accent![pair.Key].Position) / 2) < 1e-7f && MathF.Abs(pair.Value.Rotation.Length() - 1) < 1e-6f),
+                $"{face.Name}: a half blend has halfway moves and unit turns");
+            foreach (var rig in new[] { new Rig(), new Rig(Hrothgar) })
+            {
+                var before = rig.Offsets;
+                rig.Wear(start, middle, end);
+                Assertions.Check(!Exactly(before, rig.Offsets) && rig.Gestures.Undo(rig.Index) && Exactly(before, rig.Offsets),
+                    $"{face.Name}: the whole drag undoes in one step");
+            }
+        }
+        var style = Whole("Ahegao (Slappy)").Adjust(FaceAdjustment.Blend, .65f);
+        foreach (var (part, bone) in new[] { (FaceAdjustment.Jaw, "j_f_ago"), (FaceAdjustment.Tongue, "j_f_bero_01"),
+                     (FaceAdjustment.EyeRoll, "j_f_eye_l"), (FaceAdjustment.Brows, "j_f_mayu_r"), (FaceAdjustment.Eyelids, "j_f_mab_l"),
+                     (FaceAdjustment.Cheeks, "j_f_hoho_l"), (FaceAdjustment.UpperLip, "j_f_ulip_01_l"), (FaceAdjustment.LowerLip, "j_f_dlip_01_r") })
+        {
+            var off = style.Adjust(part, 0).Changes.ToDictionary();
+            var other = part == FaceAdjustment.Jaw ? "j_f_eye_l" : "j_f_ago";
+            Assertions.Check(off[bone] == MotionTransform.Identity && off[other] == style.Changes.ToDictionary()[other] && off[other] != MotionTransform.Identity,
+                $"{part} can be left out independently");
+        }
+        var combined = style with { Combine = true, Mouth = Face("Eepy (Slappy)") };
+        var tuned = combined.Adjust(FaceAdjustment.EyeRoll, .4f).Adjust(FaceAdjustment.Jaw, 0);
+        Assertions.Check(tuned.KeepHalf(false).Keys.SequenceEqual([FaceAdjustment.Blend, FaceAdjustment.EyeRoll]) &&
+            tuned.KeepHalf(true).Keys.SequenceEqual([FaceAdjustment.Blend, FaceAdjustment.Jaw]), "Combine preserves the opposite half and shared blend");
+        Assertions.Check(WornFace.Problem(style.Adjust(FaceAdjustment.Blend, 2)) != null &&
+            NamedFaceFiles.Problem(style.Eyes! with { Accent = style.Eyes!.Bones.Clear() }) != null, "invalid weights and mismatched endpoints refused");
+    }
+
+    static void StyleEdits()
+    {
+        var rig = new Rig();
+        rig.Edit("j_f_eye_l", Turn, Vector3.Zero, Vector3.Zero);
+        var before = rig.Offsets;
+        var style = Whole("Ahegao (Slappy)").Adjust(FaceAdjustment.Blend, .45f).Adjust(FaceAdjustment.Brows, .7f)
+            .Adjust(FaceAdjustment.TongueUp, 15).Adjust(FaceAdjustment.TongueSide, -22);
+        rig.Wear(style);
+        var bytes = SceneRecords.Write(Scene(rig.Weights.Get(rig.Index)), out var problem)!;
+        var back = SceneRecords.Read(bytes).Scene?.Actors[0].Expressions?.Worn;
+        Assertions.Check(problem == null && back != null && back.Adjustments.SequenceEqual(style.Adjustments) &&
+            back.Changes.SequenceEqual(style.Changes) && NamedFace.Same(back.Eyes, style.Eyes), "scene keeps both poses, blend, region weight and tongue tilt");
+        var saved = WornFaces.Taken(Miqote, rig.Base, rig.Offsets, "own-style", "Custom", rig.Worn)!;
+        Assertions.Check(saved.Eyes!.Accent == null && saved.Eyes.Bones["j_f_eye_l"] == style.Changes.ToDictionary()["j_f_eye_l"],
+            "saving the mixed still includes the preset's eye roll alone");
+        var other = new Rig();
+        other.Wear(saved with { Bones = saved.Bones.Clear() });
+        var direct = new Rig();
+        direct.Wear(style);
+        Assertions.Check(Close(other.Frame(), direct.Frame()), "saved still reproduces the adjusted preset without copying manual gaze");
+        rig.Weights.Restore(rig.Index, ExpressionWeights.With(null, saved, MiqoF, FaceByte));
+        rig.Wear((WornFace?)null);
+        Assertions.Check(Exactly(before, rig.Offsets), "removing the saved still leaves manual gaze exactly");
     }
 
     const string Twice = """{"Id":"b","Name":"B","Bones":{"j_f_dlip_l":[0,0.001,0,0,0,0,1,1,1,1],"j_f_dlip_l":[0,0.002,0,0,0,0,1,1,1,1]}}""";
@@ -329,8 +398,8 @@ internal static class NamedFaceScenarios
                 // The animation goes on underneath.
                 rig.Base = Animated(Miqote, 100 + i);
                 rig.Frame();
-                var eyes = Catalog.Faces[random.Next(57)];
-                var mouth = Catalog.Faces[random.Next(57)];
+                var eyes = Catalog.Faces[random.Next(Catalog.Faces.Count)];
+                var mouth = Catalog.Faces[random.Next(Catalog.Faces.Count)];
                 rig.Wear(new WornFace(random.Next(8) == 0 ? null : eyes, mouth, random.Next(2) == 0, (float)random.NextDouble() * WornFace.MaxStrength));
             }
             rig.Base = Animated(Miqote, 1);

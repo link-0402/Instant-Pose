@@ -947,11 +947,16 @@ that levels a foot tipped up to 30°), in `InstantPose/Posing/GroundSolver.cs`.
 - `source/IdleFacePoses.cs`: the 33 expressions of the game captured on a Miqo'te, each face bone's move, turn and size from its rest pose.
   `scripts/make_named_faces.py` writes them to `InstantPose/Resources/Data/NamedFaces.json`, and 24 stills mixed from them after the recipes of
   `source/IdleExpressions.cs` and `source/ExpressionStyles.cs` (`MixFace`, `Split`). Changes: where a recipe leans on a face of the plugin's
-  other styles, the nearest captured face takes its place (none of that data is used); no recipe that moves; the size a bone takes from its
+  other styles, the nearest captured face takes its place in those 24 mixes; no recipe that moves; the size a bone takes from its
   parent worked into its own, as Instant Pose sizes each bone alone. One capture is in `InstantPose.Tests/Fixtures/taunt-capture.json` as it was.
 - `source/Faces.cs`: the bones left alone, the two regions of a combined expression, the alternate Hrothgar rig's bone names and the strength
   past 100 %, in `InstantPose/Posing/NamedFaces.cs` and `InstantPose/Posing/WornFace.cs`. Changes: rewritten for bone edits, put on what the
   animation shows rather than on the rest pose; no gestures, blinks, talking or tongue.
+
+The same generator uses Slappy & Grabby revision `ad3be748389618bf8af210687e418a051eacd4fe` (GPL-3.0) for eight additional styles.
+It converts the captures in `source/FacePoses.cs` and the base and accent recipes in `source/ExpressionPreviews.cs` to still poses.
+Instant Pose blends them manually, keeps the two intentional eye rolls and includes the captured tongue for Ahegao. Tongue tilt
+uses the joint weights and axes from `source/FaceBones.cs` and `source/FaceWork.cs`.
 
 # VFXEditor
 

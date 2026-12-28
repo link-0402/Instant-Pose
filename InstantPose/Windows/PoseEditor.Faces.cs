@@ -9,7 +9,7 @@ namespace InstantPose.Windows;
 /// </summary>
 internal sealed partial class PoseEditor
 {
-    // The gesture a strength drag began.
+    // The gesture a preset slider began.
     private PoseGesture? faceGesture;
     // Whether the next expression picked is combined, while none is worn.
     private bool faceCombine;
@@ -46,28 +46,41 @@ internal sealed partial class PoseEditor
     {
         var worn = FaceWorn;
         var combine = FaceCombine;
-        return FaceSet("Expression", new WornFace(mouth ? worn?.Eyes : face, mouth ? face : combine ? worn?.Mouth : null, combine,
-            worn is { IsNone: false } ? worn.Strength : 1));
+        var next = new WornFace(mouth ? worn?.Eyes : face, mouth ? face : combine ? worn?.Mouth : null, combine,
+            worn is { IsNone: false } ? worn.Strength : 1);
+        if (combine && worn != null)
+            next = next with { Adjustments = worn.KeepHalf(!mouth) };
+        return FaceSet("Expression", next);
     }
 
     /// <summary>Combine on: the mouth keeps the expression the whole face had. Off: the whole face takes the eyes' one, or the mouth's when they have none.</summary>
     public void FaceSetCombine(bool combine)
     {
-        if (FaceWorn is { IsNone: false } worn && worn.Combine != combine &&
-            !FaceSet("Combine expressions", worn with { Combine = combine, Eyes = combine ? worn.Eyes : worn.Eyes ?? worn.Mouth, Mouth = combine ? worn.Eyes : null }))
-            return;
+        if (FaceWorn is { IsNone: false } worn && worn.Combine != combine)
+        {
+            var next = worn with { Combine = combine, Eyes = combine ? worn.Eyes : worn.Eyes ?? worn.Mouth, Mouth = combine ? worn.Eyes : null };
+            if (!combine && !NamedFace.Same(worn.Eyes, worn.Mouth))
+                next = next with { Adjustments = worn.KeepHalf(worn.Eyes == null) };
+            if (!FaceSet("Combine expressions", next))
+                return;
+        }
         faceCombine = combine;
     }
 
-    /// <summary>The strength slider was taken: one gesture on the face begins. False, saying why in <see cref="LastGesture"/>, when refused or none is worn.</summary>
-    public bool FaceBegin() => FaceWorn is { IsNone: false } && FaceStart("Expression strength");
+    public void FaceResetParts()
+    {
+        if (FaceWorn is { IsNone: false } worn)
+            FaceSet("Reset expression parts", worn with { Adjustments = worn.Adjustments.Clear() });
+    }
 
-    /// <summary>The strength slider is at <paramref name="strength"/> (0 to <see cref="WornFace.MaxStrength"/>).</summary>
-    public bool FaceMove(float strength) =>
-        FaceDragging && Editing && float.IsFinite(strength) && gesture!.WeightsStart?.Worn is { } worn &&
-        FaceSend(worn with { Strength = Math.Clamp(strength, 0, WornFace.MaxStrength) });
+    /// <summary>One gesture per preset slider drag. The command without a part changes overall strength.</summary>
+    public bool FaceBegin(string label = "Strength") => FaceWorn is { IsNone: false } && FaceStart($"Expression {label}");
 
-    /// <summary>The strength slider was let go: one undo step.</summary>
+    public bool FaceMove(float value, FaceAdjustment? part = null) =>
+        FaceDragging && Editing && float.IsFinite(value) && gesture!.WeightsStart?.Worn is { } worn &&
+        FaceSend(part is { } key ? worn.Adjust(key, value) : worn with { Strength = Math.Clamp(value, 0, WornFace.MaxStrength) });
+
+    /// <summary>The preset slider was let go: one undo step.</summary>
     public void FaceEnd()
     {
         if (FaceDragging)

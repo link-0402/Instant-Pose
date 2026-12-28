@@ -1,18 +1,20 @@
 """The named expressions Instant Pose ships (InstantPose/Resources/Data/NamedFaces.json), from Slappy & Grabby's captured faces.
 
 usage: python make_named_faces.py <Slappy & Grabby's source folder> <out.json>
-Source: https://github.com/CandyAppleUwU/SlappyGrabby (GPL-3.0), commit 7d3eb72. Only source/IdleFacePoses.cs is read: 33 of the game's own
+Source: https://github.com/CandyAppleUwU/SlappyGrabby (GPL-3.0), commit 7d3eb72. source/IdleFacePoses.cs holds 33 of the game's own
 expressions, captured on a female Miqo'te, each face bone's change from its rest pose under its parent (move, turn on the right of the rest
 turn, size). The rest pose of the bones below a sized bone comes from the tests' face skeleton (InstantPose.Tests/Fixtures).
 
 The mixes follow the recipes of source/IdleExpressions.cs (Add, Mood, IdleLips), each eyes, brows, cheeks and mouth from one face. Those lean on
-faces of the plugin's other styles (FacePoses.cs) here and there; none of that data is used. Each such region takes the captured face
+faces of the plugin's other styles (FacePoses.cs) here and there. In the original 57 each such region takes the captured face
 nearest to it instead, scaled to fit, as measured over the region's bones:
   FaceCalm: Alert (the same capture). FaceGasp: Surprised x 0.95 (the same). FaceWorried: Worried (the same). FaceRelaxed: next to nothing, a
   touch of Reflect on the lids. FaceSmile: cheeks Beam x 0.82. FaceSmirk: eyes Sad x 0.7, cheeks Grin x 0.53. FaceGiverSmile: eyes Worried.
   FaceGiverFocus: eyes Ouch x 0.87, brows Annoyed. FaceGiverLidded: eyes Reflect, less closed. FaceWince: cheeks Worried.
   FaceSmirk with FaceGiverStrain ("worried"): brows Apologetic x 1.2.
 The faces are stills, so nothing eases toward rest and nothing moves.
+Eight additional styles use the paired poses of ExpressionPreviews.cs and FacePoses.cs at ad3be748. The two endpoints
+share a bone list, with neutral entries for bones used at one end only. Include the separate tongue layer on Ahegao.
 
 One conversion: Slappy & Grabby composes a bone's size and place with its parent's size, as the game's animations do; Instant Pose scales a
 bone alone. The bones under a sized parent (the inner brow ridges, under the brow ridges) get the parent's size worked into their own.
@@ -28,13 +30,13 @@ IDENTITY = ((0.0, 0.0, 0.0), (0.0, 0.0, 0.0, 1.0), (1.0, 1.0, 1.0))
 KEPT = ('j_kao', 'j_f_face', 'j_f_eye_l', 'j_f_eye_r', 'j_f_irisprm_l', 'j_f_irisprm_r')
 
 
-def read_faces(folder):
+def read_faces(folder, filename='IdleFacePoses.cs'):
     bone = re.compile(r'new\("([^"]+)", new\(([^)]*)\), new\(([^)]*)\), new\(([^)]*)\)\)')
     numbers = lambda text: tuple(float(part.strip().rstrip('f')) for part in text.split(','))
     faces, face = {}, None
-    with open(os.path.join(folder, 'IdleFacePoses.cs'), encoding='utf-8-sig') as source:
+    with open(os.path.join(folder, filename), encoding='utf-8-sig') as source:
         for line in source:
-            if head := re.search(r'FaceDelta\[\] (\w+)\(\)', line):
+            if head := re.search(r'FaceDelta\[\] (\w+)(?:\(\)| = \{)', line):
                 face = faces.setdefault(head.group(1), {})
             if (found := bone.search(line)) and face is not None:
                 name, move, turn, size = found.groups()
@@ -178,6 +180,31 @@ def alone(face, rig):
     return out
 
 
+def styles(folder):
+    faces = read_faces(folder, 'FacePoses.cs')
+    with open(os.path.join(folder, 'ExpressionPreviews.cs'), encoding='utf-8-sig') as source:
+        pairs = re.findall(r'Add\(\d+, "([^"]+)",\s*Pose\(([^)]+)\),\s*Pose\(([^)]+)\)', source.read())
+    if len(pairs) != 8:
+        raise SystemExit(f'Expected eight style pairs, got {len(pairs)}.')
+
+    def pose(name, recipe):
+        args = recipe.split(', ')
+        weights = {key: float(value.rstrip('f')) for key, value in (arg.split(': ') for arg in args[4:])}
+        parts = [('mouth', 'lips'), ('eyes', 'lids'), ('brows', 'brow'), ('cheeks', 'cheek')]
+        result = mix(*((part(faces[key], group), weights.get(weight, 1)) for key, (group, weight) in zip(args, parts)))
+        result = {k: v for k, v in result.items() if not k.startswith('j_f_eyepuru')}
+        # Eye direction is intentional only for the two rolls. Drop capture noise in the eye positions.
+        if 'roll' in weights:
+            for eye in ('j_f_eye_l', 'j_f_eye_r'):
+                result[eye] = (IDENTITY[0], power(faces['FaceAhegao'][eye][1], weights['roll']), IDENTITY[2])
+        if name == 'Ahegao':
+            result.update((k, v) for k, v in faces['FaceAhegao'].items() if k.startswith('j_f_bero'))
+        return result
+
+    for name, base, accent in pairs:
+        yield name + ' (Slappy)', pose(name, base), pose(name, accent)
+
+
 def main():
     folder, target = sys.argv[1:3]
     here = os.path.dirname(os.path.abspath(__file__))
@@ -186,17 +213,28 @@ def main():
     faces = read_faces(folder)
     if len(faces) != 33:
         raise SystemExit(f'{len(faces)} faces read, not 33.')
-    rows = []
-    for name, face in make(faces):
+    def encode(face, paired=False):
         bones = {}
         for bone, (move, turn, size) in sorted(alone(face, rig).items()):
-            if bone in KEPT:
-                raise SystemExit(f'{name} changes {bone}.')
+            if bone in KEPT and not (paired and bone in ('j_f_eye_l', 'j_f_eye_r')):
+                raise SystemExit(f'Unexpected change to {bone}.')
             values = [round(x, 6) + 0.0 for x in (*move, *turn, *size)]
             if values != [0, 0, 0, 0, 0, 0, 1, 1, 1, 1]:
                 bones[bone] = [int(x) if x == int(x) else x for x in values]
+        return bones
+
+    rows = []
+    for name, face, accent in sorted([(name, face, None) for name, face in make(faces)] + list(styles(folder))):
         key = re.sub(r'[^a-z]+', '-', name.lower()).strip('-')
-        rows.append(f'{{"Id":"{key}","Name":"{name}","Bones":{json.dumps(bones, separators=(",", ":"))}}}')
+        row = dict(Id=key, Name=name, Bones=encode(face, accent is not None))
+        if accent is not None:
+            row['Accent'] = encode(accent, True)
+            for bone in row['Bones'].keys() | row['Accent'].keys():
+                for endpoint in ('Bones', 'Accent'):
+                    row[endpoint].setdefault(bone, [0, 0, 0, 0, 0, 0, 1, 1, 1, 1])
+            for endpoint in ('Bones', 'Accent'):
+                row[endpoint] = dict(sorted(row[endpoint].items()))
+        rows.append(json.dumps(row, separators=(',', ':')))
     with open(target, 'w', newline='\n', encoding='utf-8') as out:
         out.write('{"Version":1,"Faces":[\n' + ',\n'.join(rows) + '\n]}\n')
     print(len(rows), 'faces,', os.path.getsize(target), 'bytes')
