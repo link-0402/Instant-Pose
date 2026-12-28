@@ -199,10 +199,18 @@ internal sealed class SlappySetup(ISlappy slappy, Func<bool> inGPose, Func<long>
         if (form.AddBlocked != null || form.Doer is not { } from || form.Other is not { } to)
             return;
         var link = new SlappyLink(from.Index, to.Index, form.Action, form.Kind);
-        var added = Adding(() => slappy.AddLink(link));
+        Changed(Refusal(AddTimed(link, requireTiming: false)));
+    }
+
+    /// <summary>Links made here or for Together leave playback to Instant Pose until they go away.</summary>
+    public SlappyAdded AddTimed(SlappyLink link, bool requireTiming = true)
+    {
+        var added = Adding(() => told || !requireTiming ? slappy.AddLink(link) : SlappyAdded.Failed);
         if (added == SlappyAdded.Ok)
             ours.Add(Key(link));
-        Changed(Refusal(added));
+        reads.Clear();
+        Tell();
+        return added;
     }
 
     /// <summary>Why Slappy refused a link; null for one it took.</summary>

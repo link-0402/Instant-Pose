@@ -620,6 +620,16 @@ public sealed class Plugin : IAsyncDalamudPlugin
             () => watch.ElapsedMilliseconds, scene: scene,
             worldName: world => data.GetExcelSheet<Lumina.Excel.Sheets.World>().TryGetRow(world, out var row) ? row.Name.ExtractText() : null, looks: looks,
             anims: anims);
+        unsafe ActorId? LinkedActor(int index, bool requireAdult)
+        {
+            if (!GPoseIndices.InRange(index) || tracked.Find(index) is not { } actor)
+                return null;
+            var character = tracked.Validate(actor);
+            return character != null && (!requireAdult || AnimationPlayer.SlappyPairs(character)) ? new ActorId(index, actor.Address) : null;
+        }
+        var movement = new Together.SlappySync(session.Slappy, session.SlappySetup, ids, game.Owned, LinkedActor, () => session.GPose.IsGPosing);
+        together.Slappy = movement;
+        standIns.GivingBack += movement.Release;
         // Each member's own look goes on their stand-in here.
         together.LookReceived += standIns.Look;
         dev.Session = together;

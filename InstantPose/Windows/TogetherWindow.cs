@@ -229,6 +229,15 @@ internal sealed class TogetherWindow : ToolWindow
                 scene.Follow = follow;
             Ui.HintWrapped("Applies the environment, fog, studio set, stage, void mode and shader lights of whoever has control here. Off, you keep and change your own; nobody else sees them.");
         }
+        if (lobby.Slappy is { } movement && (movement.Available || movement.Enabled))
+        {
+            var sync = movement.Enabled;
+            if (Ui.Checkbox("Sync Slappy movement", ref sync))
+                movement.Enabled = sync;
+            Ui.HintWrapped("For this lobby, the scene controller shares Slappy links with everyone who turns this on. Both actors can move, including your character.");
+            if (movement.Enabled && movement.Note is { } note)
+                Ui.HintWrapped(note);
+        }
         DrawDirectory(lobby);
     }
 

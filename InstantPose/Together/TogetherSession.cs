@@ -205,6 +205,8 @@ internal sealed partial class TogetherSession(Func<string, ITransport> connect, 
 
     public bool IsController => State == TogetherState.Joined && You == Controller;
 
+    public SlappySync? Slappy { get; set; }
+
     /// <summary>
     /// The lobby's host: the member there longest (the lowest join order, you included), who holds the controller role by default and may take it
     /// back at any time (<see cref="RequestControl"/>, granted at once like anyone's). The relay passes the role to the same member when its
@@ -447,6 +449,7 @@ internal sealed partial class TogetherSession(Func<string, ITransport> connect, 
         using (feed.Remote())
             anims?.Tick(ServerNow);
         scene?.Tick(Controller);
+        Slappy?.Tick(this, now, outbox.Count == 0);
     }
 
     /// <summary>
@@ -578,6 +581,8 @@ internal sealed partial class TogetherSession(Func<string, ITransport> connect, 
     /// </summary>
     private void Close(string? why)
     {
+        if (Slappy != null)
+            Slappy.Enabled = false;
         Disconnect();
         crypto?.Dispose();
         crypto = null;
@@ -605,6 +610,7 @@ internal sealed partial class TogetherSession(Func<string, ITransport> connect, 
     /// <summary>What belongs to one connection: the members, the locks, the frames in flight and held, the feed's interest.</summary>
     private void Reset()
     {
+        Slappy?.Reset();
         feed.Active = false;
         unacked.Clear();
         relayClock.Reset();
@@ -728,6 +734,8 @@ internal sealed partial class TogetherSession(Func<string, ITransport> connect, 
                 break;
             case RelayFrameKind.Controller:
                 // The relay drops every open request when the role moves: yours, still unanswered, is asked of the new holder at once.
+                if (Controller != frame.Id)
+                    Slappy?.Reset();
                 Controller = frame.Id;
                 granted = 0;
                 // The scene is the new controller's to tell; yours is the lobby's when that is you.
@@ -856,6 +864,7 @@ internal sealed partial class TogetherSession(Func<string, ITransport> connect, 
 
     private void Left(int id)
     {
+        Slappy?.Follow(id, false);
         members.Remove(id);
         early.Remove(id);
         ForgetChecks(id);
@@ -1047,6 +1056,12 @@ internal sealed partial class TogetherSession(Func<string, ITransport> connect, 
                 break;
             case { } when TogetherCodec.ControllerOnly.Contains(payload.Kind) && from != Controller:
                 Drop(DropReason.ControllerOnly);
+                break;
+            case SlappyFollowPayload follow when IsController:
+                Slappy?.Follow(from, follow.On);
+                break;
+            case SlappyPayload movement:
+                Slappy?.Receive(movement);
                 break;
             case ScenePayload change when scene != null:
                 // A delete gives the object's lock back, whoever held it.

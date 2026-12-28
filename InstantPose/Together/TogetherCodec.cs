@@ -146,7 +146,7 @@ internal static class TogetherCodec
     public const float MaxBonePosition = 1000, MaxScale = 100;
 
     /// <summary>The kinds only the scene controller may send; a receiver drops them from anyone else.</summary>
-    public static readonly ImmutableHashSet<string> ControllerOnly = ["env", "fog", "studio", "stage", "void", "fxlights", "snap"];
+    public static readonly ImmutableHashSet<string> ControllerOnly = ["env", "fog", "studio", "stage", "void", "fxlights", "snap", "slappy"];
 
     /// <summary>The most chunks a snapshot is read in: 60 actors make 5. With the relay's frame limit it bounds what one snapshot holds.</summary>
     public const int MaxSnapChunks = 256;
@@ -235,6 +235,15 @@ internal static class TogetherCodec
             json.WriteString("k", payload.Kind);
             switch (payload)
             {
+                case SlappyFollowPayload follow:
+                    json.WriteBoolean("on", follow.On);
+                    break;
+                case SlappyPayload slappy:
+                    json.WritePropertyName("links");
+                    JsonSerializer.Serialize(json, slappy.Links);
+                    json.WritePropertyName("actors");
+                    JsonSerializer.Serialize(json, slappy.Actors);
+                    break;
                 case HelloPayload hello:
                     json.WriteString("plugin", hello.Plugin);
                     json.WriteString("name", hello.Name);
@@ -436,6 +445,9 @@ internal static class TogetherCodec
                 return null;
             return kind switch
             {
+                "slappy" => SlappyPayload.Read(root),
+                "slappyFollow" when root.TryGetProperty("on", out var following) && following.ValueKind is JsonValueKind.True or JsonValueKind.False
+                    => new SlappyFollowPayload(following.GetBoolean()),
                 "hello" => Text(root, "plugin") is { } plugin && Text(root, "name") is { Length: <= ActorNames.MaxLength } name && !string.IsNullOrWhiteSpace(name) &&
                            Number(root, "world") is { } world and >= 0 and <= uint.MaxValue && Number(root, "protocol") is { } protocol
                     ? new HelloPayload(plugin, name, (uint)world, (int)protocol)
