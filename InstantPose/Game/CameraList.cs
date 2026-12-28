@@ -88,7 +88,7 @@ internal sealed partial class CameraList
     public const string DefaultHint = "The default camera is the game's. Changing it makes a new camera from the view.";
     public const string LockedRefused = "The camera is locked. Unlock it to make changes.";
     public const string NoCamera = "That camera doesn't exist.";
-    public const string FlyingRefused = "Leave the free camera or return the flying one to add a camera from the view, or add a free camera instead.";
+    public const string FlyingRefused = "Exit Fly mode before adding a camera.";
     public const string NoAnchor = "This preset is placed relative to the GPose target or your character, and neither is present.";
     public const string ReturnFirst = "Return the camera to normal first.";
     public const string SettlingRefused = "The camera is settling into place.";

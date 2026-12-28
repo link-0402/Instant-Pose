@@ -559,19 +559,11 @@ internal sealed class SceneWindow : ToolWindow
     {
         var list = session.Cameras;
         ImGui.PushID("cameras");
-        var open = GroupHeader(SceneGroup.Cameras, "Cameras", list.Cameras.Count, "Add a camera", out var add);
+        var flying = session.CameraControl.Flight != null;
+        var open = GroupHeader(SceneGroup.Cameras, "Cameras", list.Cameras.Count,
+            flying ? CameraList.FlyingRefused : "Add a camera at the current view and switch to it.", out var add, !flying);
         if (add)
-            ImGui.OpenPopup("add");
-        if (ImGui.BeginPopup("add"))
-        {
-            posing.CloseOnEscape();
-            var flying = session.CameraControl.Flight != null;
-            if (UiHelpers.MenuItem("New camera", flying ? CameraList.FlyingRefused : null, "Add a camera at the current view and switch to it."))
-                Made(list.Create());
-            if (UiHelpers.MenuItem("Free camera", null, "Add a flying camera at the current view."))
-                Made(list.CreateFree(posing.FreeKeys?.Speed ?? FreeCameraMotion.DefaultSpeed, posing.FreeKeys?.Moves ?? true));
-            ImGui.EndPopup();
-        }
+            Made(list.Create());
         if (open)
         {
             DrawFolders(tree, SceneGroup.Cameras);

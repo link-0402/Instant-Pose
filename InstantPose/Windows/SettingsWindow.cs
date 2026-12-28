@@ -140,7 +140,7 @@ internal sealed class SettingsWindow : ToolWindow
     private static void DrawFreeCamera(FreeCameraKeys freeKeys)
     {
         var speed = freeKeys.Speed;
-        Ui.Label("Speed", "A new free camera's speed. The faster and slower keys and the mouse wheel change it while flying.");
+        Ui.Label("Speed", "Starting speed in Fly mode. Use the faster and slower keys or the mouse wheel to change it while flying.");
         ImGui.SetNextItemWidth(160 * Theme.Current.Metrics.Scale);
         // Saved once when let go.
         ImGui.SliderFloat("##free-speed", ref speed, FreeCameraMotion.MinSpeed, FreeCameraMotion.MaxSpeed, "%.2f m/s", ImGuiSliderFlags.Logarithmic | ImGuiSliderFlags.AlwaysClamp);
@@ -149,7 +149,7 @@ internal sealed class SettingsWindow : ToolWindow
         var moves = freeKeys.Moves;
         if (Ui.Checkbox("Keys move the camera##free-moves", ref moves))
             freeKeys.Moves = moves;
-        Ui.Tooltip("When off, a new free camera only rotates with the mouse, and the keys stay the game's.");
+        Ui.Tooltip("When off, you can still rotate the camera with the mouse in Fly mode. The game keeps the movement keys.");
         var flip = freeKeys.Flip;
         if (Ui.Checkbox("Flip keys past 90° roll##free-flip", ref flip))
             freeKeys.Flip = flip;
