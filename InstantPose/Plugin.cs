@@ -193,7 +193,9 @@ public sealed class Plugin : IAsyncDalamudPlugin
         pluginInterface.UiBuilder.DisableGposeUiHide = true;
         commands.AddHandler(Command, new CommandInfo(OnCommand)
         {
-            HelpMessage = "Open Instant Pose. /ipose anim opens Animation, /ipose together GPose Together, /ipose size Window size, /ipose setup the first-time setup, " +
+            HelpMessage = "Open Instant Pose. /ipose anim opens Animation, " +
+                          (slappyWindow != null ? "/ipose slappy opens Slappy, " : "") +
+                          "/ipose together GPose Together, /ipose size Window size, /ipose setup the first-time setup, " +
                           "/ipose changelog the changelog. " +
                           "/ipose fps shows the FPS limit, /ipose fps <5 to 360> sets and turns it on, /ipose fps on or off (or 0) switches it.",
         });
@@ -1083,7 +1085,9 @@ public sealed class Plugin : IAsyncDalamudPlugin
                 ToggleWithMain(slappy);
                 break;
             default:
-                chat.Print($"[Instant Pose] Unknown command: {words[0]}. Use /ipose, /ipose anim, /ipose together, /ipose size, /ipose setup, /ipose changelog or /ipose fps.");
+                chat.Print($"[Instant Pose] Unknown command: {words[0]}. Use /ipose, /ipose anim, " +
+                           (slappyWindow != null ? "/ipose slappy, " : "") +
+                           "/ipose together, /ipose size, /ipose setup, /ipose changelog or /ipose fps.");
                 break;
         }
     }
