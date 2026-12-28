@@ -2004,7 +2004,8 @@ internal static class StageScenarios
     {
         // The real light list: a stage's light is marked, so the scene save, autosave, lighting setups and light presets leave it out (Unsaved).
         var list = new LightList(new LightScenarios.FakeGame());
-        var (id, problem) = new StageLightList(list).Add(LightDefaults.For((uint)LightShapeId.SpotLight)!.Value, "Stage overhead light");
+        var stage = new StageLightList(list);
+        var (id, problem) = stage.Add(LightDefaults.For((uint)LightShapeId.SpotLight)!.Value, "Stage overhead light");
         Assertions.Check(problem == null && id is { } made && list.Find(made) is { Stage: true, Studio: false, Unsaved: true, Label: "Stage overhead light" },
             "saves: a stage light is the stage's, left out");
         var (mine, _) = list.Load(LightDefaults.For((uint)LightShapeId.PointLight)!.Value, true, "Mine");
@@ -2012,12 +2013,20 @@ internal static class StageScenarios
         Assertions.Check(mine is { Unsaved: false, Stage: false } && studio is { Unsaved: true, Stage: false }, "saves: the user's light is saved, a studio set's isn't, as before");
         Assertions.Check(list.Views.Where(view => !view.Unsaved).Select(view => view.Label).SequenceEqual(["Mine"]), "saves: the scene's capture filter keeps only the user's");
 
-        // A lighting setup saved from a folder holding the stage's light and the user's: only the user's is saved.
         var tree = new SceneTree();
+        var (side, _) = stage.Add(LightDefaults.For((uint)LightShapeId.PointLight)!.Value, "Stage side light");
+        Assertions.Check(tree.UnfiledLights(list.Views, stage: true).Select(light => light.Id).SequenceEqual([id!.Value, side!.Value])
+                         && tree.UnfiledLights(list.Views, stage: false).Select(light => light.Label).SequenceEqual(["Mine", "Softbox"])
+                         && tree.Folders.Count == 0, "duty folder: only stage lights grouped, no folder in saves");
+
+        // A lighting setup saved from a folder holding the stage's light and the user's: only the user's is saved.
         var setups = new LightSetupGroups(list, tree);
         var folder = tree.Create("Lamps", SceneGroup.Lights).Folder!.Value;
         setups.SetCentre(folder, Vector3.Zero, 0, null);
         tree.Move(SceneNode.Of(SceneItem.Light(id!.Value)), folder);
+        Assertions.Check(tree.UnfiledLights(list.Views, stage: true).Single().Id == side, "duty folder: a light moved into a user folder appears only there");
+        stage.Delete(side.Value);
+        Assertions.Check(!tree.UnfiledLights(list.Views, stage: true).Any(), "duty folder: gone with the last unfiled stage light");
         Assertions.Check(setups.Capture(folder, "x", "").Problem == LightSetupGroups.NoLights, "saves: a lighting setup of the stage's light alone has no lights");
         tree.Move(SceneNode.Of(SceneItem.Light(mine!.Id)), folder);
         Assertions.Check(setups.Capture(folder, "x", "").Setup is { Lights: [{ Name: "Mine" }] }, "saves: with the user's light too, only that one is saved");

@@ -657,9 +657,9 @@ internal sealed class SceneWindow : ToolWindow
         if (open)
         {
             DrawFolders(tree, SceneGroup.Lights);
-            foreach (var light in lightViews)
-                if (tree.FolderOf(SceneItem.Light(light.Id)) == null)
-                    DrawLight(light, null);
+            DrawDutyLights(tree.UnfiledLights(lightViews, stage: true).ToArray());
+            foreach (var light in tree.UnfiledLights(lightViews, stage: false))
+                DrawLight(light, null);
             foreach (var light in cameraLights)
                 DrawCameraLight(light);
             DrawWorldLights();
@@ -1228,6 +1228,32 @@ internal sealed class SceneWindow : ToolWindow
             ImGui.EndPopup();
         }
         ImGui.TableNextColumn();
+        ImGui.PopID();
+    }
+
+    private void DrawDutyLights(LightView[] lights)
+    {
+        if (lights.Length == 0)
+            return;
+
+        ImGui.PushID($"duty-lights-{session.Stage.Scene?.Id}");
+        ImGui.TableNextRow();
+        ImGui.TableNextColumn();
+        var open = ImGui.TreeNodeEx($"Duty lights ({lights.Length})###folder", ImGuiTreeNodeFlags.SpanAvailWidth);
+        ImGui.TableNextColumn();
+        var hidden = lights.All(light => light.Hidden);
+        if (UiHelpers.IconToggle("hide", hidden ? FontAwesomeIcon.EyeSlash : FontAwesomeIcon.Eye, ref hidden,
+                hidden ? "Show these duty lights." : "Hide these duty lights.", ghost: true))
+        {
+            var items = lights.Select(light => SceneItem.Light(light.Id)).ToArray();
+            Apply(hidden ? SceneTreeChange.None with { Hide = items } : SceneTreeChange.None with { Show = items });
+        }
+        if (open)
+        {
+            foreach (var light in lights)
+                DrawLight(light, null);
+            ImGui.TreePop();
+        }
         ImGui.PopID();
     }
 

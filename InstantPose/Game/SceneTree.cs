@@ -143,6 +143,10 @@ internal sealed class SceneTree
     /// <summary>The folder the item is in; null at the top level.</summary>
     public Guid? FolderOf(SceneItem item) => placed.TryGetValue(item, out var id) ? id : null;
 
+    /// <summary>Lights outside user folders. The stage's get a collapsible folder in the list only, so it never enters saves or undo.</summary>
+    public IEnumerable<LightView> UnfiledLights(IReadOnlyList<LightView> lights, bool stage) =>
+        lights.Where(light => light.Stage == stage && FolderOf(SceneItem.Light(light.Id)) == null);
+
     /// <summary>Whether a folder hides the item: its folder or one above it has its hide on.</summary>
     public bool HiddenByFolder(SceneItem item) => placed.TryGetValue(item, out var id) && Hides(id);
 
