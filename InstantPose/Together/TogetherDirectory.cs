@@ -22,14 +22,14 @@ internal enum ContactKind
     Friend,
 }
 
-/// <summary>A party member or friend as the game lists them: content id, name, home world, the zone they are in (0 when unknown) and whether a sync plugin handles them near you.</summary>
-internal sealed record DirectoryContact(ulong ContentId, string Name, uint World, ContactKind Kind, uint Zone = 0, bool Synced = false);
+/// <summary>A party member or friend as the game lists them: content id, name, home world, whether their character is within 20 m of yours (only then they get a row) and whether a sync plugin handles them near you.</summary>
+internal sealed record DirectoryContact(ulong ContentId, string Name, uint World, ContactKind Kind, bool Near, bool Synced = false);
 
 /// <summary>
-/// Your character's content id, your zone, and your party members and friends: null while the game can't read them (a loading screen), when
+/// Your character's content id, and your party members and friends: null while the game can't read them (a loading screen), when
 /// the last read for the same character stands.
 /// </summary>
-internal sealed record DirectoryContacts(ulong Self, uint Zone, IReadOnlyList<DirectoryContact>? List);
+internal sealed record DirectoryContacts(ulong Self, IReadOnlyList<DirectoryContact>? List);
 
 /// <summary>What a row's button does: nothing, Join (knock), Asking… (greyed), Invite, Invited (greyed).</summary>
 internal enum DirectoryAction
@@ -43,10 +43,9 @@ internal enum DirectoryAction
 
 /// <summary>
 /// A mutual peer shown by its contact: the tag, the name as shown (with the world, or "Party member N" / "Friend N" under Hide player names), how
-/// you know them, whether they are in a lobby, whether a sync plugin handles them near you, their zone's name when it isn't yours, the button, and
-/// whether you confirmed it is them.
+/// you know them, whether they are in a lobby, whether a sync plugin handles them near you, the button, and whether you confirmed it is them.
 /// </summary>
-internal sealed record DirectoryRow(string Tag, string Name, ContactKind Kind, bool InLobby, bool Synced, string? Zone, DirectoryAction Action, PeerTrust Trust);
+internal sealed record DirectoryRow(string Tag, string Name, ContactKind Kind, bool InLobby, bool Synced, DirectoryAction Action, PeerTrust Trust);
 
 /// <summary>What a prompt asks: an invite to their lobby (Join / Dismiss), a knock on yours (Let in / Decline), or your own invite to someone you haven't confirmed (Send / Cancel).</summary>
 internal enum PromptKind
@@ -66,7 +65,8 @@ internal sealed record DirectoryPrompt(PromptKind Kind, string Tag, string Name,
 /// lobby flag changed; a character change reconnects with the new tag, and listing off disconnects (you see no one either). The contacts are read
 /// every <see cref="ReadEvery"/> through <paramref name="contacts"/> (null while logged out; a loading screen keeps the last read). A lost connection is made again after 1, 2, 4, 8,
 /// 15 and 30 s, then every 60 s, without end; a newer connection taking your tag (4005) stops it until listing or the character changes. Each
-/// mutual peer the directory lists is matched to its contact by tag and shown by the contact's local name, never by anything the relay sent.
+/// mutual peer the directory lists is matched to its contact by tag and shown by the contact's local name, never by anything the relay sent, and
+/// only while they are near you (a lobby works in one instance); knocks, invites and prompts already under way don't depend on that.
 /// Join knocks on a peer's lobby: "Asking…" until their <c>code</c> (joined through <paramref name="session"/>), their <c>no</c>, or no answer
 /// within <see cref="KnockWait"/> (a code that comes later, while a host asked first could still be letting you in, still joins, unless you
 /// are in or on your way to a lobby by then). A knock on your lobby (at most one from a peer each <see cref="KnockQuiet"/>) is answered at once with its code, or, with <paramref name="askFirst"/>, by a Let in /
@@ -85,7 +85,7 @@ internal sealed record DirectoryPrompt(PromptKind Kind, string Tag, string Name,
 /// </summary>
 internal sealed class TogetherDirectory(Func<IDirectoryLink> connect, TogetherSession session, Func<DirectoryContacts?> contacts, Func<TogetherIdentity?> identity,
     Func<bool> listed, Func<bool> askFirst, PresenceBook book, Func<long>? clockMilliseconds = null, Action<string>? notify = null, Func<bool>? hideNames = null,
-    Func<uint, string?>? worldName = null, Func<uint, string?>? zoneName = null, Action<PromptKind, string, string, long>? prompted = null) : IDisposable
+    Func<uint, string?>? worldName = null, Action<PromptKind, string, string, long>? prompted = null) : IDisposable
 {
     /// <summary>How often the contacts are read; how long a knock waits for its answer; how long Invite stays greyed; how long a knock and an invite prompt last, in milliseconds.</summary>
     public const long ReadEvery = 2000, KnockWait = 20_000, InvitedFor = 30_000, KnockPromptFor = 60_000, InvitePromptFor = 120_000;
@@ -180,7 +180,7 @@ internal sealed class TogetherDirectory(Func<IDirectoryLink> connect, TogetherSe
             _ => null,
         };
 
-    /// <summary>Each mutual peer that is one of your contacts, party first, then in the game's order.</summary>
+    /// <summary>Each mutual peer that is one of your contacts and near you, party first, then in the game's order.</summary>
     public IReadOnlyList<DirectoryRow> Rows
     {
         get
@@ -190,11 +190,10 @@ internal sealed class TogetherDirectory(Func<IDirectoryLink> connect, TogetherSe
             var rows = new List<(DirectoryRow Row, int Number)>();
             foreach (var peer in peers)
             {
-                if (!byTag.TryGetValue(peer.Tag, out var entry))
+                if (!byTag.TryGetValue(peer.Tag, out var entry) || !entry.Contact.Near)
                     continue;
                 var contact = entry.Contact;
-                var zone = contact.Zone != 0 && contact.Zone != read?.Zone ? zoneName?.Invoke(contact.Zone) : null;
-                rows.Add((new DirectoryRow(peer.Tag, Label(peer.Tag, true), contact.Kind, peer.Lobby, contact.Synced, zone, ActionOf(peer), book.Trust(peer.Tag, peer.Key)), entry.Number));
+                rows.Add((new DirectoryRow(peer.Tag, Label(peer.Tag, true), contact.Kind, peer.Lobby, contact.Synced, ActionOf(peer), book.Trust(peer.Tag, peer.Key)), entry.Number));
             }
             return [.. rows.OrderBy(row => row.Row.Kind).ThenBy(row => row.Number).Select(row => row.Row)];
         }

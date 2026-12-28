@@ -631,7 +631,6 @@ public sealed class Plugin : IAsyncDalamudPlugin
             new Together.PresenceBook(pluginInterface.GetPluginConfigDirectory(), message => log.Warning("{Message}", message)),
             hideNames: () => configuration.HidePlayerNames,
             worldName: world => data.GetExcelSheet<Lumina.Excel.Sheets.World>().TryGetRow(world, out var row) ? row.Name.ExtractText() : null,
-            zoneName: PlaceName,
             // Each prompt as a toast with its answer on it (Join / Dismiss, Let in / Decline), in and out of GPose.
             prompted: (kind, tag, text, lasts) => TogetherToasts.Show(notifications, () => directory, () => together, () => togetherDev?.EndGhost(), kind, tag, text, lasts));
         // The soft locks as the editors read them (G5b): another member's lock greys a light, prop or camera here and refuses its edits.

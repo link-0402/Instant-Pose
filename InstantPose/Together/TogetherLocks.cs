@@ -145,8 +145,8 @@ internal static class TogetherTexts
                                         "whether you're in a lobby, and who lists whom.\n" +
                                         "It never sees names, lobby codes or what you send each other.";
 
-    /// <summary>The directory's empty state: connected, and none of your party members or friends is there.</summary>
-    public const string NoPeople = "No party members or friends online with Instant Pose.";
+    /// <summary>The directory's empty state: connected, and none of your party members or friends near you is there.</summary>
+    public const string NoPeople = "No party members or friends with Instant Pose within 20 m.";
 
     /// <summary>
     /// A prompt's line: "{name} invites you to their lobby.", "{name} asks to join your lobby." or "Send {name} your lobby's code?", and for someone
@@ -164,7 +164,7 @@ internal static class TogetherTexts
         _ => "",
     };
 
-    /// <summary>A directory row's hint after the name: "party" or "friend", whether you haven't confirmed them, "in a lobby", "synced", and their zone when it isn't yours.</summary>
+    /// <summary>A directory row's hint after the name: "party" or "friend", whether you haven't confirmed them, "in a lobby" and "synced".</summary>
     public static string Flags(DirectoryRow row)
     {
         var flags = new List<string> { row.Kind == ContactKind.Party ? "party" : "friend" };
@@ -174,8 +174,6 @@ internal static class TogetherTexts
             flags.Add("in a lobby");
         if (row.Synced)
             flags.Add("synced");
-        if (row.Zone != null)
-            flags.Add(row.Zone);
         return string.Join(", ", flags);
     }
 

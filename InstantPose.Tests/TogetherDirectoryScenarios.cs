@@ -23,6 +23,7 @@ internal static partial class TogetherDirectoryScenarios
         Scenarios.Run(SealedMessages);
         Scenarios.Run(Frames);
         Scenarios.Run(MutualListing);
+        Scenarios.Run(OnlyNearListed);
         Scenarios.Run(HelloOnlyOnChange);
         Scenarios.Run(KnockLetsIn);
         Scenarios.Run(AskFirst);
@@ -184,6 +185,31 @@ internal static partial class TogetherDirectoryScenarios
         Done(people);
     }
 
+    static void OnlyNearListed()
+    {
+        var (_, _, people) = World("Ann", "Bea", "Cid");
+        var (ann, bea, cid) = (people[0], people[1], people[2]);
+        ann.Knows(bea, near: false);
+        ann.Knows(cid, ContactKind.Party, near: false);
+        bea.Knows(ann);
+        cid.Knows(ann);
+        Wait(people, 500);
+        Assertions.Check(ann.Directory.Peers.Count == 2 && ann.Directory.Rows.Count == 0 && ann.Directory.Status == null, "a friend and a party member far away: no rows");
+        ann.Trusts(bea);
+        ann.Session.Create(ann.Me);
+        Wait(people, 300);
+        bea.Directory.Join(ann.Tag);
+        Wait(people, 500);
+        Assertions.Check(bea.Session.InLobby, "a knock from someone not near is still answered");
+        ann.Contacts[0] = ann.Contacts[0] with { Near = true };
+        Wait(people, 2100);
+        Assertions.Check(ann.Directory.Rows is [{ Name: "Bea (Alpha)" }], "a friend comes near: listed at the next read, the party member still far isn't");
+        ann.Contacts[0] = ann.Contacts[0] with { Near = false };
+        Wait(people, 2100);
+        Assertions.Check(ann.Directory.Rows.Count == 0, "walked off: gone at the next read");
+        Done(people);
+    }
+
     static void HelloOnlyOnChange()
     {
         var (_, directory, people) = World("Ann", "Bea", "Cid");
@@ -194,9 +220,9 @@ internal static partial class TogetherDirectoryScenarios
         var hellos = ann.Directory.Hellos;
         Wait(people, 10_000);
         Assertions.Check(hellos == 1 && ann.Directory.Hellos == 1, $"one hello on connecting, none while nothing changes ({ann.Directory.Hellos})");
-        ann.Contacts[0] = ann.Contacts[0] with { Zone = 5, Synced = true };
+        ann.Contacts[0] = ann.Contacts[0] with { Near = false, Synced = true };
         Wait(people, 2100);
-        Assertions.Check(ann.Directory.Hellos == 1, "the same contacts read again (another zone, now synced) send nothing");
+        Assertions.Check(ann.Directory.Hellos == 1, "the same contacts read again (walked off, now synced) send nothing");
         ann.Knows(cid);
         Wait(people, 2100);
         Assertions.Check(ann.Directory.Hellos == 2, "a new contact: one hello with the new allow list at the next read (every 2 s)");
@@ -494,7 +520,7 @@ internal static partial class TogetherDirectoryScenarios
     {
         var (_, _, people) = World("Ann", "Bea", "Cid");
         var (ann, bea, cid) = (people[0], people[1], people[2]);
-        ann.Knows(cid, zone: 2);
+        ann.Knows(cid);
         ann.Knows(bea, ContactKind.Party);
         ann.Contacts[^1] = ann.Contacts[^1] with { Synced = true };
         bea.Knows(ann);
@@ -506,8 +532,8 @@ internal static partial class TogetherDirectoryScenarios
         bea.Session.Create(bea.Me);
         Wait(people, 500);
         Assertions.Check(ann.Directory.Rows is [{ Name: "Party member 1", Kind: ContactKind.Party } party, { Name: "Friend 1", Kind: ContactKind.Friend } friend] &&
-                         TogetherTexts.Flags(party) == "party, in a lobby, synced" && TogetherTexts.Flags(friend) == "friend, Limsa",
-            "Hide player names: Party member N and Friend N, party first; the hints: in a lobby, synced, a zone that isn't yours");
+                         TogetherTexts.Flags(party) == "party, in a lobby, synced" && TogetherTexts.Flags(friend) == "friend",
+            "Hide player names: Party member N and Friend N, party first; the hints: in a lobby, synced");
         bea.Directory.Invite(ann.Tag);
         Wait(people, 300);
         Assertions.Check(ann.Directory.Prompts is [{ Name: "Party member 1" } prompt] && TogetherTexts.Prompt(prompt) == "Party member 1 invites you to their lobby." &&
@@ -635,7 +661,7 @@ internal static partial class TogetherDirectoryScenarios
         var ann = people[0];
         const ulong rawId = 4242;
         var rawTag = PresenceTags.Tag(rawId);
-        ann.Contacts.Add(new DirectoryContact(rawId, "Raw", 40, ContactKind.Friend));
+        ann.Contacts.Add(new DirectoryContact(rawId, "Raw", 40, ContactKind.Friend, true));
         ann.Session.Create(ann.Me);
         // A peer's client knocking ten times a second, straight on the directory.
         using var keys = new PresenceKeys();
@@ -787,13 +813,13 @@ internal static partial class TogetherDirectoryScenarios
             var feed = new ChangeFeed(gestures, transforms, captures, new NoGame(), ids, clock);
             Session = new TogetherSession(lobby, ids, feed, new RemoteApply(new NoTarget(), ids, feed), clock);
             Directory = new TogetherDirectory(() => Broken ? new ClosedDirectoryLink("The relay couldn't be reached: test") : Tap = new Tap(directory()), Session,
-                () => LoggedIn ? new DirectoryContacts(Self, 1, Loading ? null : Contacts) : null, () => LoggedIn ? Me : null, () => Listed, () => AskFirst, Book, clock, Notices.Add,
-                () => Hide, world => world == 40 ? "Alpha" : null, zone => zone == 2 ? "Limsa" : null);
+                () => LoggedIn ? new DirectoryContacts(Self, Loading ? null : Contacts) : null, () => LoggedIn ? Me : null, () => Listed, () => AskFirst, Book, clock, Notices.Add,
+                () => Hide, world => world == 40 ? "Alpha" : null);
         }
 
         public string Tag => PresenceTags.Tag(Self);
 
-        public void Knows(Person other, ContactKind kind = ContactKind.Friend, uint zone = 0) => Contacts.Add(new DirectoryContact(other.Self, other.Name, 40, kind, zone));
+        public void Knows(Person other, ContactKind kind = ContactKind.Friend, bool near = true) => Contacts.Add(new DirectoryContact(other.Self, other.Name, 40, kind, near));
 
         public string Key
         {

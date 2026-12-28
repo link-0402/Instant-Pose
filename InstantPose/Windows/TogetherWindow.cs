@@ -235,8 +235,8 @@ internal sealed class TogetherWindow : ToolWindow
     /// <summary>
     /// Party &amp; friends (G6, section 3.15): the open prompts first (an invite's Join or Leave and join, Dismiss; a knock's Let in, Decline; your
     /// own invite's Send, Cancel to someone not confirmed yet), the two switches, the directory's problem, then a muted line while listing is off,
-    /// logged out or (re)connecting, else a row per party member or friend online with Instant Pose (Join, Asking…, Invite, Invited) or the empty
-    /// state.
+    /// logged out or (re)connecting, else a row per party member or friend within 20 m with Instant Pose (Join, Asking…, Invite, Invited) or the
+    /// empty state.
     /// </summary>
     private void DrawDirectory(TogetherSession lobby)
     {

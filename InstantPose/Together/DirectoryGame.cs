@@ -1,22 +1,28 @@
+using System.Numerics;
 using Dalamud.Game.ClientState.Objects.Enums;
 using Dalamud.Plugin;
 using Dalamud.Plugin.Ipc;
 using Dalamud.Plugin.Ipc.Exceptions;
 using Dalamud.Plugin.Services;
 using FFXIVClientStructs.FFXIV.Client.UI.Info;
+using InstantPose.Game;
 using Character = FFXIVClientStructs.FFXIV.Client.Game.Character.Character;
 
 namespace InstantPose.Together;
 
 /// <summary>
-/// The party and friends directory's game side (gpose-together-map section 3.15): your content id and zone, your party (the main group through
+/// The party and friends directory's game side (gpose-together-map section 3.15): your content id, your party (the main group through
 /// Dalamud's party list, a cross-world party through <c>InfoProxyCrossRealm</c>) and your whole friend list (<c>InfoProxyFriendList</c>,
-/// filled without the Friends window open; online friends with their zone), each marked synced when a sync plugin (Lightless, PlayerSync, Mare)
-/// lists their character's address near you. A sync plugin that isn't there gives no mark, and an IPC failing otherwise is logged once.
+/// filled without the Friends window open), each marked near when their character stands within <see cref="NearRange"/> of yours, and synced when
+/// a sync plugin (Lightless, PlayerSync, Mare) lists its address. A sync plugin that isn't there gives no mark, and an IPC failing otherwise is
+/// logged once.
 /// Framework thread only.
 /// </summary>
 internal sealed unsafe class DirectoryGame
 {
+    /// <summary>How close someone's character is to yours to be listed, in metres (<see cref="TogetherTexts.NoPeople"/> says it too).</summary>
+    private const float NearRange = 20;
+
     private static readonly string[] SyncPlugins = ["LightlessSync", "PlayerSync", "MareSynchronos"];
 
     private readonly IClientState clientState;
@@ -47,33 +53,41 @@ internal sealed unsafe class DirectoryGame
         if (self == 0)
             return null;
         var friends = InfoProxyFriendList.Instance();
-        if (objects.LocalPlayer is not { Address: not 0 } || friends == null)
-            return new DirectoryContacts(self, clientState.TerritoryType, null);
+        if (objects.LocalPlayer is not { Address: not 0 } you || friends == null)
+            return new DirectoryContacts(self, null);
+        var near = Near(you.Position);
         var synced = Synced();
         var list = new List<DirectoryContact>();
         var seen = new HashSet<ulong> { self };
-        void Add(ulong id, string name, uint world, ContactKind kind, uint zone)
+        void Add(ulong id, string name, uint world, ContactKind kind)
         {
             if (id != 0 && name.Length > 0 && seen.Add(id))
-                list.Add(new DirectoryContact(id, name, world, kind, zone, synced.Contains(id)));
+                list.Add(new DirectoryContact(id, name, world, kind, near.Contains(id), synced.Contains(id)));
         }
 
         foreach (var member in party)
-            Add((ulong)member.ContentId, member.Name.TextValue, member.World.RowId, ContactKind.Party, member.Territory.RowId);
+            Add((ulong)member.ContentId, member.Name.TextValue, member.World.RowId, ContactKind.Party);
         if (InfoProxyCrossRealm.IsCrossRealmParty())
         {
             var count = InfoProxyCrossRealm.GetPartyMemberCount();
             for (uint i = 0; i < count; i++)
                 if (InfoProxyCrossRealm.GetGroupMember(i) is var member && member != null)
-                    Add(member->ContentId, member->NameString, (uint)member->HomeWorld, ContactKind.Party, 0);
+                    Add(member->ContentId, member->NameString, (uint)member->HomeWorld, ContactKind.Party);
         }
         for (uint i = 0; i < friends->EntryCount; i++)
             if (friends->GetEntry(i) is var friend && friend != null)
-            {
-                var online = (friend->State & InfoProxyCommonList.CharacterData.OnlineStatus.Online) != 0;
-                Add(friend->ContentId, friend->NameString, friend->HomeWorld, ContactKind.Friend, online ? friend->Location : 0u);
-            }
-        return new DirectoryContacts(self, clientState.TerritoryType, list);
+                Add(friend->ContentId, friend->NameString, friend->HomeWorld, ContactKind.Friend);
+        return new DirectoryContacts(self, list);
+    }
+
+    /// <summary>The content ids of the players within <see cref="NearRange"/> of <paramref name="you"/>, by where they stand in the world (GPose copies left out).</summary>
+    private HashSet<ulong> Near(Vector3 you)
+    {
+        var near = new HashSet<ulong>();
+        foreach (var gameObject in objects)
+            if (gameObject.ObjectKind == ObjectKind.Pc && !GPoseIndices.InRange(gameObject.ObjectIndex) && Vector3.Distance(gameObject.Position, you) <= NearRange)
+                near.Add(((Character*)gameObject.Address)->ContentId);
+        return near;
     }
 
     /// <summary>The content ids of the characters near you that a sync plugin handles.</summary>
