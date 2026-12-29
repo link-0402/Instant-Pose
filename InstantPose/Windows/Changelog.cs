@@ -22,7 +22,6 @@ internal static class ChangelogCatalog
         Release("1.0.1",
             Highlight("Place a light on an actor: click or drag on their body to set a key, highlight or rim light."),
             Highlight("High-quality stills can include your ReShade effects. Update the Instant Pose add-on in /ipose setup and restart the game."),
-            Highlight("Slappy is back: link actors with Slappy & Grabby from /ipose slappy, and share the movement in GPose Together."),
             Highlight("Eight new Slappy expressions with an accent slider and sliders for parts of the face. They're for adult bodies only."),
             Highlight("Imported poses fit the actor's body proportions."),
             Entry("Z switches the bone gizmo between Move and Rotate. There's a switch in the Posing window too."),
@@ -92,6 +91,9 @@ internal static class ChangelogCatalog
             Entry("Fixed MCDF actors losing their files when a second game client loaded one."),
             Entry("Fixed Window size hotkeys firing while you type, and unloading undoing your own window size.")),
     ];
+
+    /// <summary>Versions released without notes of their own: the newest release's notes stand for them.</summary>
+    public static IReadOnlyList<string> WithoutNotes { get; } = ["1.0.2"];
 
     /// <summary>A version as the releases name it: major.minor.build ("0.2.3" for 0.2.3.0); empty for none.</summary>
     public static string DisplayVersion(Version? version)

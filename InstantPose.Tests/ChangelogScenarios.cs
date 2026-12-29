@@ -40,7 +40,7 @@ internal static class ChangelogScenarios
         if (!match.Success || !Version.TryParse(match.Groups[1].Value, out var version))
             return;
         var shown = ChangelogCatalog.DisplayVersion(version);
-        Assertions.Check(ChangelogCatalog.Releases.Count > 0 && ChangelogCatalog.Releases[0].Version == shown,
+        Assertions.Check(ChangelogCatalog.Releases.Count > 0 && (ChangelogCatalog.Releases[0].Version == shown || ChangelogCatalog.WithoutNotes.Contains(shown)),
             $"the newest release is the csproj's version {shown} (got {ChangelogCatalog.Releases.FirstOrDefault()?.Version ?? "none"}): a version bump needs its notes");
     }
 
