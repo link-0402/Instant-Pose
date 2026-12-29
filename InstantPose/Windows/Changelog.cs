@@ -19,6 +19,23 @@ internal static class ChangelogCatalog
 {
     public static IReadOnlyList<ChangelogRelease> Releases { get; } =
     [
+        Release("1.0.1",
+            Highlight("Place a light on an actor: click or drag on their body to set a key, highlight or rim light."),
+            Highlight("High-quality stills can include your ReShade effects. Update the Instant Pose add-on in /ipose setup and restart the game."),
+            Highlight("Slappy is back: link actors with Slappy & Grabby from /ipose slappy, and share the movement in GPose Together."),
+            Highlight("Eight new Slappy expressions with an accent slider and sliders for parts of the face. They're for adult bodies only."),
+            Highlight("Imported poses fit the actor's body proportions."),
+            Entry("Z switches the bone gizmo between Move and Rotate. There's a switch in the Posing window too."),
+            Entry("With IK on, dragging a forearm swings the elbow and the hand stays where it is."),
+            Entry("The + next to Cameras adds a camera at the current view right away."),
+            Entry("Duty lights are grouped in their own folder in the scene list."),
+            Entry("Appearance edits your own character when no actor is picked."),
+            Entry("GPose Together lists only party members and friends within 20 m of you."),
+            Entry("Fixed actor placement, motion freeze and appearance changes not syncing properly in GPose Together."),
+            Entry("Fixed bone dots and gizmos not lining up with the fitted ReShade preview."),
+            Entry("Fixed bands in ambient occlusion at close range."),
+            Entry("Fixed silhouette rim light showing on eyelids and other shallow folds."),
+            Entry("Fixed diagonal streaks in bounce lighting.")),
         Release("1.0.0",
             Highlight("Hand contact: drag a hand onto a body and the palm rests on it."),
             Highlight("Place on body: click a spot on a body to put the selected hand there. It's under Reach to."),
