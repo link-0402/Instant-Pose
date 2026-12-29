@@ -1,3 +1,4 @@
+using InstantPose.Game;
 using InstantPose.Posing;
 
 namespace InstantPose.Windows;
@@ -17,6 +18,10 @@ internal sealed partial class PoseEditor
     /// <summary>Why the chosen actor can't wear a named expression, or null (<see cref="NamedFaces.Refusal"/>).</summary>
     public string? FaceRefusal =>
         Actor is not { } actor ? "No actor selected." : NamedFaces.Refusal(actor.Body.IsHuman && actor.Body.RaceSexId != 0, actor.Body.Model);
+
+    /// <summary>Whether the chosen actor's body is an adult's (<see cref="NamedFace.AdultsOnly"/>).</summary>
+    public unsafe bool FaceAdult =>
+        session.Tracker.Find(ActorIndex) is { } tracked && AnimationPlayer.SlappyPairs(session.Tracker.Validate(tracked));
 
     /// <summary>The named expression the chosen actor wears, null for none.</summary>
     public WornFace? FaceWorn => Actor != null ? session.Expressions.Get(ActorIndex)?.Worn : null;
@@ -44,6 +49,11 @@ internal sealed partial class PoseEditor
     /// </summary>
     public bool FacePick(NamedFace? face, bool mouth = false)
     {
+        if (face is { AdultsOnly: true } && !FaceAdult)
+        {
+            LastGesture = $"{face.Name}: only adult bodies can wear Slappy's expressions.";
+            return false;
+        }
         var worn = FaceWorn;
         var combine = FaceCombine;
         var next = new WornFace(mouth ? worn?.Eyes : face, mouth ? face : combine ? worn?.Mouth : null, combine,

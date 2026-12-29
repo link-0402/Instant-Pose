@@ -13,6 +13,9 @@ namespace InstantPose.Posing;
 internal sealed record NamedFace(string Id, string Name, ImmutableSortedDictionary<string, MotionTransform> Bones,
     ImmutableSortedDictionary<string, MotionTransform>? Accent = null)
 {
+    /// <summary>Slappy's styles (the ones with an accent) are offered and put on adult bodies only, as the rest of Slappy (<c>SlappyPairs.Adult</c>).</summary>
+    public bool AdultsOnly => Accent != null;
+
     public static bool Same(NamedFace? a, NamedFace? b) =>
         ReferenceEquals(a, b) || a != null && b != null && a.Id == b.Id && a.Name == b.Name && a.Bones.SequenceEqual(b.Bones) &&
         (a.Accent == b.Accent || a.Accent != null && b.Accent != null && a.Accent.SequenceEqual(b.Accent));

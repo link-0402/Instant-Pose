@@ -154,7 +154,8 @@ internal sealed class FacePicker(Action closeOnEscape)
         {
             // Copies: a click may rename or delete one, or change the favourites.
             var yours = store.Faces.Where(face => NamedFaces.Matches(face, search)).ToArray();
-            var all = builtIn.Faces.Where(face => NamedFaces.Matches(face, search)).ToArray();
+            var adult = editor.FaceAdult;
+            var all = builtIn.Faces.Where(face => (adult || !face.AdultsOnly) && NamedFaces.Matches(face, search)).ToArray();
             var favourites = all.Where(face => editor.IsFavouriteFace(face.Id)).ToArray();
             if (search.Trim().Length == 0 && ImGui.Selectable("None", worn == null))
                 editor.FacePick(null, mouth);
