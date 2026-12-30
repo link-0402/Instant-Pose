@@ -7,7 +7,7 @@ using LinkUi;
 
 namespace InstantPose.Windows;
 
-/// <summary>The same picker and variant controls beside Studio set and in the prop catalogue and inspector.</summary>
+/// <summary>Custom props in the Props catalogue and the selected prop's mod options.</summary>
 internal sealed class MinionPanel(Configuration config, Action save, Action closeOnEscape)
 {
     private static readonly string[] Categories = ["Environment", "Props"];
@@ -16,34 +16,8 @@ internal sealed class MinionPanel(Configuration config, Action save, Action clos
     private bool all;
     private string search = string.Empty;
     private MinionEntry? picked;
-    private string? problem;
 
-    public void World(PoseSession session, string? held)
-    {
-        Ui.SectionHeader("Custom props");
-        if (Picker(session, held) is { } placed)
-            problem = placed.Problem;
-        if (problem != null)
-            Ui.HintWrapped(problem);
-        foreach (var prop in session.Props.Views)
-        {
-            if (prop.Minion == null)
-                continue;
-            ImGui.PushID(prop.Id);
-            if (ImGui.CollapsingHeader($"{prop.Label}###custom-prop", ImGuiTreeNodeFlags.DefaultOpen))
-            {
-                var locked = held ?? session.HeldBy(Together.SceneKind.Prop, prop.Id);
-                using var disabled = Ui.Disabled(locked != null);
-                if (Ui.IconTextButton(FontAwesomeIcon.Trash, "Remove prop", locked, enabled: locked == null))
-                    problem = session.Props.Delete(prop.Id);
-                else
-                    Options(session, prop);
-            }
-            ImGui.PopID();
-        }
-    }
-
-    public (PropView? Prop, string? Problem)? Picker(PoseSession session, string? held = null)
+    public (PropView? Prop, string? Problem)? Picker(PoseSession session)
     {
         var catalog = session.Minions;
         var refusal = catalog.Refusal;
@@ -111,10 +85,10 @@ internal sealed class MinionPanel(Configuration config, Action save, Action clos
         }
         if (picked != null)
             DrawCategory(picked.Choice.Source);
-        var blocked = held ?? refusal ?? (session.Props.Count >= PropSpawns.MaxProps ? PropSpawns.Full : null);
+        var blocked = refusal ?? (session.Props.Count >= PropSpawns.MaxProps ? PropSpawns.Full : null);
         var place = Ui.IconTextButton(FontAwesomeIcon.Cube, "Place prop", blocked ?? "Place around your character, facing the same way.",
             enabled: blocked == null && picked != null);
-        Ui.HelpTip("Each click adds a copy. Move or scale it under Props. Each GPose Together member needs the same mod version. Use Hide the zone under Void to clear scenery.");
+        Ui.HelpTip("Each click adds a copy. Move or scale it under Props. Each GPose Together member needs the same mod version. Use Hide the zone in World under Scenery to clear the area.");
         if (refusal != null)
             Ui.HintWrapped(refusal);
         if (!place || picked == null || blocked != null)
@@ -148,17 +122,15 @@ internal sealed class MinionPanel(Configuration config, Action save, Action clos
         Ui.Tooltip("Saved in your library for this mod and minion, across all copies.");
     }
 
-    public void Options(PoseSession session, PropView prop)
+    public void Options(PoseSession session, PropView prop, bool locked)
     {
         if (prop.Minion is not { } choice)
             return;
-        DrawCategory(choice.Source);
         var props = session.Props;
-        var loaded = props.Loaded(prop.Id);
         if (prop.Problem != null)
         {
             Ui.HintWrapped(prop.Problem);
-            if (Ui.IconTextButton(FontAwesomeIcon.SyncAlt, "Refresh and retry"))
+            if (Ui.IconTextButton(FontAwesomeIcon.SyncAlt, "Refresh and retry", enabled: !locked))
             {
                 session.Minions.Refresh();
                 props.Retry(prop.Id);
@@ -168,6 +140,11 @@ internal sealed class MinionPanel(Configuration config, Action save, Action clos
             Ui.Hint("Loading minion prop");
         else if (prop.Hidden)
             Ui.Hint("Hidden in Props");
+        if (!UiHelpers.Section("prop-mod-options", "Mod options", defaultOpen: true))
+            return;
+        using var disabled = Ui.Disabled(locked);
+        DrawCategory(choice.Source);
+        var loaded = props.Loaded(prop.Id);
         if (loaded?.Mod is not { } mod)
             return;
         Ui.HintWrapped($"{mod.Author} · {loaded.Name}");

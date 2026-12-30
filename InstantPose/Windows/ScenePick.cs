@@ -6,6 +6,7 @@ namespace InstantPose.Windows;
 /// the overlay, the hotkeys and the GPose target sync change too. LightFolder is a Lights folder (<c>LightFolderPanel.Folder</c>), whose
 /// lighting setup panel the details show (lighting-setups-map L3). ShaderLights is the Lights group's Shader lights row (the render hook's
 /// G-Buffer lights, <c>ShaderLightsPanel</c>). Pure; the offline tests compile this file.
+/// StudioSet is the single active layout under Props. Its pieces have no individual prop IDs.
 /// </summary>
 internal enum ScenePick
 {
@@ -19,6 +20,7 @@ internal enum ScenePick
     WorldLights,
     LightFolder,
     ShaderLights,
+    StudioSet,
 }
 
 /// <summary>
@@ -35,6 +37,10 @@ internal static class ScenePicks
 
     /// <summary>Whether the undo keys act on the scene (<c>SceneHistory</c>) while this is picked: all but an actor, which has its pose, and a camera, which has its own undo.</summary>
     public static bool SceneUndo(ScenePick pick) => pick is not (ScenePick.None or ScenePick.Actor or ScenePick.Camera);
+
+    /// <summary>Return to Props when the selected studio disappears, so Undo can still restore it.</summary>
+    public static ScenePick ResolveStudio(ScenePick pick, bool hasStudio) =>
+        pick == ScenePick.StudioSet && !hasStudio ? ScenePick.Prop : pick;
 
     /// <summary>
     /// The list's drawn height: the <paramref name="stored"/> one, at least <paramref name="minList"/>, but never so tall that the details get

@@ -73,22 +73,46 @@ internal sealed class EffectsPanel(Action closeOnEscape)
             Ui.Banner("fx-problem", Severity.Warning, err);
 
         DrawPresets(session, fx);
+        ImGui.Spacing();
+        Ui.SectionHeader("Lighting");
         DrawDepthLighting(fx);
-        DrawDepthBackdrop(session, fx);
         DrawDropShadow(session, fx);
-        DrawParticles(session, fx);
+        DrawSsgi(fx);
         DrawGodRays(session, fx, places);
+
+        ImGui.Spacing();
+        Ui.SectionHeader("Scene");
+        DrawDepthBackdrop(session, fx);
+        DrawParticles(session, fx);
+
+        ImGui.Spacing();
+        Ui.SectionHeader("Lens & colour");
         DrawBloomFlare(fx);
         DrawBokehDof(session, fx, places);
         DrawColorGrade(session, fx);
+
+        ImGui.Spacing();
+        Ui.SectionHeader("Experimental");
         DrawEngineHooks(fx);
-        DrawSsgi(fx);
+    }
+
+    // Keep an active effect's rendering failure visible even when its controls are folded.
+    private static bool EffectSection(string id, string title, bool enabled, string? failure = null)
+    {
+        var open = UiHelpers.Section(id, title, enabled ? "On" : "Off");
+        if (enabled && failure != null)
+            Ui.Banner($"{id}-problem", Severity.Warning, failure);
+        return open;
     }
 
     private void DrawSsgi(PostFxController fx)
     {
         var s = fx.Ssgi;
-        Ui.SectionHeader("Bounce lighting (SSGI)", s.Enabled ? "On" : "Off");
+        var open = EffectSection("fx-gi", "Bounce lighting (SSGI)", s.Enabled);
+        if (s.Enabled && (open || !fx.Status.GBufferActive))
+            DrawGBufferStatus(fx.Status, "fx-gi-gbuf", "bounce light");
+        if (!open)
+            return;
 
         var edit = new EffectEdit<SsgiSettings>(s, closeOnEscape);
         edit.Checkbox("Enable screen-space GI##fx-gi-on", s.Enabled, static (n, v) => n with { Enabled = v });
@@ -100,7 +124,6 @@ internal sealed class EffectsPanel(Action closeOnEscape)
                 problem = fx.SetSsgi(edit.Next);
             return;
         }
-        DrawGBufferStatus(fx.Status, "fx-gi-gbuf", "bounce light");
 
         if (EffectRows.Presets(SsgiPresets.Names, "##fx-gi-preset-") is { } preset)
             problem = fx.ApplySsgiPreset(preset);
@@ -129,11 +152,10 @@ internal sealed class EffectsPanel(Action closeOnEscape)
     private void DrawEngineHooks(PostFxController fx)
     {
         var s = fx.EngineHooks;
-        var st = fx.Status;
-        Ui.SectionHeader("Experimental (Engine Hooks)", s.AnyEnabled ? "On" : "Off");
-        if (!ImGui.TreeNode("Experimental engine captures###fx-experimental"))
+        if (!EffectSection("fx-experimental", "Engine captures", s.AnyEnabled))
             return;
 
+        var st = fx.Status;
         var edit = new EffectEdit<EngineHooksSettings>(s, closeOnEscape);
         edit.Checkbox("[Experimental] Capture G-Buffer MRTs##fx-eh-gbuf", edit.Next.CaptureGBuffer, static (n, v) => n with { CaptureGBuffer = v });
         Ui.Tooltip("Captures FFXIV's opaque solid G-Buffer (Normals, Material/ORM, Albedo) for inspection and upcoming PBR shader lights / SSGI.");
@@ -150,14 +172,17 @@ internal sealed class EffectsPanel(Action closeOnEscape)
 
         if (edit.Changed)
             problem = fx.SetEngineHooks(edit.Next);
-
-        ImGui.TreePop();
     }
 
     private void DrawDepthLighting(PostFxController fx)
     {
         var s = fx.DepthLighting;
-        Ui.SectionHeader("Contact shadows & rim", s.Enabled ? "On" : "Off");
+        var open = EffectSection("fx-dl", "Contact shadows & rim", s.Enabled);
+        // Hooked: effects are drawing now (Disable unhooks outside GPose); FramesRendered alone never resets.
+        if (s.Enabled && s.AoEnabled && fx.Status is { Hooked: true, FramesRendered: > 0, GBufferActive: false })
+            Ui.HintWrapped("Surface data is missing, so the shadows are rougher and coloured bounce is off.");
+        if (!open)
+            return;
 
         var edit = new EffectEdit<DepthLightingSettings>(s, closeOnEscape);
         edit.Checkbox("Enable contact shadows & rim##fx-dl-on", s.Enabled, static (n, v) => n with { Enabled = v });
@@ -200,8 +225,8 @@ internal sealed class EffectsPanel(Action closeOnEscape)
     private void DrawDropShadow(PoseSession session, PostFxController fx)
     {
         var s = fx.DropShadow;
-        var host = session.PostFxHost;
-        Ui.SectionHeader("Drop shadow", s.Enabled ? "On" : "Off");
+        if (!EffectSection("fx-ds", "Drop shadow", s.Enabled, session.PostFxHost.LastDropShadowProblem))
+            return;
 
         var edit = new EffectEdit<DropShadowSettings>(s, closeOnEscape);
         edit.Checkbox("Enable drop shadow##fx-ds-on", s.Enabled, static (n, v) => n with { Enabled = v });
@@ -214,8 +239,6 @@ internal sealed class EffectsPanel(Action closeOnEscape)
             return;
         }
 
-        if (host.LastDropShadowProblem is { } dsErr)
-            Ui.Banner("fx-ds-problem", Severity.Warning, dsErr);
         Ui.HintWrapped("Follows the picked actors, or the focus actor when none is picked.");
 
         edit.Colour("Colour", "##fx-ds-color", edit.Next.Color, static (n, v) => n with { Color = v });
@@ -273,10 +296,6 @@ internal sealed class EffectsPanel(Action closeOnEscape)
         edit.Combo("Quality", "##fx-dl-aoq", "##fx-dl-aoq-", AoQualityNames, (int)edit.Next.AoQuality, static (n, v) => n with { AoQuality = (AoQuality)v },
             help: "Higher settings look cleaner and cost more FPS. A still camera sharpens the result at any setting.");
 
-        // Hooked: effects are drawing now (Disable unhooks outside GPose); FramesRendered alone never resets.
-        if (fx.Status is { Hooked: true, FramesRendered: > 0, GBufferActive: false })
-            Ui.HintWrapped("Surface data is missing, so the shadows are rougher and coloured bounce is off.");
-
         if (ImGui.TreeNode("More###fx-dl-ao-more"))
         {
             edit.Slider("Protect highlights", "##fx-dl-aoprot", edit.Next.AoProtectHighlights, 0f, 1f, "%.2f", static (n, v) => n with { AoProtectHighlights = v },
@@ -325,7 +344,8 @@ internal sealed class EffectsPanel(Action closeOnEscape)
     {
         var s = fx.Backdrop;
         var host = session.PostFxHost;
-        Ui.SectionHeader("Depth backdrop", s.Enabled ? "On" : "Off");
+        if (!EffectSection("fx-bd", "Depth backdrop", s.Enabled, host.LastBackdropProblem))
+            return;
 
         var edit = new EffectEdit<BackdropSettings>(s, closeOnEscape);
         edit.Checkbox("Enable depth backdrop##fx-bd-on", s.Enabled, static (n, v) => n with { Enabled = v });
@@ -337,9 +357,6 @@ internal sealed class EffectsPanel(Action closeOnEscape)
                 problem = fx.SetBackdrop(edit.Next);
             return;
         }
-
-        if (host.LastBackdropProblem is { } bdErr)
-            Ui.Banner("fx-bd-problem", Severity.Warning, bdErr);
 
         if (EffectRows.Presets(BackdropPresets.Names, "##fx-bd-preset-", static name => $"Apply the {name} backdrop preset without changing depth cutoff.", wholeId: true) is { } preset)
             problem = fx.ApplyBackdropPreset(preset);
@@ -415,7 +432,8 @@ internal sealed class EffectsPanel(Action closeOnEscape)
     {
         var s = fx.Particles;
         var host = session.PostFxHost;
-        Ui.SectionHeader("Atmospheric particles", s.Enabled ? "On" : "Off");
+        if (!EffectSection("fx-pt", "Atmospheric particles", s.Enabled, host.LastParticleProblem))
+            return;
 
         var edit = new EffectEdit<ParticleSettings>(s, closeOnEscape);
         edit.Checkbox("Enable GPU particles##fx-pt-on", s.Enabled, static (n, v) => n with { Enabled = v });
@@ -427,9 +445,6 @@ internal sealed class EffectsPanel(Action closeOnEscape)
                 problem = fx.SetParticles(edit.Next);
             return;
         }
-
-        if (host.LastParticleProblem is { } ptErr)
-            Ui.Banner("fx-pt-problem", Severity.Warning, ptErr);
 
         if (EffectRows.Presets(ParticlePresets.Names, "##fx-pt-preset-", static name => $"Apply the {name} particle preset.") is { } preset)
             problem = fx.ApplyParticlePreset(preset);
@@ -467,7 +482,8 @@ internal sealed class EffectsPanel(Action closeOnEscape)
     private void DrawBloomFlare(PostFxController fx)
     {
         var s = fx.BloomFlare;
-        Ui.SectionHeader("Bloom & anamorphic flares", s.Enabled ? "On" : "Off");
+        if (!EffectSection("fx-bloom", "Bloom & anamorphic flares", s.Enabled))
+            return;
 
         var edit = new EffectEdit<BloomFlareSettings>(s, closeOnEscape);
         edit.Checkbox("Enable bloom & flares##fx-bloom-on", s.Enabled, static (n, v) => n with { Enabled = v });
@@ -519,7 +535,8 @@ internal sealed class EffectsPanel(Action closeOnEscape)
     {
         var s = fx.ColorGrade;
         var host = session.PostFxHost;
-        Ui.SectionHeader("Colour grading & LUTs", s.Enabled ? "On" : "Off");
+        if (!EffectSection("fx-grade", "Colour grading & LUTs", s.Enabled, host.LastGradeProblem))
+            return;
 
         var edit = new EffectEdit<ColorGradeSettings>(s, closeOnEscape);
         edit.Checkbox("Enable colour grading##fx-grade-on", s.Enabled, static (n, v) => n with { Enabled = v });
@@ -531,9 +548,6 @@ internal sealed class EffectsPanel(Action closeOnEscape)
                 problem = fx.SetColorGrade(edit.Next);
             return;
         }
-
-        if (host.LastGradeProblem is { } lutErr)
-            Ui.Banner("fx-grade-problem", Severity.Warning, lutErr);
 
         if (EffectRows.Presets(ColorGradePresets.Names, "##fx-grade-preset-", static name => $"Apply the {name} colour grade without clearing your selected .cube LUT.") is { } preset)
             problem = fx.ApplyColorGradePreset(preset);
@@ -606,7 +620,8 @@ internal sealed class EffectsPanel(Action closeOnEscape)
     {
         var s = fx.BokehDof;
         var host = session.PostFxHost;
-        Ui.SectionHeader("Bokeh depth of field", s.Enabled ? "On" : "Off");
+        if (!EffectSection("fx-dof", "Bokeh depth of field", s.Enabled))
+            return;
 
         var edit = new EffectEdit<DofSettings>(s, closeOnEscape);
         edit.Checkbox("Enable bokeh DoF##fx-dof-on", s.Enabled, static (n, v) => n with { Enabled = v });
@@ -754,12 +769,13 @@ internal sealed class EffectsPanel(Action closeOnEscape)
     private void DrawPresets(PoseSession session, PostFxController fx)
     {
         var store = session.PostFxPresets;
-        if (!ImGui.CollapsingHeader($"Effects presets ({store.Presets.Count})###fx-presets"))
-            return;
+        var open = UiHelpers.Section("fx-presets", "Effects presets", store.Presets.Count.ToString());
         if (store.Unsaved)
             Ui.Hint("Test changes, not saved.");
         if (store.Problem is { } stored)
             Ui.Banner("fx-preset-store", Severity.Warning, stored);
+        if (!open)
+            return;
 
         var buttonWidth = UiHelpers.IconTextButtonWidth(FontAwesomeIcon.Save, "Replace");
         ImGui.SetNextItemWidth(MathF.Max(80 * Theme.Current.Metrics.Scale, ImGui.GetContentRegionAvail().X - buttonWidth - ImGui.GetStyle().ItemSpacing.X));
@@ -829,7 +845,8 @@ internal sealed class EffectsPanel(Action closeOnEscape)
     {
         var s = fx.GodRays;
         var status = fx.Status;
-        Ui.SectionHeader("God rays", s.Enabled ? "On" : "Off");
+        if (!EffectSection("fx-godrays", "God rays", s.Enabled))
+            return;
 
         var edit = new EffectEdit<GodRaySettings>(s, closeOnEscape);
         edit.Checkbox("Enable god rays##fx-godrays-on", s.Enabled, static (n, v) => n with { Enabled = v });

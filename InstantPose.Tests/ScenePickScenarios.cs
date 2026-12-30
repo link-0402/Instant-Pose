@@ -12,6 +12,7 @@ internal static class ScenePickScenarios
     {
         Scenarios.Run(LightsShown);
         Scenarios.Run(AppearanceActor);
+        Scenarios.Run(StudioRemoval);
         Scenarios.Run(Tabs);
         Scenarios.Run(ListHeight);
     }
@@ -19,7 +20,7 @@ internal static class ScenePickScenarios
     static void LightsShown()
     {
         Assertions.Check(ScenePicks.LightsShown(ScenePick.Light) && ScenePicks.LightsShown(ScenePick.WorldLights), "a light or the world lights: the lights show");
-        foreach (var pick in new[] { ScenePick.None, ScenePick.World, ScenePick.Camera, ScenePick.Actor, ScenePick.Prop, ScenePick.LightFolder })
+        foreach (var pick in new[] { ScenePick.None, ScenePick.World, ScenePick.Camera, ScenePick.Actor, ScenePick.Prop, ScenePick.StudioSet, ScenePick.LightFolder })
             Assertions.Check(!ScenePicks.LightsShown(pick), $"{pick}: the bones show, not the lights");
     }
 
@@ -32,11 +33,23 @@ internal static class ScenePickScenarios
         Assertions.Check(ScenePicks.AppearanceActor(ScenePick.None, 205, -1) == -1, "without your copy there is no fallback actor");
     }
 
+    static void StudioRemoval()
+    {
+        Assertions.Check(ScenePicks.SceneUndo(ScenePick.StudioSet), "studio set changes use the scene history");
+        Assertions.Check(ScenePicks.ResolveStudio(ScenePick.StudioSet, true) == ScenePick.StudioSet, "an active set stays selected");
+        var after = ScenePicks.ResolveStudio(ScenePick.StudioSet, false);
+        Assertions.Check(after == ScenePick.Prop && ScenePicks.SceneUndo(after), "removing the selected set keeps scene undo in Props");
+        Assertions.Check(ScenePicks.ResolveStudio(ScenePick.World, false) == ScenePick.World, "a set removed elsewhere leaves World selected");
+    }
+
     static void Tabs()
     {
         var tabs = new DetailTabs();
         Assertions.Check(tabs.Get(ScenePick.Light, 4) == 0, "nothing set: the first tab");
         tabs.Set(ScenePick.Light, 2, 4);
+        Assertions.Check(tabs.Get(ScenePick.World, 4) == 0, "World starts on Zone");
+        tabs.Set(ScenePick.World, 1, 4);
+        Assertions.Check(tabs.Get(ScenePick.Light, 4) == 2 && tabs.Get(ScenePick.World, 4) == 1, "World and Light keep independent tabs");
         Assertions.Check(tabs.Get(ScenePick.Light, 4) == 2, "set: the tab holds for the next light row");
         Assertions.Check(tabs.Get(ScenePick.Camera, 5) == 0, "another kind keeps its own tab");
         tabs.Set(ScenePick.Camera, 3, 5);

@@ -100,6 +100,7 @@ internal sealed class SceneWindow : ToolWindow
     private (string Search, int Kind, int Count)? npcFoundFor;
     private NpcEntry[] npcFound = [];
     private bool openCatalog;
+    private bool revealPlacement;
     // The header's reference images button was clicked: its popup opens in the content's scope.
     private bool openReferences;
     // The splitter moved the list's height during the drag under way: saved when it is let go.
@@ -178,6 +179,9 @@ internal sealed class SceneWindow : ToolWindow
             Ui.Banner("autosave-problem", Severity.Warning, unsaved);
         if (problem != null)
             Ui.Banner("scene-window-problem", Severity.Warning, problem);
+        var next = ScenePicks.ResolveStudio(posing.Pick, session.StudioSets.Layout != null);
+        if (next != posing.Pick)
+            Show(next);
         DrawSplit();
     }
 
@@ -317,11 +321,15 @@ internal sealed class SceneWindow : ToolWindow
         }
         if (posing.Props is { } props)
         {
-            // A placing the catalog refused shows in the window's banner: the prop editor's shows only while a prop is picked.
-            if (props.DrawCatalog(session, out var refused))
-                Show(ScenePick.Prop);
-            if (refused != null)
-                problem = refused;
+            var placed = props.DrawCatalog(session, out var issue);
+            if (placed != ScenePick.None)
+            {
+                folded.Remove(SceneGroup.Props);
+                revealPlacement = true;
+                Show(placed);
+            }
+            if (placed != ScenePick.None || issue != null)
+                problem = issue;
         }
         DrawRename();
         DrawConfirm();
@@ -355,10 +363,18 @@ internal sealed class SceneWindow : ToolWindow
             if (Ui.TabStrip("details-tabs", names, ref tab))
                 Tabs.Set(posing.Pick, tab, names.Length);
         }
-        // The World editor's GPose Together control banner, also outside the child so it stays in view.
-        if (posing.Pick == ScenePick.World && session.GPose.IsGPosing)
+        // World and the studio set share the same control banner. Keep it above the scroll area.
+        if (posing.Pick is ScenePick.World or ScenePick.StudioSet)
             WorldPanel.DrawHeldBanner(session);
-        if (ImGui.BeginChild("scene-details", Vector2.Zero))
+        // Keep each World page's scroll and folding state independent of the other pages and editors.
+        var details = posing.Pick switch
+        {
+            ScenePick.World => $"scene-world-{tab}",
+            ScenePick.StudioSet => "scene-studio",
+            ScenePick.Prop => "scene-prop",
+            _ => "scene-details",
+        };
+        if (ImGui.BeginChild(details, Vector2.Zero))
         {
             switch (posing.Pick)
             {
@@ -367,6 +383,9 @@ internal sealed class SceneWindow : ToolWindow
                     break;
                 case ScenePick.Prop:
                     posing.Props?.Draw(session, editor, posing.Places);
+                    break;
+                case ScenePick.StudioSet:
+                    posing.Props?.DrawStudio(session);
                     break;
                 case ScenePick.Light:
                     posing.Lights.Draw(session, roster, editor, tab);
@@ -381,7 +400,7 @@ internal sealed class SceneWindow : ToolWindow
                     posing.Camera.Draw(session, posing.FreeKeys, editor.HotkeyTable, roster, posing.Cutscene, dialogs, editor, posing.Places);
                     break;
                 case ScenePick.World:
-                    posing.World.Draw(session);
+                    posing.World.Draw(session, tab);
                     break;
                 case ScenePick.Effects:
                     posing.Still.Draw(session);
@@ -398,13 +417,11 @@ internal sealed class SceneWindow : ToolWindow
         ImGui.EndChild();
     }
 
-    /// <summary>
-    /// The picked kind's tab names, or null for a single page (R1b: the Light editor's; R2 adds Camera, World and Actor here, each with its
-    /// editor taking the tab). The world lights row and a lights folder stay single pages.
-    /// </summary>
+    /// <summary>The selected editor's fixed tabs, or null for a single page.</summary>
     private string[]? DetailTabNames() => posing.Pick switch
     {
         ScenePick.Light => posing.Lights.Tabs(session),
+        ScenePick.World => WorldPanel.Tabs,
         _ => null,
     };
 
@@ -415,6 +432,7 @@ internal sealed class SceneWindow : ToolWindow
         {
             ScenePick.Actor => (FontAwesomeIcon.User, "Actor"),
             ScenePick.Prop => (FontAwesomeIcon.Cube, "Prop"),
+            ScenePick.StudioSet => (FontAwesomeIcon.Cube, "Studio set"),
             ScenePick.Light => (FontAwesomeIcon.Lightbulb, "Light"),
             ScenePick.WorldLights => (FontAwesomeIcon.Globe, "Lights"),
             ScenePick.ShaderLights => (FontAwesomeIcon.Sun, "Lights"),
@@ -430,7 +448,9 @@ internal sealed class SceneWindow : ToolWindow
         ImGui.AlignTextToFramePadding();
         Ui.Icon(icon, Theme.Current.Palette.Accent);
         ImGui.SameLine();
+        ImGui.PushTextWrapPos(0);
         ImGui.TextUnformatted(name);
+        ImGui.PopTextWrapPos();
         if (name != kind)
         {
             Ui.AlignRight(ImGui.CalcTextSize(kind).X + (undoable ? buttons + spacing : 0));
@@ -462,6 +482,7 @@ internal sealed class SceneWindow : ToolWindow
     private string? PickedName() => posing.Pick switch
     {
         ScenePick.Actor => editor.Actor is { } actor ? roster.Row(actor.ObjectIndex)?.Shown : null,
+        ScenePick.StudioSet => session.StudioSets.Layout?.Name,
         ScenePick.Prop => session.Props.Views.FirstOrDefault(view => view.Id == posing.Props?.Picked)?.Label,
         ScenePick.Light => posing.Lights.Picked is { } pick
             ? pick.Id is { } id ? session.Lights.Views.FirstOrDefault(view => view.Id == id)?.Label : LightList.CameraLabel(pick.Camera!.Value)
@@ -533,7 +554,7 @@ internal sealed class SceneWindow : ToolWindow
         ImGui.Indent(ImGui.GetTreeNodeToLabelSpacing());
         if (Row(FontAwesomeIcon.Globe, "World", null, posing.Pick == ScenePick.World))
             Show(ScenePick.World);
-        Ui.Tooltip("Time, weather, water, housing, festivals and the environment.");
+        Ui.Tooltip("Time, weather, scenery, environment and presets.");
         ImGui.Unindent(ImGui.GetTreeNodeToLabelSpacing());
         ImGui.PopID();
     }
@@ -597,19 +618,30 @@ internal sealed class SceneWindow : ToolWindow
     private void DrawProps(SceneTree tree)
     {
         ImGui.PushID("props");
-        var room = session.Props.Count < PropSpawns.MaxProps;
-        var open = GroupHeader(SceneGroup.Props, "Props", propViews.Count,
-            room ? "Add a prop from the catalogue" : $"At most {PropSpawns.MaxProps} props. Delete one to add another.", out var add, room);
+        var open = GroupHeader(SceneGroup.Props, "Props", propViews.Count, "Add an item, studio set or custom prop.", out var add);
         if (add && posing.Props != null)
             openCatalog = true;
         if (open)
         {
+            if (session.StudioSets.Layout is { } layout)
+            {
+                ImGui.TableNextRow();
+                ImGui.TableNextColumn();
+                var selected = posing.Pick == ScenePick.StudioSet;
+                if (Row(FontAwesomeIcon.Cube, layout.Name, null, selected))
+                    Show(ScenePick.StudioSet);
+                if (revealPlacement && selected)
+                    ImGui.SetScrollHereY();
+                Ui.Tooltip($"Studio set: {layout.Name}");
+                ImGui.TableNextColumn();
+            }
             DrawFolders(tree, SceneGroup.Props);
             foreach (var prop in propViews)
                 if (tree.FolderOf(SceneItem.Prop(prop.Id)) == null)
                     DrawProp(prop, null);
             ImGui.TreePop();
         }
+        revealPlacement = false;
         ImGui.PopID();
     }
 
@@ -732,7 +764,10 @@ internal sealed class SceneWindow : ToolWindow
         };
         if (!UiHelpers.MenuItem($"Delete all {label}...", count > 0 ? null : $"There are no {label} to delete."))
             return;
-        Confirm(count == 1 ? $"Delete 1 {label.TrimEnd('s')}?" : $"Delete {count} {label}?", "Delete all", run);
+        var question = count == 1 ? $"Delete 1 {label.TrimEnd('s')}?" : $"Delete {count} {label}?";
+        if (group == SceneGroup.Props && session.StudioSets.Layout != null)
+            question += " The studio set stays.";
+        Confirm(question, "Delete all", run);
     }
 
     // ---- Folders ----
@@ -1132,6 +1167,8 @@ internal sealed class SceneWindow : ToolWindow
                 posing.Props.Picked = prop.Id;
             Show(ScenePick.Prop);
         }
+        if (revealPlacement && posing.Pick == ScenePick.Prop && posing.Props?.Picked == prop.Id)
+            ImGui.SetScrollHereY();
         Ui.Tooltip(prop.Problem ?? prop.Minion?.Source.Name ?? $"Model {prop.Model}");
         DragSource(SceneNode.Of(item), prop.Label);
         Drop(SceneGroup.Props, folder, SceneNode.Of(item));

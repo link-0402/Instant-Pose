@@ -14,6 +14,34 @@ namespace InstantPose.Windows;
 /// </summary>
 internal static class UiHelpers
 {
+    /// <summary>A native folding header. The status shares its hit area and never changes the header's ID.</summary>
+    public static bool Section(string id, string title, string? status = null, bool defaultOpen = false)
+    {
+        var p = Theme.Current.Palette;
+        ImGui.Spacing();
+        using var style = Style.Override()
+            .Colour(ImGuiCol.Header, p.Control)
+            .Colour(ImGuiCol.HeaderHovered, p.ControlHovered)
+            .Colour(ImGuiCol.HeaderActive, p.ControlActive);
+        var open = ImGui.CollapsingHeader($"{title}###{id}", defaultOpen ? ImGuiTreeNodeFlags.DefaultOpen : ImGuiTreeNodeFlags.None);
+        if (string.IsNullOrEmpty(status))
+            return open;
+
+        var min = ImGui.GetItemRectMin();
+        var max = ImGui.GetItemRectMax();
+        var size = ImGui.CalcTextSize(status);
+        var x = max.X - ImGui.GetStyle().FramePadding.X - size.X;
+        // A narrow pane keeps the extra row in the layout even after the header scrolls out of view.
+        if (x < min.X + ImGui.GetTreeNodeToLabelSpacing() + ImGui.CalcTextSize(title).X + ImGui.GetStyle().ItemSpacing.X)
+            Ui.HintWrapped(status);
+        else if (ImGui.IsItemVisible())
+        {
+            var colour = status is "Off" or "Game time" or "Zone weather" ? p.TabText : p.Accent;
+            ImGui.GetWindowDrawList().AddText(new Vector2(x, (min.Y + max.Y - size.Y) / 2), ImGui.GetColorU32(colour), status);
+        }
+        return open;
+    }
+
     /// <summary>
     /// A square glyph button that stays pressed while on, with the accent selection fill and outline of <see cref="Ui.ToggleButton"/>. Off, it has
     /// a control fill, or with <paramref name="ghost"/> none until hovered (for a column of them in a list). True on the frame it flipped.

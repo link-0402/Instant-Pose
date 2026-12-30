@@ -21,7 +21,10 @@ internal sealed class PropPanel(Configuration config, Action save, Action closeO
 {
     private const string CatalogPopup = "prop-catalog";
     private const string StainPopup = "prop-stain";
-    private static readonly string[] CatalogTabs = ["Items", "Minion mods"];
+    private static readonly string[] CatalogTabs = ["Items", "Studio sets", "Custom props"];
+    private const string AsInTheSet = "As in the set";
+    private string? studioLayout;
+    private string? studioProblem;
     private readonly MinionPanel minions = new(config, save, closeOnEscape);
     private int catalogTab;
 
@@ -30,7 +33,7 @@ internal sealed class PropPanel(Configuration config, Action save, Action closeO
     // The posing window's place gizmo, as of the last draw.
     private PlaceGizmos? places;
     private string? problem;
-    private bool placedNow;
+    private ScenePick placedNow;
     private string? catalogRefused;
 
     // The catalog: its search and the entries it finds, found again when the search or the list changes; the ids typed by hand.
@@ -122,8 +125,29 @@ internal sealed class PropPanel(Configuration config, Action save, Action closeO
         var held = session.HeldBy(Together.SceneKind.Prop, prop.Id);
         if (held != null)
             Ui.HintWrapped(held);
-        using var disabled = Ui.Disabled(held != null);
-        Ui.SectionHeader("Transform");
+        var transform = UiHelpers.Section("prop-transform", "Transform", defaultOpen: true);
+        using (Ui.Disabled(held != null))
+        {
+            if (transform)
+                DrawTransform(session, prop);
+            else
+                fieldsHeld = false;
+            ImGui.Spacing();
+            if (BoneLinkRow.Draw(session, editor, BoneLinkTarget.Prop(prop.Id)) is { } linkProblem)
+                problem = linkProblem;
+        }
+
+        if (prop.Minion != null)
+            minions.Options(session, prop, held != null);
+        else if (UiHelpers.Section("prop-dyes", "Dyes"))
+        {
+            using var disabled = Ui.Disabled(held != null);
+            DrawDyes(session, prop);
+        }
+    }
+
+    private void DrawTransform(PoseSession session, PropView prop)
+    {
         if (!fieldsHeld || fieldsFor != prop.Id)
         {
             fieldsFor = prop.Id;
@@ -190,19 +214,10 @@ internal sealed class PropPanel(Configuration config, Action save, Action closeO
             if (places.Shows($"prop:{id}") && places.Problem is { } placeProblem)
                 problem = placeProblem;
         }
+    }
 
-        ImGui.Spacing();
-        if (BoneLinkRow.Draw(session, editor, BoneLinkTarget.Prop(prop.Id)) is { } linkProblem)
-            problem = linkProblem;
-
-        ImGui.Spacing();
-        if (prop.Minion != null)
-        {
-            Ui.SectionHeader("Mod options");
-            minions.Options(session, prop);
-            return;
-        }
-        Ui.SectionHeader("Dyes");
+    private void DrawDyes(PoseSession session, PropView prop)
+    {
         for (var channel = 0; channel < 2; channel++)
         {
             var id = channel == 0 ? prop.Stain0 : prop.Stain1;
@@ -256,38 +271,150 @@ internal sealed class PropPanel(Configuration config, Action save, Action closeO
     /// The catalog popup: a search, the favourites and the props placed last in folded sections, the whole list under a clipper (only the rows
     /// in view are drawn) with each row's favourite star, and model ids typed by hand in a folded section. The list gives up the height an open
     /// section takes (each shows three rows), so the popup stays under about 480 px with every section open. Favourites start open when there
-    /// are any. A click places the prop at your character and picks it. Whether one was placed; <paramref name="refused"/> is why a placing
-    /// or a favourite this draw was refused, for the window that opened the catalog to show (the editor's banner shows only with a prop picked).
+    /// are any. Returns the kind to select after a successful placement. A refusal or partial success goes to the main window's banner.
     /// </summary>
-    public bool DrawCatalog(PoseSession session, out string? refused)
+    public ScenePick DrawCatalog(PoseSession session, out string? refused)
     {
-        placedNow = false;
+        placedNow = ScenePick.None;
         catalogRefused = null;
         refused = null;
         if (!ImGui.BeginPopup(CatalogPopup))
-            return false;
+            return ScenePick.None;
         closeOnEscape();
         var scale = Theme.Current.Metrics.Scale;
         ImGui.Dummy(new Vector2(360 * scale, 0));
         Ui.TabStrip("prop-catalog-kind", CatalogTabs, ref catalogTab);
-        if (catalogTab == 1)
+        switch (catalogTab)
         {
-            if (minions.Picker(session) is { } result)
-            {
-                Placed(result);
-                ImGui.CloseCurrentPopup();
-            }
-            ImGui.EndPopup();
-            refused = catalogRefused;
-            return placedNow;
+            case 1:
+                DrawStudioPicker(session);
+                break;
+            case 2:
+                if (minions.Picker(session) is { } result)
+                {
+                    Placed(result);
+                    ImGui.CloseCurrentPopup();
+                }
+                break;
+            default:
+                if (session.Props.Count >= PropSpawns.MaxProps)
+                    Ui.HintWrapped(PropSpawns.Full);
+                else
+                    DrawItems(session, scale);
+                break;
         }
+        ImGui.EndPopup();
+        refused = catalogRefused;
+        return placedNow;
+    }
+
+    /// <summary>A built-in layout is placed as a unit. It doesn't consume an individual prop slot.</summary>
+    private void DrawStudioPicker(PoseSession session)
+    {
+        var studio = session.StudioSets;
+        var catalog = studio.Catalog;
+        if (catalog.Layouts.Count == 0)
+        {
+            Ui.Hint(StudioSets.NoSets);
+            return;
+        }
+        var held = WorldPanel.DrawHeld(session, "studio-control");
+        var picked = (studioLayout == null ? null : catalog.Find(studioLayout)) ?? studio.Layout ?? catalog.Layouts[0];
+        studioLayout = picked.Name;
+        ImGui.SetNextItemWidth(-1);
+        if (ImGui.BeginCombo("##studio-layout", picked.Name))
+        {
+            closeOnEscape();
+            foreach (var layout in catalog.Layouts)
+            {
+                if (ImGui.Selectable($"{layout.Name}##studio-{layout.Name}", layout == picked))
+                {
+                    picked = layout;
+                    studioLayout = layout.Name;
+                }
+                if (layout.Description.Length > 0)
+                    Ui.Tooltip(layout.Description);
+            }
+            ImGui.EndCombo();
+        }
+        if (picked.Description.Length > 0)
+            Ui.HintWrapped(picked.Description);
+        if (picked.HasRoom)
+            Ui.HintWrapped("Use Hide the zone in World under Scenery to clear the room.");
+        var refusal = studio.Refusal();
+        if (refusal != null)
+            Ui.HintWrapped(refusal);
+        var label = studio.Layout == null ? "Place set" : "Replace set";
+        if (!Ui.IconTextButton(FontAwesomeIcon.Cube, label, held ?? refusal ?? "Place the set around your character, facing the way it faces.",
+                enabled: held == null && refusal == null))
+            return;
+
+        var result = studio.Place(picked.Name);
+        catalogRefused = result.Problem;
+        if (result.Placed)
+        {
+            studioProblem = null;
+            placedNow = ScenePick.StudioSet;
+        }
+        ImGui.CloseCurrentPopup();
+    }
+
+    /// <summary>The active set's controls. The scene's shared control applies to the whole set.</summary>
+    public void DrawStudio(PoseSession session)
+    {
+        var studio = session.StudioSets;
+        var held = WorldPanel.Held(session);
+        if (studioProblem != null)
+            Ui.Banner("studio-problem", Severity.Warning, studioProblem);
+        if (Ui.IconTextButton(FontAwesomeIcon.Trash, "Remove set", held, enabled: held == null))
+        {
+            studio.Clear("removed in Props");
+            studioProblem = null;
+            return;
+        }
+        UiHelpers.SameLineIfFits(UiHelpers.CheckboxWidth("Matching lights"));
+        using (Ui.Disabled(held != null))
+        {
+            var lit = studio.MatchingLights;
+            if (Ui.Checkbox("Matching lights##studio-lights", ref lit))
+                studioProblem = studio.SetMatchingLights(lit);
+        }
+        Ui.Tooltip(held ?? "Add a spot light at each lit softbox and lamp in the set. They belong to the set and aren't saved with the scene.");
+        if (!UiHelpers.Section("studio-variants", "Variants"))
+            return;
+        using (Ui.Disabled(held != null))
+            foreach (var group in studio.Catalog.Groups)
+                DrawStudioGroup(studio, group, held);
+    }
+
+    /// <summary>A variant group's combo: "As in the set" (each piece's own variant) or one of its options for every piece it holds; <paramref name="held"/> its tooltip while greyed.</summary>
+    private void DrawStudioGroup(StudioSets studio, StudioGroup group, string? held)
+    {
+        var chosen = studio.Choice(group.Name);
+        Ui.Label(group.Name);
+        ImGui.SetNextItemWidth(-1);
+        var open = ImGui.BeginCombo($"##studio-group-{group.Name}", chosen == null ? AsInTheSet : StudioMath.Label(chosen));
+        if (held != null)
+            Ui.Tooltip(held);
+        if (!open)
+            return;
+        closeOnEscape();
+        if (ImGui.Selectable($"{AsInTheSet}##studio-{group.Name}-own", chosen == null))
+            studioProblem = studio.SetChoice(group.Name, null);
+        foreach (var option in group.Options)
+            if (ImGui.Selectable($"{StudioMath.Label(option)}##studio-{group.Name}-{option}", option == chosen))
+                studioProblem = studio.SetChoice(group.Name, option);
+        ImGui.EndCombo();
+    }
+
+    private void DrawItems(PoseSession session, float scale)
+    {
         if (session.PropSheets.Load() is not { } entries)
         {
             Ui.Hint("Loading the catalogue…");
             // The list's room, so the popup opens where the read list fits.
             ImGui.Dummy(new Vector2(360 * scale, 300 * scale));
-            ImGui.EndPopup();
-            return false;
+            return;
         }
         if (ImGui.IsWindowAppearing())
             ImGui.SetKeyboardFocusHere();
@@ -333,9 +460,6 @@ internal sealed class PropPanel(Configuration config, Action save, Action closeO
             }
             Ui.Hint("A weapon model's set, secondary ID and variant.");
         }
-        ImGui.EndPopup();
-        refused = catalogRefused;
-        return placedNow;
     }
 
     /// <summary>A prop the catalog placed: picked, or the problem handed to the catalog's caller.</summary>
@@ -346,7 +470,7 @@ internal sealed class PropPanel(Configuration config, Action save, Action closeO
             return;
         problem = null;
         picked = result.Prop.Id;
-        placedNow = true;
+        placedNow = ScenePick.Prop;
     }
 
     /// <summary>

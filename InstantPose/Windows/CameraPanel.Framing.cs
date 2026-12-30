@@ -29,9 +29,14 @@ internal sealed partial class CameraPanel
     // What the last shot said: a distance limit, a skeleton it doesn't fit, tracking stopped.
     private string? framingNote;
 
-    private void DrawFraming(PoseSession session, CameraControl control, PoseEditor? editor, CameraGuides? guides)
+    private void DrawFraming(PoseSession session, CameraControl control, PoseEditor? editor, CameraGuides? guides, bool disabled)
     {
-        Ui.SectionHeader("Framing");
+        var open = UiHelpers.Section("camera-framing", "Framing");
+        if (framingNote != null)
+            Ui.HintWrapped(framingNote);
+        if (!open)
+            return;
+        using var scope = Ui.Disabled(disabled);
         foreach (var (shot, label) in Shots)
         {
             if (shot != Shots[0].Shot)
@@ -53,8 +58,6 @@ internal sealed partial class CameraPanel
         using (Ui.Disabled(ortho))
             Ui.Checkbox("Set lens##framing-lens", ref framingLens);
         Ui.Tooltip(ortho ? CameraLens.OrthoLens : "Uses 85 mm for Face and Bust, 50 mm for Half and Full body, 35 mm for Group.");
-        if (framingNote != null)
-            Ui.HintWrapped(framingNote);
     }
 
     /// <summary>The object indices of the actors a shot frames.</summary>

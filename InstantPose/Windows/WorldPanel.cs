@@ -17,7 +17,7 @@ namespace InstantPose.Windows;
 /// weathers with their icons, and Brio's id field (only the zone's are taken); a pick locks the weather. The values are the game's, read every
 /// frame, so the game's own time and the zone's weather show while unlocked. Then the water freeze and, only inside a housing interior, the
 /// house's brightness and SSAO (<see cref="WorldWaterHousing"/>), then the void (<see cref="WorldVoid"/>) and the stage on it
-/// (<see cref="WorldStage"/>), the studio sets (<see cref="StudioSets"/>), then the festivals folded
+/// (<see cref="WorldStage"/>). Zone also includes the festivals
 /// (<see cref="WorldFestivalEdits"/>), Brio's festival widget (<c>UI/Widgets/World/FestivalWidget.cs</c> and <c>UI/Controls/Selectors/FestivalSelector.cs</c>, GPL-3.0),
 /// then the height fog (<see cref="HeightFogSettings"/>, drawn by the native post-processing pass; it was the Effects panel's). Below them the environment
 /// sections folded (<see cref="WorldSectionEdits"/>), Ktisis's editors (<c>Interface/Components/Environment/Editors/*.cs</c>, GPL-3.0): each with
@@ -25,18 +25,18 @@ namespace InstantPose.Windows;
 /// from <see cref="EnvFields"/> (colours as colour pickers, numbers as sliders, textures through <see cref="EnvTexturePicker"/>). While a section is off its fields
 /// show the game's values; on, the values it holds. Everything goes back when GPose ends, on a zone change and on logout. The main window draws
 /// this when the Scene window's World row is picked (U2); the scene files and the reference images moved to the Scene window and the main
-/// window's header. Under Reset all, Copy and Paste, the environment presets folded (<see cref="EnvironmentPresetStore"/>): saved by name with
+/// window's header. Presets shows the environment presets (<see cref="EnvironmentPresetStore"/>): saved by name with
 /// the fog when it is on, built-in ones first, applied so they replace the environment (and the fog, when they hold one). In a GPose
 /// Together lobby where another member has control of the scene and you follow it (<see cref="PoseSession.SceneHeldBy"/>), everything the
 /// lobby shares (Reset all, Paste, a preset's Apply, the time, the weather, the water, the void, the stage's show, duty, radius, duty sky,
-/// layers and move, the studio set's place, removal, variants and lights, the fog but its debug view, and the environment sections) is greyed
+/// layers and move, the fog but its debug view, and the environment sections) is greyed
 /// with the refusal as its tooltip, under one banner with Request control that stays above the scrolling editor (<see cref="DrawHeldBanner"/>); the house, the festivals, the fog's debug view and the
 /// stage's floor, ground, lights, duty weather and animated states stay yours.
 /// </summary>
-internal sealed class WorldPanel(ITextureProvider textures, IDataManager data, Configuration config, Action save, Action closeOnEscape) : IDisposable
+internal sealed class WorldPanel(ITextureProvider textures, IDataManager data, Action closeOnEscape) : IDisposable
 {
     private const string ReleasedHere = "released in the World editor";
-    private const string AsInTheSet = "As in the set";
+    public static readonly string[] Tabs = ["Zone", "Scenery", "Environment", "Presets"];
     private static readonly string[] FogDebugNames = ["Final", "Fog only"];
 
     private readonly EnvTexturePicker picker = new(textures, data, closeOnEscape);
@@ -53,16 +53,13 @@ internal sealed class WorldPanel(ITextureProvider textures, IDataManager data, C
     private int weatherId;
     private bool weatherIdTyping;
     private string festivalSearch = string.Empty;
-    // The studio set picked in the combo, by name.
-    private string? studioLayout;
-    private readonly MinionPanel minions = new(config, save, closeOnEscape);
 
     // The presets: the name typed for Save, the one being renamed and its new name.
     private string presetName = string.Empty;
     private string? presetRenaming;
     private string presetRenameText = string.Empty;
 
-    public void Draw(PoseSession session)
+    public void Draw(PoseSession session, int tab)
     {
         if (!session.GPose.IsGPosing)
         {
@@ -73,13 +70,16 @@ internal sealed class WorldPanel(ITextureProvider textures, IDataManager data, C
         var locks = session.WorldLocks;
         var held = Held(session);
         var fog = session.PostFx.HeightFog;
+        var stage = session.Stage;
+        session.WorldVoid.Prepare();
+        stage.Prepare();
         if (Ui.IconTextButton(FontAwesomeIcon.UndoAlt, "Reset all",
-                held ?? "Reset the time, weather, water, house, festivals and environment to the game's, turn off the fog, show the zone again and remove the stage and studio set.",
-                enabled: held == null && (session.WorldBaseline.Touched != WorldParts.None || session.WorldVoid.On || session.StudioSets.Layout != null || fog.Enabled)))
+                held ?? "Restore the zone and its settings, turn off fog and remove the stage. Props and studio sets stay.",
+                enabled: held == null && (session.WorldBaseline.Touched != WorldParts.None || session.WorldVoid.On || stage.PendingShow != null || fog.Enabled)))
         {
             locks.ReleaseAll(ReleasedHere);
             session.WorldVoid.Restore(ReleasedHere);
-            session.StudioSets.Clear(ReleasedHere);
+            stageProblem = null;
             if (fog.Enabled)
                 session.PostFx.SetHeightFog(fog with { Enabled = false });
             problem = null;
@@ -88,18 +88,42 @@ internal sealed class WorldPanel(ITextureProvider textures, IDataManager data, C
         Ui.HelpTip("Only you see these changes, and GPose Together members while you have control. They reset when you leave GPose, change zone or log out.");
         if (problem != null)
             Ui.Banner("world-problem", Severity.Warning, problem);
-        DrawPresets(session, held);
-        DrawTime(session, locks);
-        DrawWeather(session, locks);
-        DrawWater(session, session.WorldWaterHousing);
-        DrawHouse(session, session.WorldWaterHousing);
-        DrawVoid(session, session.WorldVoid);
-        DrawStage(session);
-        DrawStudio(session, session.StudioSets);
-        minions.World(session, held);
-        DrawFestivals(session.Festivals);
-        DrawFog(session);
-        DrawSections(session);
+        // A duty can finish loading (or fail) while Stage is folded or a different World page is showing.
+        if (stage.PendingShow != null)
+            Ui.HintWrapped("Reading the duty's files");
+        if (stage.On && stage.Queued > 0)
+            Ui.HintWrapped($"Building stage: {stage.Made} of {stage.Made + stage.Queued} pieces made.");
+        if ((stageProblem ?? stage.PendingProblem ?? stage.Problem) is { } trouble)
+            Ui.Banner("world-stage-problem", Severity.Warning, trouble);
+        if (stage.On && stage.Sky.Problem is { } skyProblem)
+            Ui.Banner("world-stage-sky-problem", Severity.Warning, skyProblem);
+
+        switch (tab)
+        {
+            case 0:
+                DrawTime(session, locks);
+                // Read after the sliders so changing the time doesn't flash a warning.
+                if (locks.HeldTime is { } heldTime && session.WorldState.ReadTime() is { } now && now != new WorldTime(heldTime, true))
+                    Ui.Banner("world-time-changed", Severity.Warning, "The game changed the time since you locked it, so it may run again.");
+                DrawWeather(session, locks);
+                if (session.WorldHooks.UpdateHook.State == HookState.Unavailable)
+                    Ui.Banner("world-update-hook", Severity.Warning, "Locking the weather isn't available, so a locked weather won't hold.");
+                DrawWater(session, session.WorldWaterHousing);
+                DrawHouse(session, session.WorldWaterHousing);
+                DrawFestivals(session.Festivals);
+                break;
+            case 1:
+                DrawVoid(session, session.WorldVoid);
+                DrawStage(session);
+                break;
+            case 2:
+                DrawFog(session);
+                DrawSections(session);
+                break;
+            case 3:
+                DrawPresets(session, held);
+                break;
+        }
     }
 
     /// <summary>
@@ -142,7 +166,7 @@ internal sealed class WorldPanel(ITextureProvider textures, IDataManager data, C
         var m = Theme.Current.Metrics;
         var style = ImGui.GetStyle();
         var padding = new Vector2(8, 5) * m.Scale;
-        var text = $"{together.SceneHolder()} has control. Shared settings are greyed until you have it.";
+        var text = $"{together.SceneHolder()} has control.";
         var asking = together.Asking;
         var label = asking ? "Asked for control" : "Request control";
         var iconWidth = UiHelpers.IconTextButtonWidth(FontAwesomeIcon.Crown, string.Empty);
@@ -221,8 +245,7 @@ internal sealed class WorldPanel(ITextureProvider textures, IDataManager data, C
     {
         var store = session.EnvironmentPresets;
         var count = store.BuiltIn.Count + store.Presets.Count;
-        if (!ImGui.CollapsingHeader($"Environment presets ({count})###world-presets"))
-            return;
+        Ui.SectionHeader("Environment presets", count.ToString());
         if (store.Unsaved)
             Ui.Hint("Test changes, not saved.");
         if (store.Problem is { } stored)
@@ -305,10 +328,10 @@ internal sealed class WorldPanel(ITextureProvider textures, IDataManager data, C
     {
         var slots = festivals.Slots;
         var on = slots?.Count(festival => festival.Id != 0) ?? 0;
-        var state = slots == null ? string.Empty
-            : festivals.Changed ? festivals.Waiting ? $" ({on} on, waiting for the zone)" : $" ({on} on, changed)"
-            : $" ({on} on)";
-        if (!ImGui.CollapsingHeader($"Festivals{state}###world-festivals"))
+        var state = slots == null ? "Unavailable"
+            : festivals.Changed ? festivals.Waiting ? $"{on} on, waiting" : $"{on} on, changed"
+            : $"{on} on";
+        if (!UiHelpers.Section("world-festivals", "Festivals", state))
             return;
         if (slots == null)
         {
@@ -398,7 +421,7 @@ internal sealed class WorldPanel(ITextureProvider textures, IDataManager data, C
     private void DrawWater(PoseSession session, WorldWaterHousing water)
     {
         var frozen = water.WaterFrozen;
-        Ui.SectionHeader("Water", frozen ? "Frozen" : "Moving");
+        ImGui.Spacing();
         var held = Held(session);
         using (Ui.Disabled(held != null))
         {
@@ -419,22 +442,24 @@ internal sealed class WorldPanel(ITextureProvider textures, IDataManager data, C
         if (session.WorldState.ReadHousing() is not { } h)
             return;
         var touched = water.HousingTouched;
-        Ui.SectionHeader("House", touched != WorldParts.None ? "Changed" : "The house's");
+        var open = UiHelpers.Section("world-house", "House", touched == WorldParts.None ? null : "Changed");
+        var ssaoMissing = session.WorldHooks.SsaoProblem;
+        if (ssaoMissing != null)
+            Ui.Banner("world-ssao-function", Severity.Warning, ssaoMissing);
+        if (!open)
+            return;
         var brightness = h.BrightnessTarget;
         Ui.Label("Brightness", "0 is darkest, 1 brightest; the game's own levels are steps of 0.2. The house's saved settings don't change.");
         ImGui.SetNextItemWidth(-1);
         if (ImGui.SliderFloat("##world-brightness", ref brightness, WorldWaterHousing.MinBrightness, WorldWaterHousing.MaxBrightness, "%.2f", ImGuiSliderFlags.AlwaysClamp))
             problem = water.SetBrightness(brightness);
         var ssao = h.SSAOEnable;
-        var ssaoMissing = session.WorldHooks.SsaoProblem;
         using (Ui.Disabled(ssaoMissing != null))
         {
             if (Ui.Checkbox("Ambient occlusion (SSAO)##world-ssao", ref ssao))
                 problem = water.SetSsao(ssao);
         }
         Ui.Tooltip("Soft shadows in corners and under furniture.");
-        if (ssaoMissing != null)
-            Ui.Banner("world-ssao-function", Severity.Warning, ssaoMissing);
         if (Ui.IconTextButton(FontAwesomeIcon.UndoAlt, "Restore house", "Restore the brightness and ambient occlusion you had before changing them.", enabled: touched != WorldParts.None))
             problem = Released(water.ReleaseHousing(ReleasedHere));
     }
@@ -446,9 +471,14 @@ internal sealed class WorldPanel(ITextureProvider textures, IDataManager data, C
     /// </summary>
     private void DrawVoid(PoseSession session, WorldVoid scenery)
     {
-        scenery.Prepare();
         var on = scenery.On;
-        Ui.SectionHeader("Void", on ? "Hidden" : "The zone's");
+        var open = UiHelpers.Section("world-void-section", "Void", on ? "Zone hidden" : "Off", defaultOpen: true);
+        if (scenery.PlateProblem is { } missing)
+            Ui.Banner("world-void-plates", Severity.Warning, missing);
+        if (scenery.GrassProblem is { } grass)
+            Ui.Banner("world-void-grass", Severity.Warning, grass);
+        if (!open)
+            return;
         var held = Held(session);
         using (Ui.Disabled(held != null))
         {
@@ -464,90 +494,7 @@ internal sealed class WorldPanel(ITextureProvider textures, IDataManager data, C
             }
         }
         Ui.Tooltip(held ?? "Hide the buildings, ground, water, grass and other characters around your character.\nCharacters outside the actor list hide too: add one to the scene to keep it.");
-        Ui.HintWrapped("The sky and fog stay, so it pairs well with a studio preset. Characters outside the actor list hide too; add one to the scene to keep it.");
-        if (scenery.PlateProblem is { } missing)
-            Ui.Banner("world-void-plates", Severity.Warning, missing);
-        if (scenery.GrassProblem is { } grass)
-            Ui.Banner("world-void-grass", Severity.Warning, grass);
-    }
-
-    /// <summary>
-    /// Studio sets (<see cref="StudioSets"/>): a built-in layout picked from a combo (its description under it, and a pointer to Void mode for
-    /// a layout with a room, whose inside the zone's scenery pokes into), placed around your character
-    /// (replacing one placed) or removed, then each variant group as a combo (the set's own variants, or one option for all its pieces) and the
-    /// matching lights. Place is disabled with why: no sets installed, files missing, Penumbra missing or switched off. Place, Remove, the
-    /// variants and the lights are greyed while another member has control of the scene (the layout picked stays yours to look through).
-    /// </summary>
-    private void DrawStudio(PoseSession session, StudioSets studio)
-    {
-        var placed = studio.Layout;
-        Ui.SectionHeader("Studio set", placed?.Name ?? "None");
-        var catalog = studio.Catalog;
-        if (catalog.Layouts.Count == 0)
-        {
-            Ui.Hint(StudioSets.NoSets);
-            return;
-        }
-        var held = Held(session);
-        var picked = (studioLayout == null ? null : catalog.Find(studioLayout)) ?? placed ?? catalog.Layouts[0];
-        studioLayout = picked.Name;
-        ImGui.SetNextItemWidth(-1);
-        if (ImGui.BeginCombo("##world-studio-layout", picked.Name))
-        {
-            closeOnEscape();
-            foreach (var layout in catalog.Layouts)
-            {
-                if (ImGui.Selectable($"{layout.Name}##world-studio-{layout.Name}", layout == picked))
-                    studioLayout = layout.Name;
-                if (layout.Description.Length > 0)
-                    Ui.Tooltip(layout.Description);
-            }
-            ImGui.EndCombo();
-        }
-        if (picked.Description.Length > 0)
-            Ui.HintWrapped(picked.Description);
-        if (picked.HasRoom)
-            Ui.HintWrapped("Tip: turn on Hide the zone under Void to clear the zone's scenery from the room.");
-        var refusal = studio.Refusal();
-        if (Ui.IconTextButton(FontAwesomeIcon.Cube, "Place set", held ?? refusal ?? "Place the set around your character, facing the way it faces.", enabled: held == null && refusal == null))
-            problem = studio.Place(picked.Name).Problem;
-        UiHelpers.SameLineIfFits(UiHelpers.IconTextButtonWidth(FontAwesomeIcon.Trash, "Remove set"));
-        if (Ui.IconTextButton(FontAwesomeIcon.Trash, "Remove set", held, enabled: held == null && placed != null))
-        {
-            studio.Clear(ReleasedHere);
-            problem = null;
-        }
-        if (refusal != null)
-            Ui.HintWrapped(refusal);
-        using (Ui.Disabled(held != null))
-        {
-            foreach (var group in catalog.Groups)
-                DrawStudioGroup(studio, group, held);
-            var lit = studio.MatchingLights;
-            if (Ui.Checkbox("Matching lights##world-studio-lights", ref lit))
-                problem = studio.SetMatchingLights(lit);
-        }
-        Ui.Tooltip(held ?? "Add a spot light at each lit softbox and lamp in the set. They belong to the set and aren't saved with the scene.");
-    }
-
-    /// <summary>A variant group's combo: "As in the set" (each piece's own variant) or one of its options for every piece it holds; <paramref name="held"/> its tooltip while greyed.</summary>
-    private void DrawStudioGroup(StudioSets studio, StudioGroup group, string? held)
-    {
-        var chosen = studio.Choice(group.Name);
-        Ui.Label(group.Name);
-        ImGui.SetNextItemWidth(-1);
-        var open = ImGui.BeginCombo($"##world-studio-group-{group.Name}", chosen == null ? AsInTheSet : StudioMath.Label(chosen));
-        if (held != null)
-            Ui.Tooltip(held);
-        if (!open)
-            return;
-        closeOnEscape();
-        if (ImGui.Selectable($"{AsInTheSet}##world-studio-{group.Name}-own", chosen == null))
-            problem = studio.SetChoice(group.Name, null);
-        foreach (var option in group.Options)
-            if (ImGui.Selectable($"{StudioMath.Label(option)}##world-studio-{group.Name}-{option}", option == chosen))
-                problem = studio.SetChoice(group.Name, option);
-        ImGui.EndCombo();
+        Ui.HintWrapped("The sky and fog stay. Characters outside the actor list hide too. Add them to the scene to keep them visible.");
     }
 
     /// <summary>
@@ -562,9 +509,10 @@ internal sealed class WorldPanel(ITextureProvider textures, IDataManager data, C
     {
         var stage = session.Stage;
         var weathers = session.WeatherSheet;
-        stage.Prepare();
         var on = stage.On;
-        Ui.SectionHeader("Stage", on ? "Shown" : "Off");
+        var state = stage.PendingShow != null ? "Loading" : stage.Queued > 0 ? "Building" : on ? "Shown" : "Off";
+        if (!UiHelpers.Section("world-stage-section", "Stage", state, defaultOpen: true))
+            return;
         if (stage.Catalog.Scenes.Count == 0)
         {
             Ui.Hint("No stages could be read.");
@@ -592,8 +540,6 @@ internal sealed class WorldPanel(ITextureProvider textures, IDataManager data, C
                 }
             Ui.Tooltip(held ?? "Build the duty around the selected actor. This also hides the zone. A duty without a ready-made stage is built from its own files, which takes a moment the first time.");
         }
-        if (stage.PendingShow != null)
-            Ui.HintWrapped("Reading the duty's files…");
         // Any duty by its zone id, folded: its curated stage, else one generated from the duty's files.
         if (ImGui.TreeNode("Advanced###world-stage-advanced"))
         {
@@ -605,8 +551,6 @@ internal sealed class WorldPanel(ITextureProvider textures, IDataManager data, C
                 ShowStage(stage, StageIds.Generated((uint)stageTerritory));
             ImGui.TreePop();
         }
-        if (on && stage.Queued > 0)
-            Ui.HintWrapped($"Building: {stage.Made} of {stage.Made + stage.Queued} pieces made.");
         if (selected?.Floor != null)
         {
             var ice = stage.IceFloor;
@@ -648,8 +592,6 @@ internal sealed class WorldPanel(ITextureProvider textures, IDataManager data, C
             DrawAnimatedStates(stage, selected, on);
         if (on && selected?.Layers != null)
             DrawLayers(stage, selected, held);
-        if ((stageProblem ?? stage.PendingProblem ?? stage.Problem) is { } trouble)
-            Ui.Banner("world-stage-problem", Severity.Warning, trouble);
     }
 
     /// <summary>
@@ -805,14 +747,13 @@ internal sealed class WorldPanel(ITextureProvider textures, IDataManager data, C
                 ImGui.EndCombo();
             }
         }
-        if (sky.Problem is { } trouble)
-            Ui.Banner("world-stage-sky-problem", Severity.Warning, trouble);
     }
 
     private void DrawTime(PoseSession session, WorldLocks locks)
     {
         var locked = locks.TimeLocked;
-        Ui.SectionHeader("Time", locked ? "Locked" : "The game's");
+        if (!UiHelpers.Section("world-time", "Time", locked ? "Locked" : "Game time", defaultOpen: true))
+            return;
         if (session.WorldState.Clock() is not { } clock)
         {
             Ui.Hint("Couldn't read the Eorzea clock.");
@@ -846,16 +787,16 @@ internal sealed class WorldPanel(ITextureProvider textures, IDataManager data, C
             if (held != null)
                 Ui.Tooltip(held);
         }
-        // The lock writes the override once per change: one the game changed since shows here (p6-map open check 2). Read again, not from
-        // `clock`: a slider change above wrote the override after `clock` was read, which flashed this banner on every changed frame.
-        if (locks.HeldTime is { } heldTime && session.WorldState.ReadTime() is { } now && now != new WorldTime(heldTime, true))
-            Ui.Banner("world-time-changed", Severity.Warning, "The game changed the time since you locked it, so it may run again.");
     }
 
     private void DrawWeather(PoseSession session, WorldLocks locks)
     {
         var locked = locks.WeatherLocked;
-        Ui.SectionHeader("Weather", locked ? "Locked" : "The zone's");
+        if (!UiHelpers.Section("world-weather-section", "Weather", locked ? "Locked" : "Zone weather", defaultOpen: true))
+        {
+            weatherIdTyping = false;
+            return;
+        }
         if (session.WorldState.Weather() is not { } weather)
         {
             Ui.Hint("Couldn't read the weather.");
@@ -885,8 +826,6 @@ internal sealed class WorldPanel(ITextureProvider textures, IDataManager data, C
         }
         if (weather.Zone.Length == 0)
             Ui.Hint("This zone has no weathers of its own.");
-        if (session.WorldHooks.UpdateHook.State == HookState.Unavailable)
-            Ui.Banner("world-update-hook", Severity.Warning, "Locking the weather isn't available, so a locked weather won't hold.");
     }
 
     /// <summary>Ktisis's weather combo: the zone's weathers with their icons, and the one shown when it isn't the zone's; <paramref name="held"/> its tooltip while greyed.</summary>
@@ -937,7 +876,8 @@ internal sealed class WorldPanel(ITextureProvider textures, IDataManager data, C
     {
         var fx = session.PostFx;
         var s = fx.HeightFog;
-        Ui.SectionHeader("Height fog & mist", s.Enabled ? "On" : "Off");
+        if (!UiHelpers.Section("world-height-fog", "Height fog & mist", s.Enabled ? "On" : "Off"))
+            return;
         var held = Held(session);
 
         var next = s;
@@ -1192,7 +1132,7 @@ internal sealed class WorldPanel(ITextureProvider textures, IDataManager data, C
     {
         var edits = session.WorldSections;
         var on = edits.On;
-        Ui.SectionHeader("Environment", on == WorldParts.None ? "The game's" : $"{EnvFields.Sections.Count(section => (on & section) != 0)} overridden");
+        Ui.SectionHeader("Zone overrides", on == WorldParts.None ? null : $"{EnvFields.Sections.Count(section => (on & section) != 0)} active");
         Ui.HintWrapped("Override a section to edit it. Turn Override off to restore the game's values.");
         var refused = Held(session);
         if (session.WorldState.ReadSections() is not { } live)
@@ -1215,7 +1155,7 @@ internal sealed class WorldPanel(ITextureProvider textures, IDataManager data, C
     {
         var name = EnvFields.Name(section);
         var on = edits.IsOn(section);
-        if (!ImGui.CollapsingHeader($"{EnvFields.Title(section)}{(on ? " (overridden)" : string.Empty)}###world-section-{name}"))
+        if (!UiHelpers.Section($"world-section-{name}", EnvFields.Title(section), on ? "Overridden" : null))
             return;
         ImGui.PushID($"world-section-{name}");
         using (Ui.Disabled(refused != null))

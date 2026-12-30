@@ -110,20 +110,50 @@ internal sealed partial class CameraPanel
             Ui.HintWrapped(refusal);
         else if (list.Current.Kind == CameraKind.Default)
             Ui.HintWrapped(CameraList.DefaultHint);
-        using var disabled = Ui.Disabled(refusal != null);
-        DrawUndo(list, hotkeys);
-        UiHelpers.SameLineIfFits(UiHelpers.IconTextButtonWidth(FontAwesomeIcon.UndoAlt, "Reset all"));
-        if (Ui.IconTextButton(FontAwesomeIcon.UndoAlt, "Reset all", "Reset the camera to how GPose started, with every option off."))
-            problem = list.Edit(camera => camera.ResetAll(), reset: true);
-        UiHelpers.SameLineIfFits(UiHelpers.IconTextButtonWidth(FontAwesomeIcon.Plane, "Fly"));
-        if (Ui.IconTextButton(FontAwesomeIcon.Plane, "Fly",
-                "Fly this camera with the keys, then press Escape or Return to keep it where you left it."))
-            problem = list.Fly(freeKeys?.Speed ?? FreeCameraMotion.DefaultSpeed, freeKeys?.Moves ?? true);
-        Ui.HelpTip("Camera changes have their own undo, separate from the pose's. They reset when you leave GPose.");
+        using (Ui.Disabled(refusal != null))
+        {
+            DrawUndo(list, hotkeys);
+            UiHelpers.SameLineIfFits(UiHelpers.IconTextButtonWidth(FontAwesomeIcon.UndoAlt, "Reset all"));
+            if (Ui.IconTextButton(FontAwesomeIcon.UndoAlt, "Reset all", "Reset the camera to how GPose started, with every option off."))
+                problem = list.Edit(camera => camera.ResetAll(), reset: true);
+            UiHelpers.SameLineIfFits(UiHelpers.IconTextButtonWidth(FontAwesomeIcon.Plane, "Fly"));
+            if (Ui.IconTextButton(FontAwesomeIcon.Plane, "Fly",
+                    "Fly this camera with the keys, then press Escape or Return to keep it where you left it."))
+                problem = list.Fly(freeKeys?.Speed ?? FreeCameraMotion.DefaultSpeed, freeKeys?.Moves ?? true);
+            Ui.HelpTip("Camera changes have their own undo, separate from the pose's. They reset when you leave GPose.");
+        }
 
-        DrawFraming(session, control, editor, freeKeys?.Guides);
+        // A locked camera still lets you unfold its settings. Keep any hook failures visible even when folded.
+        DrawFraming(session, control, editor, freeKeys?.Guides, refusal != null);
+        if (UiHelpers.Section("camera-view", "View", setup.Ortho ? "Orthographic" : null, defaultOpen: true))
+            using (Ui.Disabled(refusal != null))
+                DrawGameView(list, control, live);
+        if (UiHelpers.Section("camera-position", "Position", setup.Fixed != null ? "Fixed" : null))
+            using (Ui.Disabled(refusal != null))
+                DrawPosition(session, list, control);
+        if (session.CameraHooks.OrbitHook.State == HookState.Unavailable && control.Plan.NeedsOrbit)
+            Ui.Banner("camera-orbit-hook", Severity.Warning, "Orbit target is unavailable, so the camera orbits the GPose target.");
+        if (session.CameraHooks.UpdateHook.State == HookState.Unavailable && (control.Plan.NeedsUpdate || list.Current is { Kind: CameraKind.Game, Locked: true }))
+            Ui.Banner("camera-update-hook", Severity.Warning,
+                "Camera offset, fixed position, wider pitch range, bone tracking and camera lock aren't available.");
 
-        Ui.SectionHeader("View");
+        if (UiHelpers.Section("camera-limits", "Limits", setup.NoCollision ? "Collision off" : null))
+            using (Ui.Disabled(refusal != null))
+                DrawLimits(list, setup);
+        if (session.CameraHooks.CollisionHook.State == HookState.Unavailable && control.Plan.NeedsCollision)
+            Ui.Banner("camera-collision-hook", Severity.Warning, "Collision can't be turned off right now.");
+
+        var tracking = setup.Track?.Mode switch { CameraTrackMode.Aim => "Aim", CameraTrackMode.Follow => "Follow", _ => "Off" };
+        if (UiHelpers.Section("camera-tracking", "Bone tracking", tracking))
+            using (Ui.Disabled(refusal != null))
+                DrawTracking(session, editor, list, control);
+        if (control.Plan.Tracking is { Point: null } && session.CameraHooks.UpdateOn)
+            Ui.HintWrapped("Waiting to read the tracked bones.");
+    }
+
+    private void DrawGameView(CameraList list, CameraControl control, CameraValues live)
+    {
+        var setup = control.Setup;
         var angle = new Vector2(live.DirH, live.DirV) * Degrees;
         if (Row("Angle", "Yaw and pitch around the target.", CameraProperty.Angle, list, control,
                 () => ImGui.DragFloat2("##camera-angle", ref angle, .25f, 0, 0, "%.1f°")))
@@ -161,8 +191,11 @@ internal sealed partial class CameraPanel
                 Edit(list, camera => camera.SetOrtho(true, height));
             Ui.HintWrapped("Only Height zooms now. Lens, distance and the mouse wheel don't change the view.");
         }
+    }
 
-        Ui.SectionHeader("Position");
+    private void DrawPosition(PoseSession session, CameraList list, CameraControl control)
+    {
+        var setup = control.Setup;
         var offset = setup.Offset;
         var isFixed = setup.Fixed != null;
         if (Row("Offset", "Moves the camera right, up and toward the target, along its orbit around the target (roll, portrait and pan aside). " +
@@ -186,11 +219,10 @@ internal sealed partial class CameraPanel
                 Edit(list, camera => camera.SetFixed(at));
         }
         DrawOrbit(session, list, control);
-        if (session.CameraHooks.UpdateHook.State == HookState.Unavailable && (control.Plan.NeedsUpdate || list.Current is { Kind: CameraKind.Game, Locked: true }))
-            Ui.Banner("camera-update-hook", Severity.Warning,
-                "Camera offset, fixed position, wider pitch range, bone tracking and camera lock aren't available.");
+    }
 
-        Ui.SectionHeader("Limits");
+    private void DrawLimits(CameraList list, CameraSetup setup)
+    {
         var delimitDistance = setup.DelimitDistance;
         if (Ui.Checkbox("Wider distance range##camera-delimit-distance", ref delimitDistance))
             Edit(list, camera => camera.SetDelimitDistance(delimitDistance));
@@ -203,11 +235,6 @@ internal sealed partial class CameraPanel
         if (Ui.Checkbox("Collision##camera-collision", ref collision))
             Edit(list, camera => camera.SetCollision(collision));
         Ui.Tooltip("Walls and the ground push the camera in, as in normal play.");
-        if (session.CameraHooks.CollisionHook.State == HookState.Unavailable && control.Plan.NeedsCollision)
-            Ui.Banner("camera-collision-hook", Severity.Warning, "Collision can't be turned off right now.");
-
-        Ui.SectionHeader("Bone tracking");
-        DrawTracking(session, editor, list, control);
     }
 
     /// <summary>
@@ -249,15 +276,34 @@ internal sealed partial class CameraPanel
             problem = list.Leave();
         // Undo and redo stay together.
         UiHelpers.SameLineIfFits(ImGui.GetFrameHeight() * 2 + ImGui.GetStyle().ItemSpacing.X);
+        using (Ui.Disabled(refusal != null))
+        {
+            DrawUndo(list, hotkeys);
+            UiHelpers.SameLineIfFits(UiHelpers.IconTextButtonWidth(FontAwesomeIcon.UndoAlt, "Reset all"));
+            if (Ui.IconTextButton(FontAwesomeIcon.UndoAlt, "Reset all", "Reset lens, roll and portrait. The free camera stays where it is."))
+                problem = list.Edit(camera => camera.ResetAll(), reset: true);
+        }
+
+        DrawFraming(session, control, editor, freeKeys?.Guides, refusal != null);
+        if (UiHelpers.Section("camera-flight", "Flight", defaultOpen: true))
+            using (Ui.Disabled(refusal != null))
+                DrawFlight(list, flight, roster, Key(HotkeyAction.FreeFaster), Key(HotkeyAction.FreeSlower));
+        if (!UiHelpers.Section("camera-free-view", "View"))
+            return;
         using var disabled = Ui.Disabled(refusal != null);
-        DrawUndo(list, hotkeys);
-        UiHelpers.SameLineIfFits(UiHelpers.IconTextButtonWidth(FontAwesomeIcon.UndoAlt, "Reset all"));
-        if (Ui.IconTextButton(FontAwesomeIcon.UndoAlt, "Reset all", "Reset lens, roll and portrait. The free camera stays where it is."))
-            problem = list.Edit(camera => camera.ResetAll(), reset: true);
+        DrawLens(list, control, live);
+        var roll = flight.Roll * Degrees;
+        if (Row("Roll", "Rotates the view around its centre.", CameraProperty.Roll, list, control,
+                () => ImGui.SliderFloat("##camera-roll", ref roll, -180, 180, "%.1f°", ImGuiSliderFlags.AlwaysClamp)))
+            Edit(list, camera => camera.SetRoll(roll / Degrees));
+        var portrait = control.Setup.Portrait;
+        if (Ui.ToggleButton("Portrait##camera-portrait", ref portrait))
+            Edit(list, camera => camera.SetPortrait(portrait));
+        Ui.Tooltip("Rotates the view 90° for a tall shot. The keys and mouse follow it.");
+    }
 
-        DrawFraming(session, control, editor, freeKeys?.Guides);
-
-        Ui.SectionHeader("Flight");
+    private void DrawFlight(CameraList list, FreeFlight flight, ActorRoster? roster, string faster, string slower)
+    {
         var pose = flight.Pose;
         var position = pose.Position;
         Ui.Label("Position");
@@ -270,7 +316,7 @@ internal sealed partial class CameraPanel
         if (ImGui.DragFloat2("##free-look", ref look, .25f, 0, 0, "%.1f°"))
             Edit(list, camera => camera.SetFreePose(pose with { Yaw = look.X / Degrees, Pitch = look.Y / Degrees }));
         var speed = flight.Speed;
-        Ui.Label("Speed", $"Hold {Key(HotkeyAction.FreeFaster)} for {FreeCameraMotion.FastFactor:0.#}× faster, {Key(HotkeyAction.FreeSlower)} for {1 / FreeCameraMotion.SlowFactor:0.#}× slower.");
+        Ui.Label("Speed", $"Hold {faster} for {FreeCameraMotion.FastFactor:0.#}× faster, {slower} for {1 / FreeCameraMotion.SlowFactor:0.#}× slower.");
         ImGui.SetNextItemWidth(-1);
         if (ImGui.SliderFloat("##free-speed", ref speed, FreeCameraMotion.MinSpeed, FreeCameraMotion.MaxSpeed, "%.2f m/s", ImGuiSliderFlags.Logarithmic | ImGuiSliderFlags.AlwaysClamp))
             Edit(list, camera => camera.SetFreeSpeed(speed));
@@ -289,17 +335,6 @@ internal sealed partial class CameraPanel
                 "Ctrl+click or Shift+click actors in the actor list to pick several.",
                 enabled: bring > 0))
             problem = roster!.BringToCamera(flight.Pose).Problem;
-
-        Ui.SectionHeader("View");
-        DrawLens(list, control, live);
-        var roll = flight.Roll * Degrees;
-        if (Row("Roll", "Rotates the view around its centre.", CameraProperty.Roll, list, control,
-                () => ImGui.SliderFloat("##camera-roll", ref roll, -180, 180, "%.1f°", ImGuiSliderFlags.AlwaysClamp)))
-            Edit(list, camera => camera.SetRoll(roll / Degrees));
-        var portrait = control.Setup.Portrait;
-        if (Ui.ToggleButton("Portrait##camera-portrait", ref portrait))
-            Edit(list, camera => camera.SetPortrait(portrait));
-        Ui.Tooltip("Rotates the view 90° for a tall shot. The keys and mouse follow it.");
     }
 
     /// <summary>
@@ -535,8 +570,6 @@ internal sealed partial class CameraPanel
         if (Row("Orbit", "The actor the camera rotates around. Falls back to the GPose target if that actor leaves.",
                 CameraProperty.Orbit, list, control, () => Ui.Combo("##camera-orbit", ref index, labels)))
             Edit(list, camera => camera.SetOrbit(index > 0 && index <= actors.Count ? new ActorId(actors[index - 1].ObjectIndex, actors[index - 1].Address) : null));
-        if (session.CameraHooks.OrbitHook.State == HookState.Unavailable && control.Plan.NeedsOrbit)
-            Ui.Banner("camera-orbit-hook", Severity.Warning, "Orbit target is unavailable, so the camera orbits the GPose target.");
     }
 
     /// <summary>The pose editor's actor and selected body bones the camera would track, or null with why not.</summary>
@@ -591,8 +624,6 @@ internal sealed partial class CameraPanel
         if (Ui.IconTextButton(FontAwesomeIcon.Times, "Clear", "Stop tracking these bones."))
             Edit(list, camera => camera.SetTracking(null));
         Ui.HintWrapped($"{string.Join(", ", track.Bones.Select(BoneNames.Readable))} of {ActorName(session, track.Actor)}.");
-        if (control.Plan.Tracking is { Point: null } && session.CameraHooks.UpdateOn)
-            Ui.HintWrapped("Waiting to read the tracked bones.");
     }
 
     /// <summary>The actor's shown name, or "a missing actor" while it isn't tracked.</summary>
