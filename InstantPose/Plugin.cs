@@ -168,7 +168,7 @@ public sealed class Plugin : IAsyncDalamudPlugin
         settingsWindow = new SettingsWindow(posingWindow);
         windowSystem.AddWindow(settingsWindow);
         // The still's path with one frame; its key and what it says come with the posing core (stillKeys).
-        sceneWindow.HeaderActions.Add(new HeaderAction(FontAwesomeIcon.Camera, "Take a photo (no UI or ReShade effects)", () => stillKeys?.TakePhoto()));
+        sceneWindow.HeaderActions.Add(new HeaderAction(FontAwesomeIcon.Camera, "Take a photo without UI.\nIncludes active ReShade effects with the Instant Pose add-on.", () => stillKeys?.TakePhoto()));
         sceneWindow.HeaderActions.Add(new HeaderAction(FontAwesomeIcon.Cog, "Settings", settingsWindow.Toggle, () => settingsWindow.IsOpen));
         detailsWindow = new ExportDetailsWindow(textures);
         windowSystem.AddWindow(detailsWindow);

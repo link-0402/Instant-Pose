@@ -2,7 +2,7 @@
 
 An optional add-on for **FFXIV DirectX 11 with ReShade 6.8.0 or newer (full add-on support)**.
 
-- **High-quality stills** include the active ReShade preset and effects already applied to the scene when ReShade finishes rendering.
+- **Photos and high-quality stills** include the active ReShade preset and effects already applied to the scene when ReShade finishes rendering.
 - **Depth:** it pins ReShade's `DEPTH` texture to FFXIV's real scene depth, with no manual buffer selection, across normal play, GPose, resolution changes, DLSS modes and game restarts. Under DLSS it also rescales the depth so it lines up with the image.
 - **Preview:** while the game window is larger than the monitor, the monitor shows the whole frame fitted with black bars. For 3440x1440 -> 3840x2160 the preview is 2560x1440 with 440-pixel bars on either side. ReShade screenshots still capture the full-resolution frame without bars.
 
@@ -17,9 +17,11 @@ It works alongside the DLSS 5 Bridge and RenoDX DLSS add-ons. The game keeps ren
 
 The plugin window shows the add-on status. ReShade's Add-ons tab has a read-only add-on panel showing the connection, the pinned buffer and the preview state. All settings are in Instant Pose.
 
-## High-quality stills
+## Photos and high-quality stills
 
-Update the add-on in `/ipose setup` and restart the game. With add-on 1.2.0 or later, **Effects → Take still** automatically averages processed frames. This requires the game's standard 8-bit SDR output (RGBA or BGRA). The game HUD and the fitted preview disappear during capture. The 16-bit PNG keeps the full resolution and orientation. **Photo** and stills taken without a compatible add-on use the original scene with Instant Pose effects only.
+With add-on 1.2.0 or later, the camera button and **Take a photo** hotkey save one unshifted frame with active ReShade effects. **Effects → Take still** averages multiple processed frames. Both save a full-resolution 16-bit PNG in the original orientation without the UI.
+
+ReShade capture requires the game's standard 8-bit SDR output (RGBA or BGRA). The game HUD and fitted preview pause during capture. Without a compatible add-on, photos and stills include only Instant Pose effects. To include ReShade, install or update the add-on in `/ipose setup` and restart the game.
 
 The plugin puts the clean scene back before the game's Present call so that Present add-ons and temporal effects receive it on every frame, including settling frames. The companion copies the result at `reshade_finish_effects`, before ReShade's menus. Effects applied after that point, including display-only processing, stay outside the PNG. If the callback is missing, for example while shaders are reloading, the run stops without saving a partial image.
 

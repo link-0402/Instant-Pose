@@ -54,7 +54,7 @@ internal interface IStillPile : IDisposable
 
 /// <summary>
 /// Starts from the clean picture after our effects and before the UI. With the companion, each sample waits for that frame's ReShade
-/// effects before it joins the average. A plan of one unshifted frame takes a plain photo. The run steps it from the
+/// effects before it joins the average, even for a single unshifted photo. The run steps it from the
 /// framework thread; the pictures come on whatever thread draws. No game access: the offline tests compile this file.
 /// </summary>
 internal sealed class StillCapture(Func<nint, IStillPile> makePile)

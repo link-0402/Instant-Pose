@@ -15,7 +15,8 @@ internal static class StillRunScenarios
     public static void Run()
     {
         Scenarios.Run(TakesEveryShift);
-        Scenarios.Run(PlainPhoto);
+        Scenarios.Run(PhotoWithoutCompanion);
+        Scenarios.Run(PhotoWithCompanion);
         Scenarios.Run(WithEffects);
         Scenarios.Run(InterruptedEffects);
         Scenarios.Run(LateDrawing);
@@ -184,10 +185,10 @@ internal static class StillRunScenarios
     }
 
     // As StillKeys.TakePhoto starts it.
-    private static void PlainPhoto()
+    private static void PhotoWithoutCompanion()
     {
         var game = new Fixture { Dof = DofSettings.Default with { FocusMode = DofFocusMode.ScreenPoint } };
-        game.Run.FindEffects = () => throw new InvalidOperationException("a plain photo shouldn't use ReShade");
+        game.Run.FindEffects = () => null;
         var photo = new StillOptions(1, StillOptics.MinSettle, false, "folder");
         Assertions.Check(game.Run.Start(photo) == null && game.Run.Total == 1, "a photo starts, whatever the depth of field effect focuses on");
         var frames = 0;
@@ -201,6 +202,26 @@ internal static class StillRunScenarios
 
         game = new Fixture().Started();
         Assertions.Check(game.Run.Start(photo) == "A still is being taken." && game.Run is { Running: true, Total: 16, Taken: 3 }, "during a still a photo is refused and the still goes on");
+    }
+
+    private static void PhotoWithCompanion()
+    {
+        var photo = new StillOptions(1, StillOptics.MinSettle, false, "folder");
+        var game = new Fixture();
+        var effects = new Effects();
+        game.Run.FindEffects = () => effects;
+        game.Run.Start(photo);
+        game.Until(() => !game.Run.Running);
+        Assertions.Check(effects.Began == photo.Settle + 1 && effects.Ended == effects.Began, "the companion processes the settling frames and the photo");
+        Assertions.Check(game.Added.Count == 1 && game.Added[0] == default && game.Saves.Count == 1 && game.LetGo, "one unshifted photo is saved and the camera released");
+
+        game = new Fixture();
+        effects = new Effects { Copied = false };
+        game.Run.FindEffects = () => effects;
+        game.Run.Start(photo);
+        game.Until(() => !game.Run.Running);
+        Assertions.Check(game.Run.Failed && game.Run.Message!.Contains("ReShade") && game.Saves.Count == 0 && game.LetGo,
+            "a missing callback reports the problem without saving a photo missing its effects");
     }
 
     private static void WithEffects()
