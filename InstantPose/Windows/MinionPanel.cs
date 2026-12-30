@@ -12,6 +12,8 @@ internal sealed class MinionPanel(Configuration config, Action save, Action clos
 {
     private static readonly string[] Categories = ["Environment", "Props"];
     private static readonly string[] AllTab = ["All"];
+    private readonly MinionCategoryBatch batch = new();
+    private readonly List<MinionEntry> matches = [];
     private int filter = 1;
     private bool all;
     private string search = string.Empty;
@@ -21,13 +23,16 @@ internal sealed class MinionPanel(Configuration config, Action save, Action clos
     {
         var catalog = session.Minions;
         var refusal = catalog.Refusal;
+        var scale = Theme.Current.Metrics.Scale;
         ImGui.SetNextItemWidth(-1);
+        ImGui.SetNextWindowSizeConstraints(new Vector2(520 * scale, 0), new Vector2(680 * scale, 520 * scale));
         if (ImGui.BeginCombo("##minion-mod", picked?.Label ?? "Choose a minion mod", ImGuiComboFlags.HeightLarge))
         {
             closeOnEscape();
             if (ImGui.IsWindowAppearing())
             {
                 all = false;
+                batch.Clear();
                 search = string.Empty;
                 if (picked != null)
                     filter = Category(picked.Choice.Source);
@@ -43,24 +48,36 @@ internal sealed class MinionPanel(Configuration config, Action save, Action clos
             var side = all ? 0 : -1;
             if (Ui.TabStrip("minion-all", AllTab, ref side))
                 all = true;
-            Ui.Tooltip("Search installed Penumbra mods and update both categories.");
+            Ui.Tooltip("Find installed minion mods and organize several at once.");
             if (ImGui.IsWindowAppearing())
                 ImGui.SetKeyboardFocusHere();
             ImGui.SetNextItemWidth(-1);
             Ui.SearchBox("##minion-search", ref search, "Search mods, authors or minions");
             string? why = null;
             var entries = all ? catalog.BrowseAll(out why) : catalog.Saved;
-            if (all && entries != null && Ui.IconTextButton(FontAwesomeIcon.SyncAlt, "Refresh mods"))
+            if (all)
             {
-                catalog.Refresh();
-                picked = null;
+                if (entries != null && Ui.IconTextButton(FontAwesomeIcon.SyncAlt, "Refresh mods",
+                        batch.Count > 0 ? "Save or clear your selection before refreshing." : null, enabled: batch.Count == 0))
+                {
+                    catalog.Refresh();
+                    picked = null;
+                }
+                else if (why != null)
+                    Ui.HintWrapped(why);
+                else if (entries == null)
+                    Ui.Hint("Reading installed mods");
+                else if (entries.Count == 0)
+                    Ui.HintWrapped("No supported minion replacements found in Penumbra.");
+                else
+                    DrawBatch(entries);
+                ImGui.EndCombo();
+                return null;
             }
-            if (why != null)
-                Ui.HintWrapped(why);
-            else if (entries == null)
-                Ui.Hint(all ? "Reading installed mods" : "Loading saved list");
+            if (entries == null)
+                Ui.Hint("Loading saved list");
             else if (entries.Count == 0)
-                Ui.HintWrapped(all ? "No supported minion replacements found in Penumbra." : "Choose All to find installed minion mods.");
+                Ui.HintWrapped("Choose All to find installed minion mods.");
             else
             {
                 var matched = 0;
@@ -68,9 +85,7 @@ internal sealed class MinionPanel(Configuration config, Action save, Action clos
                 {
                     var source = entry.Choice.Source;
                     var category = Category(source);
-                    if (!all && filter != category)
-                        continue;
-                    if (!entry.Label.Contains(search, StringComparison.OrdinalIgnoreCase) && !source.Author.Contains(search, StringComparison.OrdinalIgnoreCase))
+                    if (filter != category || !entry.Matches(search))
                         continue;
                     ImGui.PushID(matched++);
                     if (ImGui.Selectable(entry.Label, source == picked?.Choice.Source))
@@ -79,7 +94,7 @@ internal sealed class MinionPanel(Configuration config, Action save, Action clos
                     ImGui.PopID();
                 }
                 if (matched == 0)
-                    Ui.HintWrapped(!all && filter == 0 ? "No matching environments. Pick a mod under All and set its category to Environment." : "No matches.");
+                    Ui.HintWrapped(filter == 0 ? "No matching environments. Open All to categorize minion mods." : "No matches.");
             }
             ImGui.EndCombo();
         }
@@ -99,6 +114,78 @@ internal sealed class MinionPanel(Configuration config, Action save, Action clos
     }
 
     private int Category(MinionSource source) => config.MinionEnvironments.Contains(source.CategoryKey()) ? 0 : 1;
+
+    private void DrawBatch(IReadOnlyList<MinionEntry> entries)
+    {
+        matches.Clear();
+        foreach (var entry in entries)
+            if (entry.Matches(search))
+                matches.Add(entry);
+
+        ImGui.SameLine();
+        if (Ui.IconTextButton(FontAwesomeIcon.CheckSquare, "Select matches", "Keep previous selections and add every match.", enabled: matches.Count > 0))
+            batch.SelectMatches(matches, config.MinionEnvironments);
+        ImGui.SameLine();
+        if (Ui.IconTextButton(FontAwesomeIcon.Times, "Clear", "Uncheck all entries and discard pending changes.", enabled: batch.Count > 0))
+            batch.Clear();
+
+        Ui.HintWrapped("Changing a category checks that row. Selections carry across searches.");
+        if (matches.Count == 0)
+            Ui.Hint("No matches.");
+        else if (ImGui.BeginTable("minion-batch", 2, ImGuiTableFlags.RowBg | ImGuiTableFlags.ScrollY | ImGuiTableFlags.SizingFixedFit,
+                     new Vector2(0, 9 * ImGui.GetFrameHeightWithSpacing())))
+        {
+            ImGui.TableSetupColumn("Minion mod", ImGuiTableColumnFlags.WidthStretch);
+            ImGui.TableSetupColumn("Category", ImGuiTableColumnFlags.WidthFixed, UiHelpers.ButtonWidth(Categories[0]) + UiHelpers.ButtonWidth(Categories[1]));
+            foreach (var i in UiHelpers.RowsInView(matches.Count))
+            {
+                var entry = matches[i];
+                var source = entry.Choice.Source;
+                var key = source.CategoryKey();
+                var selected = batch.TryGet(key, out var environment);
+                var category = selected ? (environment ? 0 : 1) : Category(source);
+                ImGui.PushID(i);
+                ImGui.TableNextRow();
+                ImGui.TableNextColumn();
+                if (Ui.Checkbox(entry.Label, ref selected))
+                {
+                    if (selected)
+                        batch.Set(key, category == 0);
+                    else
+                        batch.Remove(key);
+                }
+                Ui.Tooltip($"{source.Name} · {source.Version}\n{source.Author} · Replaces {entry.Name}");
+                ImGui.TableNextColumn();
+                if (Ui.TabStrip("category", Categories, ref category))
+                    batch.Set(key, category == 0);
+                ImGui.PopID();
+            }
+            ImGui.EndTable();
+        }
+
+        ImGui.AlignTextToFramePadding();
+        ImGui.TextUnformatted($"Set {batch.Count} selected to");
+        using (Ui.Disabled(batch.Count == 0))
+            for (var i = 0; i < Categories.Length; i++)
+            {
+                ImGui.SameLine();
+                if (ImGui.Button(Categories[i]))
+                    batch.SetAll(i == 0);
+                Ui.Tooltip($"Set every checked entry, including hidden matches, to {Categories[i]}.");
+            }
+        if (Ui.PrimaryButton("Save categories", FontAwesomeIcon.Check, enabled: batch.Count > 0))
+        {
+            batch.Apply(config.MinionEnvironments, save);
+            ImGui.CloseCurrentPopup();
+        }
+        Ui.Tooltip("Save the checked categories in your library. The scene stays unchanged.");
+        ImGui.SameLine();
+        if (ImGui.Button("Cancel"))
+        {
+            batch.Clear();
+            ImGui.CloseCurrentPopup();
+        }
+    }
 
     private void DrawCategory(MinionSource source)
     {

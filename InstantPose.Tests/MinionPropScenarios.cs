@@ -18,6 +18,7 @@ internal static class MinionPropScenarios
         Scenarios.Run(CancelledLoad);
         Scenarios.Run(PortableRecord);
         Scenarios.Run(Categories);
+        Scenarios.Run(BatchCategories);
         Scenarios.Run(SavedLibrary);
     }
 
@@ -171,6 +172,40 @@ internal static class MinionPropScenarios
             !copy.Contains((source with { Author = "Other" }).CategoryKey()) && !copy.Contains((source with { Name = "Tablet" }).CategoryKey()),
             "accessories in the same mod and other mods can stay under Props");
         Assertions.Check(copy.Remove(source.CategoryKey()) && copy.Count == 0, "returning the room to Props clears its local category override");
+    }
+
+    private static void BatchCategories()
+    {
+        var room = new MinionEntry(Room, "Plush Cushion");
+        var tablet = new MinionEntry(Room with { Source = Room.Source with { Companion = 101 } }, "Wind-up Cursor");
+        var sky = new MinionEntry(Room with { Source = Room.Source with { Author = "Sky artist", Name = "Clouds" } }, "Campfire");
+        var entries = new[] { room, tablet, sky };
+        var roomKey = room.Choice.Source.CategoryKey();
+        var tabletKey = tablet.Choice.Source.CategoryKey();
+        var skyKey = sky.Choice.Source.CategoryKey();
+        var saved = new HashSet<string> { tabletKey };
+        var saves = 0;
+        var batch = new MinionCategoryBatch();
+        batch.SelectMatches(entries.Where(entry => entry.Matches("apartment")), saved);
+        Assertions.Check(batch.Count == 2 && batch.TryGet(roomKey, out var a) && !a && batch.TryGet(tabletKey, out var b) && b,
+            "select matches starts each piece in its own saved category and skips unrelated mods");
+        batch.SetAll(true);
+        batch.Set(tabletKey, false);
+        batch.SelectMatches(entries.Where(entry => entry.Matches("CURSOR")), saved);
+        batch.SelectMatches(entries.Where(entry => entry.Matches("sky artist")), saved);
+        Assertions.Check(batch.Count == 3 && batch.TryGet(roomKey, out var r) && r && batch.TryGet(tabletKey, out var t) && !t &&
+            batch.TryGet(skyKey, out var s) && !s && saved.SetEquals([tabletKey]),
+            "changing search and reselecting matches preserves pending per-row choices without saving");
+        batch.SetAll(true);
+        batch.Set(tabletKey, false);
+        batch.Remove(skyKey);
+        batch.Apply(saved, () => saves++);
+        Assertions.Check(saves == 1 && batch.Count == 0 && saved.SetEquals([roomKey]),
+            "one save applies mixed categories and leaves unchecked entries alone");
+        batch.Set(skyKey, true);
+        batch.Clear();
+        batch.Apply(saved, () => saves++);
+        Assertions.Check(saves == 1 && saved.SetEquals([roomKey]), "cancelling the batch leaves the library untouched");
     }
 
     private static void SavedLibrary()
