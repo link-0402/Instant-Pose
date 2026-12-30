@@ -37,6 +37,7 @@ internal sealed unsafe class ActorSpawner : ISpawnGame, IDisposable
     private readonly Hook<HeightScaleUpdateDelegate>? guardHook;
     // Whether a spawn of ours lives; the guard's detour may run off the framework thread.
     private volatile bool spawnsLive;
+    internal volatile bool MinionsLive;
 
     public ActorSpawner(ActorTracker tracker, IObjectTable objects, Func<bool> gposing, Func<int> yourCopy, HookFactory hooks, IPluginLog log)
     {
@@ -288,7 +289,7 @@ internal sealed unsafe class ActorSpawner : ISpawnGame, IDisposable
     }
 
     /// <summary>The actor's character, or null when its client slot no longer holds the recorded address.</summary>
-    private static Character* Held(SpawnedActor actor)
+    internal static Character* Held(SpawnedActor actor)
     {
         var manager = ClientObjectManager.Instance();
         if (manager == null)
@@ -304,7 +305,7 @@ internal sealed unsafe class ActorSpawner : ISpawnGame, IDisposable
         {
             GuardHook.Record();
             // Past GPose's end too while our spawns wait for their delete a tick later.
-            skip = gposing() || spawnsLive;
+            skip = gposing() || spawnsLive || MinionsLive;
         }
         catch (Exception error)
         {

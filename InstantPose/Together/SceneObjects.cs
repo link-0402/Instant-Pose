@@ -220,9 +220,10 @@ internal sealed class SceneObjects(LightList lights, PropSpawns props, CameraLis
             return ApplyResult.Failed;
         if (local is { } id && props.Find(id) is { } prop)
         {
-            if (prop.Label == record.Label && prop.Model == record.Model)
+            if (prop.Label == record.Label && prop.Model == record.Model && prop.Minion?.Source == record.Minion?.Source)
             {
-                if ((props.Restain(id, record.Stain0, record.Stain1) ?? props.SetTransform(id, record.Transform) ??
+                var problem = record.Minion != null ? props.SetOptions(id, record.Minion) : props.Restain(id, record.Stain0, record.Stain1);
+                if ((problem ?? props.SetTransform(id, record.Transform) ??
                      (prop.Hidden != record.Hidden ? props.SetHidden(id, record.Hidden) : null)) != null)
                     return ApplyResult.Failed;
                 made = id;
@@ -232,7 +233,7 @@ internal sealed class SceneObjects(LightList lights, PropSpawns props, CameraLis
             // Another label or model: a prop's are set when it is made.
             Delete(SceneKind.Prop, id);
         }
-        if (props.Add(record.Model, record.Stain0, record.Stain1, record.Label).Prop is not { } added)
+        if (props.Add(record.Model, record.Stain0, record.Stain1, record.Label, record.Minion).Prop is not { } added)
             return ApplyResult.Failed;
         made = added.Id;
         props.SetTransform(made, record.Transform);

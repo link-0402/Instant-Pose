@@ -23,6 +23,7 @@ internal static partial class TogetherScenarios
         Scenarios.Run(SceneCodec);
         Scenarios.Run(SceneLightScale);
         Scenarios.Run(SceneRoundTrip);
+        Scenarios.Run(SceneMinionCopies);
         Scenarios.Run(SceneNoEcho);
         Scenarios.Run(SceneLocksDeferNewer);
         Scenarios.Run(SceneControllerOnlyStates);
@@ -393,6 +394,34 @@ internal static partial class TogetherScenarios
         tooBig[LightRecords.ScaleKey] = new JsonArray(25f, 1f);
         Assertions.Check(b.Objects.Apply(SceneKind.Light, remade, tooBig, out _) == ApplyResult.Failed && b.Lights.Read(remade)!.Value.Values.Scale == new Vector2(2f, 0.5f),
             "a record with a scale past 20 is refused, the light left as it is");
+    }
+
+    static void SceneMinionCopies()
+    {
+        var players = SceneLobby(2);
+        var (a, b) = (players[0].Rig(), players[1].Rig());
+        var choice = MinionPropScenarios.Room;
+        var first = a.Props.Add(default, minion: choice).Prop!;
+        var second = a.Props.Duplicate(first.Id).Prop!;
+        var moved = first.Transform with { Position = new Vector3(7, 1, 3) };
+        a.Props.SetTransform(second.Id, moved);
+        Tick(players, 15);
+        var remote = b.Props.Views.Single(prop => prop.Label == second.Label);
+        b.Props.Step();
+        Assertions.Check(remote.Minion == choice && remote.Transform == moved && b.Props.Count == 2 && b.Props.Find(remote.Id)?.Problem != null &&
+            b.PropGame.Live.Count == 0, "two copies sync independently even when the recipient has no minion backend");
+        var changed = choice with { Options = [1, 3] };
+        b.Props.SetOptions(remote.Id, changed);
+        b.Props.SetHidden(remote.Id, true);
+        Tick(players, 15);
+        Assertions.Check(a.Props.Find(second.Id) is { Hidden: true } updated && updated.Minion == changed && updated.Transform == moved &&
+            a.Props.Find(first.Id)?.Minion == choice, "a peer changes only one copy's options and visibility, with its id and placement intact");
+        a.Props.Delete(first.Id);
+        Tick(players, 15);
+        Assertions.Check(b.Props.Views.Single().Id == remote.Id && b.Props.Find(remote.Id)?.Minion == changed,
+            "deleting the original leaves the other copy on both clients");
+        foreach (var player in players)
+            player.Session.Dispose();
     }
 
     static void SceneRoundTrip()

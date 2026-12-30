@@ -21,11 +21,11 @@ internal sealed record SceneLightState(string Label, LightValues Values, bool Hi
 }
 
 /// <summary>A prop placed here; as for a light, where the bone it is on puts it is no difference, but its scale is its own.</summary>
-internal sealed record ScenePropState(string Label, PropModel Model, byte Stain0, byte Stain1, ActorTransform Transform, bool Hidden, BoneLink? Link)
+internal sealed record ScenePropState(string Label, PropModel Model, byte Stain0, byte Stain1, ActorTransform Transform, bool Hidden, BoneLink? Link, MinionChoice? Minion = null)
 {
     public bool Equals(ScenePropState? other) =>
         other != null && Label == other.Label && Model == other.Model && Stain0 == other.Stain0 && Stain1 == other.Stain1 && Hidden == other.Hidden &&
-        Equals(Link, other.Link) && (Link == null ? Transform : other.Transform with { Scale = Transform.Scale }) == other.Transform;
+        Minion == other.Minion && Equals(Link, other.Link) && (Link == null ? Transform : other.Transform with { Scale = Transform.Scale }) == other.Transform;
 
     public override int GetHashCode() => Label.GetHashCode();
 }
@@ -89,7 +89,7 @@ internal sealed class SceneObjectParts(LightList lights, PropSpawns props, Scene
                     light.Import is { } import ? new WorldLightSpot(import.Position, import.LightShape) : null, linked.GetValueOrDefault(BoneLinkTarget.Light(light.Id)));
         foreach (var prop in props.Views)
             state[new SceneKey(ScenePart.Prop, prop.Id)] = new ScenePropState(prop.Label, prop.Model, prop.Stain0, prop.Stain1, prop.Transform, prop.Hidden,
-                linked.GetValueOrDefault(BoneLinkTarget.Prop(prop.Id)));
+                linked.GetValueOrDefault(BoneLinkTarget.Prop(prop.Id)), prop.Minion);
         foreach (var camera in lights.CameraViews)
             if (camera.Touched != LightFields.None && camera.Address == camera.BaselineAddress && lights.ReadCamera(camera.Index) is { } read)
                 state[new SceneKey(ScenePart.CameraLight, camera.Index)] =
@@ -221,14 +221,16 @@ internal sealed class SceneObjectParts(LightList lights, PropSpawns props, Scene
         {
             if (from != null)
                 return $"{to.Label} is gone, so it was skipped.";
-            var (made, problem) = props.PutBack(id, to.Label, to.Model, to.Stain0, to.Stain1, to.Transform, to.Hidden);
+            var (made, problem) = props.PutBack(id, to.Label, to.Model, to.Stain0, to.Stain1, to.Transform, to.Hidden, to.Minion);
             if (made == null)
                 return $"{to.Label} couldn't be put back: {problem}";
             notes.Add(problem);
         }
         else
         {
-            if (from == null || from.Stain0 != to.Stain0 || from.Stain1 != to.Stain1)
+            if (to.Minion != null && from?.Minion != to.Minion)
+                notes.Add(props.SetOptions(id, to.Minion));
+            else if (to.Minion == null && (from == null || from.Stain0 != to.Stain0 || from.Stain1 != to.Stain1))
                 notes.Add(props.Restain(id, to.Stain0, to.Stain1));
             var place = to.Link == null ? to.Transform : now.Transform with { Scale = to.Transform.Scale };
             if (from == null || from.Link != null || from.Transform != to.Transform)

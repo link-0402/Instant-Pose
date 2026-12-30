@@ -1123,20 +1123,22 @@ internal sealed class SceneWindow : ToolWindow
         ImGui.TableNextRow();
         ImGui.TableNextColumn();
         var held = session.HeldBy(Together.SceneKind.Prop, prop.Id);
-        if (Row(FontAwesomeIcon.Cube, prop.Label, prop.Reloading ? "loading" : session.TogetherLocks?.Mark(Together.SceneKind.Prop, prop.Id),
+        var environment = prop.Minion != null && config.MinionEnvironments.Contains(prop.Minion.Source.CategoryKey());
+        var mark = prop.Problem != null ? "unavailable" : prop.Reloading ? "loading" : session.TogetherLocks?.Mark(Together.SceneKind.Prop, prop.Id);
+        if (Row(environment ? FontAwesomeIcon.Globe : FontAwesomeIcon.Cube, prop.Label, mark,
                 posing.Pick == ScenePick.Prop && posing.Props?.Picked == prop.Id))
         {
             if (posing.Props != null)
                 posing.Props.Picked = prop.Id;
             Show(ScenePick.Prop);
         }
-        Ui.Tooltip($"Model {prop.Model}");
+        Ui.Tooltip(prop.Problem ?? prop.Minion?.Source.Name ?? $"Model {prop.Model}");
         DragSource(SceneNode.Of(item), prop.Label);
         Drop(SceneGroup.Props, folder, SceneNode.Of(item));
         if (ImGui.BeginPopupContextItem("menu"))
         {
             posing.CloseOnEscape();
-            if (UiHelpers.MenuItem("Clone", props.Count < PropSpawns.MaxProps ? null : $"At most {PropSpawns.MaxProps} props.", "Duplicate with the same model, dyes and position."))
+            if (UiHelpers.MenuItem("Clone", props.Count < PropSpawns.MaxProps ? null : $"At most {PropSpawns.MaxProps} props.", "Duplicate with the same appearance and position."))
             {
                 var (copy, why) = props.Duplicate(prop.Id);
                 problem = why;

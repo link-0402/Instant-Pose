@@ -103,6 +103,10 @@ internal sealed class PenumbraCollections(IDalamudPluginInterface pi, IPluginLog
     public AssignOutcome AssignTemporary(Guid collection, int objectIndex) =>
         Temporary(() => assignTemporary.Invoke(collection, objectIndex, true), $"put a temporary collection on object {objectIndex}");
 
+    // A prop has its own generated identity. Never displace an existing assignment in case of a name collision.
+    public AssignOutcome AssignProp(Guid collection, int objectIndex) =>
+        Temporary(() => assignTemporary.Invoke(collection, objectIndex, false), $"put a prop collection on object {objectIndex}");
+
     public AssignOutcome DeleteTemporary(Guid collection) => Temporary(() => deleteTemporary.Invoke(collection), "delete a temporary collection");
 
     /// <summary>A temporary collection call's answer with Penumbra's raw code.</summary>

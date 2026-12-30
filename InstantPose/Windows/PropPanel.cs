@@ -21,6 +21,9 @@ internal sealed class PropPanel(Configuration config, Action save, Action closeO
 {
     private const string CatalogPopup = "prop-catalog";
     private const string StainPopup = "prop-stain";
+    private static readonly string[] CatalogTabs = ["Items", "Minion mods"];
+    private readonly MinionPanel minions = new(config, save, closeOnEscape);
+    private int catalogTab;
 
     // The picked prop, the last action's problem, whether the catalog placed a prop in this draw, and why it refused one in this draw.
     private int picked = -1;
@@ -114,7 +117,7 @@ internal sealed class PropPanel(Configuration config, Action save, Action closeO
     /// <summary>The picked prop's transform with Move to you and Move to camera, its bone link, then its two dyes.</summary>
     private void DrawEditor(PoseSession session, PropView prop, PoseEditor? editor)
     {
-        Ui.Hint($"Model {prop.Model}");
+        Ui.HintWrapped(prop.Minion?.Source.Name ?? $"Model {prop.Model}");
         // Another GPose Together member editing it: said, and greyed until they let go.
         var held = session.HeldBy(Together.SceneKind.Prop, prop.Id);
         if (held != null)
@@ -193,6 +196,12 @@ internal sealed class PropPanel(Configuration config, Action save, Action closeO
             problem = linkProblem;
 
         ImGui.Spacing();
+        if (prop.Minion != null)
+        {
+            Ui.SectionHeader("Mod options");
+            minions.Options(session, prop);
+            return;
+        }
         Ui.SectionHeader("Dyes");
         for (var channel = 0; channel < 2; channel++)
         {
@@ -259,6 +268,19 @@ internal sealed class PropPanel(Configuration config, Action save, Action closeO
             return false;
         closeOnEscape();
         var scale = Theme.Current.Metrics.Scale;
+        ImGui.Dummy(new Vector2(360 * scale, 0));
+        Ui.TabStrip("prop-catalog-kind", CatalogTabs, ref catalogTab);
+        if (catalogTab == 1)
+        {
+            if (minions.Picker(session) is { } result)
+            {
+                Placed(result);
+                ImGui.CloseCurrentPopup();
+            }
+            ImGui.EndPopup();
+            refused = catalogRefused;
+            return placedNow;
+        }
         if (session.PropSheets.Load() is not { } entries)
         {
             Ui.Hint("Loading the catalogue…");

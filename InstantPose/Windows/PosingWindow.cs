@@ -171,7 +171,7 @@ internal sealed class PosingWindow : ToolWindow
         this.save = save;
         escape = new EscapeGuard(keys, () => EscapeRanThisFrame);
         ActorPresets = new PresetPanel(CloseOnEscape);
-        World = new WorldPanel(textures, data, CloseOnEscape);
+        World = new WorldPanel(textures, data, config, save, CloseOnEscape);
         Effects = new EffectsPanel(CloseOnEscape);
         Still = new StillPanel(config, save, CloseOnEscape);
         ShaderLights = new ShaderLightsPanel(CloseOnEscape);

@@ -68,7 +68,8 @@ internal interface IPropGame
 /// A prop as the list shows it: its id (never another prop's in the session; an undo that brings the prop back gives it its own again), its label, model, stains, transform and hidden state as Instant Pose
 /// set them, its game address (an identity key only), and whether a restain waits for the next frame step.
 /// </summary>
-internal sealed record PropView(int Id, string Label, PropModel Model, byte Stain0, byte Stain1, ActorTransform Transform, bool Hidden, nint Address, bool Reloading);
+internal sealed record PropView(int Id, string Label, PropModel Model, byte Stain0, byte Stain1, ActorTransform Transform, bool Hidden, nint Address, bool Reloading,
+    MinionChoice? Minion = null, string? Problem = null);
 
 /// <summary>
 /// The props Instant Pose placed in the GPose scene: weapon and tool models with no game object, Brio's prop objects
@@ -80,7 +81,7 @@ internal sealed record PropView(int Id, string Label, PropModel Model, byte Stai
 /// with it (Brio skips its destroy then too). Transform changes aren't pose edits: their undo steps are the scene's (<see cref="SceneHistory"/>). No game access: the offline tests
 /// compile this file. Framework thread only.
 /// </summary>
-internal sealed class PropSpawns(IPropGame game, Action<string>? warn = null)
+internal sealed class PropSpawns(IPropGame game, Action<string>? warn = null, IMinionGame? minions = null)
 {
     /// <summary>The most props at once: each is a whole weapon model with its skeleton.</summary>
     public const int MaxProps = 50;
@@ -98,6 +99,7 @@ internal sealed class PropSpawns(IPropGame game, Action<string>? warn = null)
         public readonly string Label = label;
         public readonly PropModel Model = model;
         public readonly nint Address = address;
+        public MinionInstance? Minion;
         public byte Stain0 = stain0;
         public byte Stain1 = stain1;
         public ActorTransform Transform = transform;
@@ -113,69 +115,120 @@ internal sealed class PropSpawns(IPropGame game, Action<string>? warn = null)
     public PropView? Find(int id) => Get(id) is { } prop ? View(prop) : null;
 
     /// <summary>The prop as the game holds it now, or null when it is gone or unknown.</summary>
-    public PropRead? Read(int id) => Get(id) is { } prop ? game.Read(prop.Address) : null;
+    public PropRead? Read(int id) => Get(id) is { Minion: null } prop ? game.Read(prop.Address) : null;
+
+    public MinionLoad? Loaded(int id) => Get(id)?.Minion?.Loaded;
+
+    public void Retry(int id) => Get(id)?.Minion?.Retry();
 
     /// <summary>
     /// Places the model at your GPose character's drawn spot, with no turn and scale 1 (Brio's <c>SpawnPropInternal</c>), with the stains and
     /// <paramref name="label"/> (the model's ids when none). The prop, or null with why not.
     /// </summary>
-    public (PropView? Prop, string? Problem) Add(PropModel model, byte stain0 = 0, byte stain1 = 0, string? label = null)
+    public (PropView? Prop, string? Problem) Add(PropModel model, byte stain0 = 0, byte stain1 = 0, string? label = null, MinionChoice? minion = null)
     {
         if (!game.InGPose)
             return (null, NotInGPose);
-        if (model.IsEmpty)
+        if (model.IsEmpty && minion == null)
             return (null, NoModel);
         if (game.YourSpot is not { } spot)
             return (null, "Your character isn't loaded, so the prop can't be placed.");
-        return Make(model, stain0, stain1, new ActorTransform(spot, Quaternion.Identity, Vector3.One), label);
+        return Make(model, stain0, stain1, new ActorTransform(spot, Quaternion.Identity, Vector3.One), label, minion);
     }
 
-    /// <summary>A new prop with the same model, stains, label and transform as the prop (Brio's <c>Clone</c>), shown. The new prop, or null with why not.</summary>
+    /// <summary>Local placement or clone. Keep separate copies distinguishable. Scene and lobby restores keep the label they received.</summary>
+    public (PropView? Prop, string? Problem) PlaceMinion(MinionChoice choice, string label, ActorTransform transform)
+    {
+        if (!game.InGPose)
+            return (null, NotInGPose);
+        if (!transform.IsValid || !choice.Valid())
+            return (null, "Invalid minion prop.");
+        if (label.Length > PropRecords.MaxLabel)
+            label = choice.Source.Name;
+        var name = label;
+        for (var copy = 2; props.Any(prop => prop.Label == name); copy++)
+        {
+            var suffix = $" ({copy})";
+            name = label[..Math.Min(label.Length, PropRecords.MaxLabel - suffix.Length)] + suffix;
+        }
+        return Make(default, 0, 0, transform.Normalized(), name, choice);
+    }
+
+    /// <summary>A new prop with the same model, appearance and transform as the prop (Brio's <c>Clone</c>), shown. The new prop, or null with why not.</summary>
     public (PropView? Prop, string? Problem) Duplicate(int id)
     {
         if (!game.InGPose)
             return (null, NotInGPose);
         if (Live(id, out var problem) is not { } source)
             return (null, problem);
-        return Make(source.Model, source.Stain0, source.Stain1, source.Transform, source.Label);
+        return source.Minion is { } minion ? PlaceMinion(minion.Choice, source.Label, source.Transform)
+            : Make(source.Model, source.Stain0, source.Stain1, source.Transform, source.Label, null);
     }
 
     /// <summary>
     /// A prop deleted before made again under its own <paramref name="id"/> (undo and redo) at the transform, hidden or shown, at its old place in
     /// the list. The prop, or null with why not; one made that couldn't be hidden comes with that problem.
     /// </summary>
-    public (PropView? Prop, string? Problem) PutBack(int id, string label, PropModel model, byte stain0, byte stain1, ActorTransform transform, bool hidden)
+    public (PropView? Prop, string? Problem) PutBack(int id, string label, PropModel model, byte stain0, byte stain1, ActorTransform transform, bool hidden,
+        MinionChoice? minion = null)
     {
         if (!game.InGPose)
             return (null, NotInGPose);
         if (Get(id) != null)
             return (null, $"Prop {id} is still there.");
-        var (made, problem) = Make(model, stain0, stain1, transform, label, id);
+        var (made, problem) = Make(model, stain0, stain1, transform, label, minion, id);
         if (made != null && hidden)
             problem = SetHidden(id, true);
         return (made == null ? null : Find(id), problem);
     }
 
-    private (PropView? Prop, string? Problem) Make(PropModel model, byte stain0, byte stain1, ActorTransform transform, string? label, int? back = null)
+    private (PropView? Prop, string? Problem) Make(PropModel model, byte stain0, byte stain1, ActorTransform transform, string? label, MinionChoice? minion, int? back = null)
     {
         if (props.Count >= MaxProps)
             return (null, Full);
-        nint address;
-        string? problem;
-        try
+        nint address = 0;
+        if (minion != null)
         {
-            (address, problem) = game.Create(model, stain0, stain1, transform);
+            if (model != default || stain0 != 0 || stain1 != 0 || !minion.Valid())
+                return (null, "Invalid minion prop.");
+            label ??= minion.Source.Name;
         }
-        catch (Exception e)
+        else
         {
-            (address, problem) = (0, $"Couldn't create the prop: {e.Message}");
+            try
+            {
+                string? problem;
+                (address, problem) = game.Create(model, stain0, stain1, transform);
+                if (address == 0)
+                    return (null, problem ?? $"Couldn't create model {model}.");
+            }
+            catch (Exception e)
+            {
+                return (null, $"Couldn't create the prop: {e.Message}");
+            }
         }
-        if (address == 0)
-            return (null, problem ?? $"Couldn't create model {model}.");
         var prop = new Prop(back ?? nextId++, string.IsNullOrWhiteSpace(label) ? $"Model {model}" : label.Trim(), model, stain0, stain1, transform, address);
+        if (minion != null)
+            prop.Minion = new MinionInstance(minions, minion, warn);
         var next = props.FindIndex(other => other.Id > prop.Id);
         props.Insert(next < 0 ? props.Count : next, prop);
         return (View(prop), null);
+    }
+
+    public string? SetOptions(int id, MinionChoice choice)
+    {
+        if (!game.InGPose)
+            return NotInGPose;
+        if (Get(id)?.Minion is not { } minion || choice.Source != minion.Choice.Source || !choice.Valid())
+            return "These options don't match this minion prop.";
+        minion.Change(choice);
+        return null;
+    }
+
+    public void Late()
+    {
+        foreach (var prop in props)
+            prop.Minion?.Place(prop.Transform);
     }
 
     /// <summary>Gives the prop other stains; the next frame step builds it again with them. Why not, or null.</summary>
@@ -185,6 +238,8 @@ internal sealed class PropSpawns(IPropGame game, Action<string>? warn = null)
             return NotInGPose;
         if (Live(id, out var problem) is not { } prop)
             return problem;
+        if (prop.Minion != null)
+            return "Use the minion mod's options to change its appearance.";
         if (prop.Stain0 == stain0 && prop.Stain1 == stain1)
             return null;
         prop.Stain0 = stain0;
@@ -203,7 +258,9 @@ internal sealed class PropSpawns(IPropGame game, Action<string>? warn = null)
         if (Live(id, out var problem) is not { } prop)
             return problem;
         transform = transform.Normalized();
-        if (!Call(prop, () => game.SetTransform(prop.Address, transform), "move it", out problem))
+        if (prop.Minion != null)
+            prop.Minion.Place(transform);
+        else if (!Call(prop, () => game.SetTransform(prop.Address, transform), "move it", out problem))
             return problem;
         prop.Transform = transform;
         return null;
@@ -216,7 +273,12 @@ internal sealed class PropSpawns(IPropGame game, Action<string>? warn = null)
             return NotInGPose;
         if (Live(id, out var problem) is not { } prop)
             return problem;
-        if (!Call(prop, () => game.SetHidden(prop.Address, hidden), hidden ? "hide it" : "show it", out problem))
+        if (prop.Minion != null)
+        {
+            if (hidden)
+                prop.Minion.Release();
+        }
+        else if (!Call(prop, () => game.SetHidden(prop.Address, hidden), hidden ? "hide it" : "show it", out problem))
             return problem;
         prop.Hidden = hidden;
         return null;
@@ -284,6 +346,12 @@ internal sealed class PropSpawns(IPropGame game, Action<string>? warn = null)
         for (var i = props.Count - 1; i >= 0; i--)
         {
             var prop = props[i];
+            if (prop.Minion != null)
+            {
+                if (!prop.Hidden)
+                    prop.Minion.Step(prop.Transform);
+                continue;
+            }
             if (!game.Alive(prop.Address))
             {
                 Lose(prop, "the game no longer holds it");
@@ -310,7 +378,7 @@ internal sealed class PropSpawns(IPropGame game, Action<string>? warn = null)
             problem = Unknown(id);
             return null;
         }
-        if (game.Alive(prop.Address))
+        if (prop.Minion != null || game.Alive(prop.Address))
             return prop;
         Lose(prop, "the game no longer holds it");
         problem = $"{prop.Label} is gone.";
@@ -343,7 +411,10 @@ internal sealed class PropSpawns(IPropGame game, Action<string>? warn = null)
         props.Remove(prop);
         try
         {
-            game.Destroy(prop.Address);
+            if (prop.Minion != null)
+                prop.Minion.Release();
+            else
+                game.Destroy(prop.Address);
         }
         catch (Exception e)
         {
@@ -363,5 +434,6 @@ internal sealed class PropSpawns(IPropGame game, Action<string>? warn = null)
     private static string Unknown(int id) => $"Prop {id} doesn't exist.";
 
     private static PropView View(Prop prop) =>
-        new(prop.Id, prop.Label, prop.Model, prop.Stain0, prop.Stain1, prop.Transform, prop.Hidden, prop.Address, prop.Dirty);
+        new(prop.Id, prop.Label, prop.Model, prop.Stain0, prop.Stain1, prop.Transform, prop.Hidden, prop.Address,
+            prop.Dirty || !prop.Hidden && prop.Minion is { Loading: true }, prop.Minion?.Choice, prop.Minion?.Problem);
 }

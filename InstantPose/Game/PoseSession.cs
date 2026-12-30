@@ -117,7 +117,10 @@ internal sealed class PoseSession : IDisposable
             CustomizeSheet = new CustomizeSheets(data, log);
             NpcSheet = new NpcSheets(data, log);
             PropGame = new PropGame(objects, () => GPose.IsGPosing, () => framework.IsFrameworkUnloading, () => Frame, () => YourCopy.Index, log);
-            Props = new PropSpawns(PropGame, message => log.Warning(message));
+            Minions = new MinionCatalog(pluginInterface, data, Collections, Switches, log);
+            var minionGame = new MinionGame(Spawner, Collections, Minions, () => YourCopy.Index);
+            Tracker.IsProp = minionGame.Owns;
+            Props = new PropSpawns(PropGame, message => log.Warning(message), minionGame);
             CameraBaseline = new CameraBaseline(CameraState, message => log.Warning(message));
             // The bones read live: the lights and props on bones and the camera's tracked bones.
             var boneGame = boneLinkGame = new BoneLinkGame(Tracker, Writer, () => GPose.IsGPosing);
@@ -131,9 +134,7 @@ internal sealed class PoseSession : IDisposable
             Lights = new LightList(LightGame, message => log.Warning(message));
             // The studio sets go around your GPose character's grounded spot, facing its way; their files are shipped beside the plugin.
             StudioGame = new StudioSetGame(pluginInterface, Collections, Switches, () => GPose.IsGPosing, () => framework.IsFrameworkUnloading, () => Frame, log);
-            StudioSets = new StudioSets(StudioGame, new StudioLights(Lights),
-                () => Actions.Place(YourCopy.Index) is { } place ? (ScenePlacement.Grounded(place.Drawn, place.DrawOffset), place.Yaw) : null,
-                message => log.Warning(message));
+            StudioSets = new StudioSets(StudioGame, new StudioLights(Lights), StudioOrigin, message => log.Warning(message));
             StudioSets.Use(StudioCatalogs.Load(Path.Combine(pluginInterface.AssemblyLocation.DirectoryName!, "Resources", "Studio")));
             foreach (var problem in StudioSets.Catalog.Problems)
                 log.Warning($"Studio sets: {problem}");
@@ -403,6 +404,11 @@ internal sealed class PoseSession : IDisposable
 
     /// <summary>The game calls that make, move, restain, hide and destroy props.</summary>
     public PropGame PropGame { get; } = null!;
+
+    public MinionCatalog Minions { get; } = null!;
+
+    public (Vector3 Position, float Yaw)? StudioOrigin() =>
+        Actions.Place(YourCopy.Index) is { } place ? (ScenePlacement.Grounded(place.Drawn, place.DrawOffset), place.Yaw) : null;
 
     /// <summary>The props Instant Pose placed, the only ones it ever touches. Framework thread only.</summary>
     public PropSpawns Props { get; } = null!;
@@ -737,6 +743,7 @@ internal sealed class PoseSession : IDisposable
             // Before the bones: what follows a bone reads the body's place.
             RedrawHold.StepLate();
             Models.Late();
+            Props.Late();
         }
         Writer.Write();
     }
@@ -794,6 +801,9 @@ internal sealed class PoseSession : IDisposable
             // After the redraws: the held tints, wetness and shader colours written again on this tick's draw objects, before the game's
             // update and draw of this frame (Ktisis's per-frame write; p7-map open checks 4 and 5).
             Holds.Step();
+            if (Minions.TakeRestart())
+                foreach (var prop in Props.Views)
+                    Props.Retry(prop.Id);
             Props.Step();
             Lights.Step();
             // Out of GPose a set left goes; in GPose, pieces gone by themselves are forgotten and the files follow Penumbra's Base collection.
@@ -1323,6 +1333,7 @@ internal sealed class PoseSession : IDisposable
         // So does a read of the NPC or prop sheets: it runs the plugin's code.
         Step(() => NpcSheet?.Dispose());
         Step(() => PropSheets?.Dispose());
+        Step(() => Minions?.Dispose());
         // The camera first: a cutscene stopped and its hooks let go (the orbit hook too), then what a camera feature changed goes back while the
         // camera is still the baseline's.
         Step(() => Cutscene?.Abort("the plugin unloads"));

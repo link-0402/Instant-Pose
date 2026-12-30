@@ -28,6 +28,7 @@ internal static class SceneUndoScenarios
         Scenarios.Run(DeletedLightComesBack);
         Scenarios.Run(GoneLightSkipped);
         Scenarios.Run(PropComesBack);
+        Scenarios.Run(MinionComesBack);
         Scenarios.Run(FollowingIsNoStep);
         Scenarios.Run(ActorGoneNeverLinkedAgain);
         Scenarios.Run(CopiedWorldLight);
@@ -431,6 +432,21 @@ internal static class SceneUndoScenarios
         Assertions.Check(f.History.Undo().Done && f.Props.Find(id) is { Stain0: 3, Stain1: 7 }, "prop: its stains back");
         Assertions.Check(f.History.Undo().Done && f.Props.Find(id)!.Transform.Scale == Vector3.One, "prop: its place and size back");
         Assertions.Check(f.History.Undo().Done && f.Props.Count == 0 && f.PropGame.Violations.Count == 0, "prop: gone with its add");
+    }
+
+    static void MinionComesBack()
+    {
+        var f = new Objects();
+        var original = MinionPropScenarios.Room;
+        var edited = original with { Options = [1, 2] };
+        var id = 0;
+        f.Step(() => id = f.Props.Add(default, minion: original).Prop!.Id);
+        f.Step(() => f.Props.SetOptions(id, edited));
+        f.Step(() => f.Props.Delete(id));
+        Assertions.Check(f.History.Undo().Done && f.Props.Find(id)?.Minion == edited, "minion undo restores the prop and its options");
+        Assertions.Check(f.History.Undo().Done && f.Props.Find(id)?.Minion == original, "minion undo restores just the previous choices");
+        Assertions.Check(f.History.Redo().Done && f.Props.Find(id)?.Minion == edited && f.PropGame.Calls.Count == 0,
+            "minion redo never passes a minion to the weapon backend");
     }
 
     static void FollowingIsNoStep()

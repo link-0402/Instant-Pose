@@ -10,7 +10,8 @@ namespace InstantPose.Game;
 /// is hidden, as <see cref="PropView"/> holds them. Scene files embed it with the transform in the scene's frame (<see cref="SceneFrame.Prop"/>),
 /// and with its <paramref name="Link"/> when it is attached to a bone (P9.5).
 /// </summary>
-internal sealed record PropRecord(string Label, PropModel Model, byte Stain0, byte Stain1, ActorTransform Transform, bool Hidden = false, BoneLinkRecord? Link = null);
+internal sealed record PropRecord(string Label, PropModel Model, byte Stain0, byte Stain1, ActorTransform Transform, bool Hidden = false,
+    BoneLinkRecord? Link = null, MinionChoice? Minion = null);
 
 /// <summary>
 /// <see cref="PropRecord"/>'s JSON, with no file and no game, in <see cref="CameraRecords"/>' pattern: every number written as JSON writes a
@@ -26,7 +27,7 @@ internal static class PropRecords
 
     public const int MaxLabel = 256;
 
-    public static PropRecord From(PropView view) => new(view.Label, view.Model, view.Stain0, view.Stain1, view.Transform, view.Hidden);
+    public static PropRecord From(PropView view) => new(view.Label, view.Model, view.Stain0, view.Stain1, view.Transform, view.Hidden, Minion: view.Minion);
 
     /// <summary>Why the record can't be kept or written, or null. What <see cref="Read"/> refuses.</summary>
     public static string? Problem(PropRecord record)
@@ -35,7 +36,10 @@ internal static class PropRecords
             return "It has no label.";
         if (record.Label.Length > MaxLabel)
             return $"Its label is longer than {MaxLabel} characters.";
-        if (record.Model.IsEmpty)
+        // A minion never carries a weapon model, so older readers safely skip the prop.
+        if (record.Minion is { } minion && (record.Model != default || record.Stain0 != 0 || record.Stain1 != 0 || !minion.Valid()))
+            return "It has an invalid minion mod or options.";
+        if (record.Minion == null && record.Model.IsEmpty)
             return "It has no model.";
         if (!record.Transform.IsValid)
             return "Its transform is invalid or scaled to zero.";
@@ -43,16 +47,22 @@ internal static class PropRecords
     }
 
     /// <summary>The record as JSON; the caller checked it (<see cref="Problem"/>), as a non-finite number can't be written.</summary>
-    public static JsonObject Write(PropRecord record) => new()
+    public static JsonObject Write(PropRecord record)
     {
-        ["Version"] = Version,
-        ["Label"] = record.Label,
-        ["Model"] = new JsonArray(record.Model.Set, record.Model.Secondary, record.Model.Variant),
-        ["Stains"] = new JsonArray(record.Stain0, record.Stain1),
-        ["Hidden"] = record.Hidden,
-        ["Transform"] = SceneRecords.Write(record.Transform),
-        [BoneLinkRecords.Key] = BoneLinkRecords.Write(record.Link),
-    };
+        var root = new JsonObject
+        {
+            ["Version"] = Version,
+            ["Label"] = record.Label,
+            ["Model"] = new JsonArray(record.Model.Set, record.Model.Secondary, record.Model.Variant),
+            ["Stains"] = new JsonArray(record.Stain0, record.Stain1),
+            ["Hidden"] = record.Hidden,
+            ["Transform"] = SceneRecords.Write(record.Transform),
+            [BoneLinkRecords.Key] = BoneLinkRecords.Write(record.Link),
+        };
+        if (record.Minion != null)
+            root["Minion"] = JsonSerializer.SerializeToNode(record.Minion);
+        return root;
+    }
 
     /// <summary>The record in <paramref name="node"/>, or null with why it can't be read.</summary>
     public static PropRecord? Read(JsonNode? node, out string? problem)
@@ -67,9 +77,11 @@ internal static class PropRecords
                 return Refuse(version > Version ? $"it was saved by a newer version (file version {version}); update the plugin to load it" : $"its file version {version} isn't supported", out problem);
             var model = SceneRecords.Wholes(root, "Model", 3, ushort.MaxValue);
             var stains = SceneRecords.Wholes(root, "Stains", 2, byte.MaxValue);
+            if (root["Minion"] is { } custom && custom["Options"] is not JsonArray { Count: <= MinionChoice.MaxGroups })
+                return Refuse("invalid minion options", out problem);
             var record = new PropRecord(CameraRecords.Required(root, "Label").GetValue<string>().Trim(), new PropModel((ushort)model[0], (ushort)model[1], (ushort)model[2]),
                 (byte)stains[0], (byte)stains[1], SceneRecords.TransformOf(root, "Transform"), CameraRecords.Required(root, "Hidden").GetValue<bool>(),
-                BoneLinkRecords.Read(root));
+                BoneLinkRecords.Read(root), root["Minion"]?.Deserialize<MinionChoice>());
             if (Problem(record) is { } why)
                 return Refuse(why.TrimEnd('.'), out problem);
             return record;

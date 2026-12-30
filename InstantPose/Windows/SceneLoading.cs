@@ -278,7 +278,7 @@ internal sealed class SceneLoading : ISceneLoadGame, IDisposable
 
     public (int? Prop, string? Problem) AddProp(PropRecord prop)
     {
-        var (view, problem) = session.Props.Add(prop.Model, prop.Stain0, prop.Stain1, prop.Label);
+        var (view, problem) = session.Props.Add(prop.Model, prop.Stain0, prop.Stain1, prop.Label, prop.Minion);
         if (view == null)
             return (null, problem);
         return (view.Id, session.Props.SetTransform(view.Id, prop.Transform) ?? (prop.Hidden ? session.Props.SetHidden(view.Id, true) : null));

@@ -1,0 +1,189 @@
+using System.Numerics;
+using System.Text.Json.Nodes;
+using InstantPose.Game;
+using InstantPose.Posing;
+using InstantPose.Tests.Support;
+
+namespace InstantPose.Tests;
+
+internal static class MinionPropScenarios
+{
+    internal static readonly MinionChoice Room = new(new MinionSource("Apartment", "Artist", "1.0", new string('A', 64), 100), [0, 1]);
+    private static readonly ActorTransform Start = new(new Vector3(3, 0, 1), ScenePlacement.Turn(1), Vector3.One);
+
+    public static void Run()
+    {
+        Scenarios.Run(IndependentCopies);
+        Scenarios.Run(LocalLoss);
+        Scenarios.Run(CancelledLoad);
+        Scenarios.Run(PortableRecord);
+        Scenarios.Run(Categories);
+    }
+
+    private sealed class Game : IMinionGame, ISpawnTemporaryCollections
+    {
+        public readonly Dictionary<SpawnedActor, ActorTransform> Live = [];
+        public readonly Dictionary<Guid, int> Assigned = [];
+        public readonly List<MinionChoice> Loads = [];
+        public TaskCompletionSource<MinionLoad>? Waiting;
+        public CancellationToken LastToken;
+        public bool RefuseAssignment, Missing;
+        public int Drawn;
+        private ushort next = 250;
+
+        public ISpawnTemporaryCollections Collections => this;
+        public bool Available => true;
+        public static MinionLoad Files => new(456, new Dictionary<string, string> { ["model"] = "local" });
+
+        public Task<MinionLoad> Load(MinionChoice choice, CancellationToken stop)
+        {
+            Loads.Add(choice);
+            LastToken = stop;
+            return Waiting?.Task ?? Task.FromResult(Missing ? Files with { Problem = "missing" } : Files);
+        }
+
+        public (SpawnedActor? Actor, string? Problem) Spawn(int modelId, ActorTransform transform)
+        {
+            Assertions.Check(modelId == 456, "only the resolved local model is drawn");
+            next++;
+            var actor = new SpawnedActor(next, next, next);
+            Live.Add(actor, transform);
+            return (actor, null);
+        }
+
+        public bool Exists(SpawnedActor actor) => Live.ContainsKey(actor);
+        public bool Ready(SpawnedActor actor, Guid collection) => Assigned[collection] == actor.ObjectIndex;
+        public void Draw(SpawnedActor actor) => Drawn++;
+        public bool Place(SpawnedActor actor, ActorTransform transform)
+        {
+            Live[actor] = transform;
+            return true;
+        }
+        public void Delete(SpawnedActor actor) => Live.Remove(actor);
+
+        public (AssignOutcome Outcome, Guid? Collection) CreateTemporary(string name)
+        {
+            var id = Guid.NewGuid();
+            Assigned.Add(id, 0);
+            return (new AssignOutcome(AssignStatus.Applied), id);
+        }
+
+        public AssignOutcome AddTemporaryMod(Guid collection, string tag, IReadOnlyDictionary<string, string> paths, string manipulations, int priority) =>
+            new(Assigned.ContainsKey(collection) && paths["model"] == "local" ? AssignStatus.Applied : AssignStatus.Failed);
+
+        public bool Assign(SpawnedActor actor, Guid collection)
+        {
+            Assigned[collection] = actor.ObjectIndex;
+            return !RefuseAssignment;
+        }
+
+        public AssignOutcome AssignTemporary(Guid collection, int objectIndex) => throw new InvalidOperationException("forced assignment");
+
+        public AssignOutcome DeleteTemporary(Guid collection)
+        {
+            var index = Assigned[collection];
+            Assertions.Check(!Live.Keys.Any(actor => actor.ObjectIndex == index), "the actor goes before its collection");
+            Assigned.Remove(collection);
+            return new AssignOutcome(AssignStatus.Applied);
+        }
+    }
+
+    private static void IndependentCopies()
+    {
+        var game = new Game();
+        var weapons = new PropScenarios.FakeGame();
+        var props = new PropSpawns(weapons, minions: game);
+        var first = props.PlaceMinion(Room, "Room", Start).Prop!;
+        var second = props.PlaceMinion(Room, "Room", Start).Prop!;
+        var third = props.Duplicate(first.Id).Prop!;
+        Assertions.Check(props.Views.Select(prop => prop.Label).Distinct().Count() == 3 && third.Transform == first.Transform &&
+            game.Live.Count == 0, "placing twice and cloning make separate copies, draw deferred");
+        var moved = Start with { Position = Vector3.One, Scale = new Vector3(2) };
+        props.SetTransform(second.Id, moved);
+        for (var i = 0; i <= ActorSpawns.CollectionFrames; i++)
+            props.Step();
+        Assertions.Check(game.Drawn == 0 && game.Live.Count == 3 && game.Assigned.Values.Distinct().Count() == 3,
+            "three instances of the same minion have different actors and collections before the first draw");
+        props.Step();
+        props.Step();
+        var kept = game.Live.Single(pair => pair.Value == moved).Key;
+        var changed = Room with { Options = [1, 2] };
+        props.SetOptions(first.Id, changed);
+        props.SetHidden(third.Id, true);
+        Assertions.Check(game.Live.Single().Key == kept && game.Assigned.Values.Single() == kept.ObjectIndex &&
+            props.Find(second.Id)?.Minion == Room && props.Find(third.Id)?.Minion == Room, "changing one and hiding another preserve the untouched instance");
+        props.Step();
+        props.SetOptions(first.Id, changed with { Options = [1, 2] });
+        props.Step();
+        Assertions.Check(game.Loads.Count == 4 && game.Loads[^1] == changed && game.Live.Count == 2, "equal incoming choices don't restart a load");
+        props.Delete(first.Id);
+        props.SetHidden(third.Id, false);
+        props.Step();
+        Assertions.Check(game.Live.Count == 2 && game.Live[kept] == moved, "show restores a copy without moving its sibling");
+        weapons.InGPose = false;
+        props.Step();
+        Assertions.Check(game.Live.Count == 0 && game.Assigned.Count == 0 && props.Count == 0 && weapons.Calls.Count == 0,
+            "GPose exit cleans all minion actors and collections without weapon calls");
+    }
+
+    private static void LocalLoss()
+    {
+        var game = new Game { Missing = true };
+        var props = new PropSpawns(new PropScenarios.FakeGame(), minions: game);
+        var id = props.Add(default, minion: Room).Prop!.Id;
+        props.Step();
+        props.Step();
+        Assertions.Check(props.Find(id)?.Problem == "missing" && game.Loads.Count == 1 && game.Live.Count == 0, "missing local data stays as one prop with a retry");
+        game.Missing = false;
+        game.RefuseAssignment = true;
+        props.Retry(id);
+        props.Step();
+        Assertions.Check(props.Find(id)?.Problem != null && game.Live.Count + game.Assigned.Count == 0, "assignment failure releases both resources");
+        game.RefuseAssignment = false;
+        props.Retry(id);
+        props.Step();
+        game.Live.Clear();
+        props.Step();
+        Assertions.Check(game.Assigned.Count == 0 && props.Find(id)?.Minion == Room, "game loss clears the collection without deleting the shared prop");
+    }
+
+    private static void CancelledLoad()
+    {
+        var game = new Game { Waiting = new() };
+        var props = new PropSpawns(new PropScenarios.FakeGame(), minions: game);
+        var id = props.Add(default, minion: Room).Prop!.Id;
+        props.Step();
+        props.Delete(id);
+        game.Waiting.SetResult(Game.Files);
+        props.Step();
+        Assertions.Check(game.LastToken.IsCancellationRequested && game.Live.Count == 0, "a late read can't resurrect a deleted prop");
+    }
+
+    private static void Categories()
+    {
+        var source = Room.Source;
+        var environments = new HashSet<string> { source.CategoryKey() };
+        var copy = System.Text.Json.JsonSerializer.Deserialize<HashSet<string>>(System.Text.Json.JsonSerializer.Serialize(environments))!;
+        Assertions.Check(copy.Contains((source with { Version = "2", Schema = new string('B', 64) }).CategoryKey()),
+            "a locally filed environment stays filed through a mod update");
+        Assertions.Check(!copy.Contains((source with { Companion = 101 }).CategoryKey()) &&
+            !copy.Contains((source with { Author = "Other" }).CategoryKey()) && !copy.Contains((source with { Name = "Tablet" }).CategoryKey()),
+            "accessories in the same mod and other mods can stay under Props");
+        Assertions.Check(copy.Remove(source.CategoryKey()) && copy.Count == 0, "returning the room to Props clears its local category override");
+    }
+
+    private static void PortableRecord()
+    {
+        var record = new PropRecord("Room", default, 0, 0, Start, true, Minion: Room);
+        var json = PropRecords.Write(record).ToJsonString();
+        Assertions.Check(PropRecords.Read(JsonNode.Parse(json), out _) == record && !json.Contains("Path") && !json.Contains("ModelId") && !json.Contains("Category"),
+            "scene and relay records round-trip without paths, local categories or a character model id");
+        var mixed = record with { Model = new PropModel(9001, 1, 1) };
+        Assertions.Check(PropRecords.Read(JsonNode.Parse(PropRecords.Write(mixed).ToJsonString()), out _) == null &&
+            PropRecords.Problem(record with { Stain0 = 1 }) != null, "custom props never fall through to a weapon");
+        foreach (var bad in new[] { Room with { Source = null! }, Room with { Source = Room.Source with { Schema = "bad" } },
+                     Room with { Source = Room.Source with { Companion = 0 } }, Room with { Options = new uint[MinionChoice.MaxGroups + 1] } })
+            Assertions.Check(PropRecords.Read(JsonNode.Parse(PropRecords.Write(record with { Minion = bad }).ToJsonString()), out _) == null,
+                "malformed minion record refused");
+    }
+}

@@ -61,6 +61,9 @@ internal sealed unsafe class ActorTracker : IDisposable
     /// <summary>Raised on the framework thread with the object index of an actor that stopped being tracked.</summary>
     public event Action<int>? ActorRemoved;
 
+    /// <summary>A private client character drawing a minion prop must never become a poseable actor or a Together stand-in.</summary>
+    public Func<int, nint, bool>? IsProp { get; set; }
+
     /// <summary>The tracked actors, by object index.</summary>
     public IReadOnlyList<ActorPose> Actors => actors;
 
@@ -174,12 +177,15 @@ internal sealed unsafe class ActorTracker : IDisposable
     {
         if (address == 0 || !GPoseIndices.InRange(index))
             return;
+        var prop = IsProp?.Invoke(index, address) == true;
         if (Find(index) is { } existing)
         {
-            if (existing.Address == address)
+            if (!prop && existing.Address == address)
                 return;
             Remove(actors.IndexOf(existing), "another object took its slot");
         }
+        if (prop)
+            return;
         var gameObject = (GameObject*)address;
         var reference = objects[index];
         if (reference == null || reference.Address != address)

@@ -33,7 +33,7 @@ namespace InstantPose.Windows;
 /// with the refusal as its tooltip, under one banner with Request control that stays above the scrolling editor (<see cref="DrawHeldBanner"/>); the house, the festivals, the fog's debug view and the
 /// stage's floor, ground, lights, duty weather and animated states stay yours.
 /// </summary>
-internal sealed class WorldPanel(ITextureProvider textures, IDataManager data, Action closeOnEscape) : IDisposable
+internal sealed class WorldPanel(ITextureProvider textures, IDataManager data, Configuration config, Action save, Action closeOnEscape) : IDisposable
 {
     private const string ReleasedHere = "released in the World editor";
     private const string AsInTheSet = "As in the set";
@@ -55,6 +55,7 @@ internal sealed class WorldPanel(ITextureProvider textures, IDataManager data, A
     private string festivalSearch = string.Empty;
     // The studio set picked in the combo, by name.
     private string? studioLayout;
+    private readonly MinionPanel minions = new(config, save, closeOnEscape);
 
     // The presets: the name typed for Save, the one being renamed and its new name.
     private string presetName = string.Empty;
@@ -95,6 +96,7 @@ internal sealed class WorldPanel(ITextureProvider textures, IDataManager data, A
         DrawVoid(session, session.WorldVoid);
         DrawStage(session);
         DrawStudio(session, session.StudioSets);
+        minions.World(session, held);
         DrawFestivals(session.Festivals);
         DrawFog(session);
         DrawSections(session);
