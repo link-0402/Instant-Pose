@@ -18,6 +18,7 @@ internal static class MinionPropScenarios
         Scenarios.Run(CancelledLoad);
         Scenarios.Run(PortableRecord);
         Scenarios.Run(Categories);
+        Scenarios.Run(SavedLibrary);
     }
 
     private sealed class Game : IMinionGame, ISpawnTemporaryCollections
@@ -170,6 +171,43 @@ internal static class MinionPropScenarios
             !copy.Contains((source with { Author = "Other" }).CategoryKey()) && !copy.Contains((source with { Name = "Tablet" }).CategoryKey()),
             "accessories in the same mod and other mods can stay under Props");
         Assertions.Check(copy.Remove(source.CategoryKey()) && copy.Count == 0, "returning the room to Props clears its local category override");
+    }
+
+    private static void SavedLibrary()
+    {
+        var folder = Directory.CreateTempSubdirectory("MinionIndex-");
+        var messages = new List<string>();
+        var entry = new MinionEntry(Room, "Plush Cushion");
+        static bool Ready(MinionIndex index) => SpinWait.SpinUntil(() => index.Saved != null, 3000);
+        try
+        {
+            using (var index = new MinionIndex(folder.FullName, messages.Add))
+            {
+                Assertions.Check(Ready(index) && index.Saved!.Count == 0 && !folder.EnumerateFiles().Any(),
+                    "first category open has no mod discovery and writes nothing");
+                index.Publish([entry], CancellationToken.None);
+                Assertions.Check(index.Saved!.Single() == entry, "a completed All search updates both pickers");
+                try { index.Publish([], new CancellationToken(true)); }
+                catch (OperationCanceledException) { }
+                Assertions.Check(index.Saved!.Single() == entry, "an interrupted scan preserves the previous list");
+            }
+            var file = folder.EnumerateFiles().Single().FullName;
+            using (var restarted = new MinionIndex(folder.FullName, messages.Add))
+            {
+                Assertions.Check(Ready(restarted) && restarted.Saved!.Single() == entry && messages.Count == 0,
+                    "after restart the saved label, source and options are available without Penumbra");
+                var json = File.ReadAllText(file);
+                Assertions.Check(!json.Contains("Path") && !json.Contains("Label") && !json.Contains("Category"),
+                    "the list stores no file paths, derived labels or category overrides");
+            }
+            File.WriteAllText(file, "{");
+            using var broken = new MinionIndex(folder.FullName, messages.Add);
+            Assertions.Check(Ready(broken) && broken.Saved!.Count == 0 && messages.Count == 1,
+                "a broken saved list stays empty until an explicit All search");
+            broken.Publish([entry], CancellationToken.None);
+            Assertions.Check(broken.Saved!.Single() == entry, "a fresh All search repairs the list");
+        }
+        finally { folder.Delete(true); }
     }
 
     private static void PortableRecord()

@@ -5,11 +5,6 @@ using Penumbra.Api.IpcSubscribers;
 
 namespace InstantPose.Game;
 
-internal sealed record MinionEntry(MinionChoice Choice, string Name)
-{
-    public string Label => $"{Choice.Source.Name} · {Name}";
-}
-
 /// <summary>
 /// Only Penumbra's installed directories are candidates. A scene resolves just the named mod, even if nobody has opened
 /// the browser. Scanning the catalogue and checking selected files run off the framework thread. No asset is copied.
@@ -23,6 +18,7 @@ internal sealed class MinionCatalog(IDalamudPluginInterface pi, IDataManager dat
 
     private readonly GetModDirectory root = new(pi);
     private readonly GetModList mods = new(pi);
+    private readonly MinionIndex index = new(pi.GetPluginConfigDirectory(), message => log.Warning("{Message}", message));
     private Library? library;
     private SheetRead<Catalog>? scan;
     private volatile bool restarted;
@@ -51,6 +47,7 @@ internal sealed class MinionCatalog(IDalamudPluginInterface pi, IDataManager dat
     {
         initialized?.Dispose();
         Refresh();
+        index.Dispose();
     }
 
     private Library Snapshot()
@@ -76,7 +73,9 @@ internal sealed class MinionCatalog(IDalamudPluginInterface pi, IDataManager dat
         return library = new Library(folders, [.. targets]);
     }
 
-    public IReadOnlyList<MinionEntry>? Browse(out string? problem)
+    public IReadOnlyList<MinionEntry>? Saved => index.Saved;
+
+    public IReadOnlyList<MinionEntry>? BrowseAll(out string? problem)
     {
         problem = Refusal;
         if (problem != null)
@@ -124,7 +123,9 @@ internal sealed class MinionCatalog(IDalamudPluginInterface pi, IDataManager dat
                 log.Debug(error, "Skipping unreadable minion mod metadata.");
             }
         }
-        return new Catalog([.. entries.DistinctBy(entry => entry.Choice.Source).OrderBy(entry => entry.Label, StringComparer.OrdinalIgnoreCase)], null);
+        var sorted = entries.DistinctBy(entry => entry.Choice.Source).OrderBy(entry => entry.Label, StringComparer.OrdinalIgnoreCase).ToArray();
+        index.Publish(sorted, stop);
+        return new Catalog(sorted, null);
     }
 
     private static MinionSource Source(MinionMod mod, Target target) => new(mod.Name, mod.Author, mod.Version, mod.Schema, target.Id);

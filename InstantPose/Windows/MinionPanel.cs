@@ -10,8 +10,10 @@ namespace InstantPose.Windows;
 /// <summary>The same picker and variant controls beside Studio set and in the prop catalogue and inspector.</summary>
 internal sealed class MinionPanel(Configuration config, Action save, Action closeOnEscape)
 {
-    private static readonly string[] Filters = ["All", "Environment", "Props"];
-    private int filter;
+    private static readonly string[] Categories = ["Environment", "Props"];
+    private static readonly string[] AllTab = ["All"];
+    private int filter = 1;
+    private bool all;
     private string search = string.Empty;
     private MinionEntry? picked;
     private string? problem;
@@ -50,15 +52,41 @@ internal sealed class MinionPanel(Configuration config, Action save, Action clos
         {
             closeOnEscape();
             if (ImGui.IsWindowAppearing())
+            {
+                all = false;
+                search = string.Empty;
+                if (picked != null)
+                    filter = Category(picked.Choice.Source);
+            }
+            var tab = all ? -1 : filter;
+            if (Ui.TabStrip("minion-filter", Categories, ref tab))
+            {
+                filter = tab;
+                all = false;
+            }
+            ImGui.SameLine();
+            ImGui.SetCursorPosX(MathF.Max(ImGui.GetCursorPosX(), ImGui.GetContentRegionMax().X - UiHelpers.ButtonWidth(AllTab[0])));
+            var side = all ? 0 : -1;
+            if (Ui.TabStrip("minion-all", AllTab, ref side))
+                all = true;
+            Ui.Tooltip("Search installed Penumbra mods and update both categories.");
+            if (ImGui.IsWindowAppearing())
                 ImGui.SetKeyboardFocusHere();
             ImGui.SetNextItemWidth(-1);
             Ui.SearchBox("##minion-search", ref search, "Search mods, authors or minions");
-            Ui.TabStrip("minion-filter", Filters, ref filter);
-            var entries = catalog.Browse(out var why);
+            string? why = null;
+            var entries = all ? catalog.BrowseAll(out why) : catalog.Saved;
+            if (all && entries != null && Ui.IconTextButton(FontAwesomeIcon.SyncAlt, "Refresh mods"))
+            {
+                catalog.Refresh();
+                picked = null;
+            }
             if (why != null)
                 Ui.HintWrapped(why);
             else if (entries == null)
-                Ui.Hint("Reading installed mods");
+                Ui.Hint(all ? "Reading installed mods" : "Loading saved list");
+            else if (entries.Count == 0)
+                Ui.HintWrapped(all ? "No supported minion replacements found in Penumbra." : "Choose All to find installed minion mods.");
             else
             {
                 var matched = 0;
@@ -66,24 +94,18 @@ internal sealed class MinionPanel(Configuration config, Action save, Action clos
                 {
                     var source = entry.Choice.Source;
                     var category = Category(source);
-                    if (filter != 0 && filter != category)
+                    if (!all && filter != category)
                         continue;
                     if (!entry.Label.Contains(search, StringComparison.OrdinalIgnoreCase) && !source.Author.Contains(search, StringComparison.OrdinalIgnoreCase))
                         continue;
                     ImGui.PushID(matched++);
                     if (ImGui.Selectable(entry.Label, source == picked?.Choice.Source))
                         picked = entry;
-                    Ui.Tooltip($"{source.Name} · {source.Version}\n{source.Author}\n{Filters[category]} · Replaces {entry.Name}");
+                    Ui.Tooltip($"{source.Name} · {source.Version}\n{source.Author}\n{Categories[category]} · Replaces {entry.Name}");
                     ImGui.PopID();
                 }
                 if (matched == 0)
-                    Ui.HintWrapped(entries.Count == 0 ? "No supported minion replacements found in Penumbra."
-                        : filter == 1 ? "No matching environments. Pick a mod under All and set its category to Environment." : "No matches.");
-            }
-            if (entries != null && Ui.IconTextButton(FontAwesomeIcon.SyncAlt, "Refresh mods"))
-            {
-                catalog.Refresh();
-                picked = null;
+                    Ui.HintWrapped(!all && filter == 0 ? "No matching environments. Pick a mod under All and set its category to Environment." : "No matches.");
             }
             ImGui.EndCombo();
         }
@@ -102,20 +124,20 @@ internal sealed class MinionPanel(Configuration config, Action save, Action clos
         return session.Props.PlaceMinion(picked.Choice, picked.Label, new ActorTransform(origin.Position, ScenePlacement.Turn(origin.Yaw), Vector3.One));
     }
 
-    private int Category(MinionSource source) => config.MinionEnvironments.Contains(source.CategoryKey()) ? 1 : 2;
+    private int Category(MinionSource source) => config.MinionEnvironments.Contains(source.CategoryKey()) ? 0 : 1;
 
     private void DrawCategory(MinionSource source)
     {
         Ui.Label("Category");
         ImGui.SetNextItemWidth(-1);
         var current = Category(source);
-        if (ImGui.BeginCombo("##minion-category", Filters[current]))
+        if (ImGui.BeginCombo("##minion-category", Categories[current]))
         {
             closeOnEscape();
-            for (var i = 1; i < Filters.Length; i++)
-                if (ImGui.Selectable(Filters[i], current == i) && current != i)
+            for (var i = 0; i < Categories.Length; i++)
+                if (ImGui.Selectable(Categories[i], current == i) && current != i)
                 {
-                    if (i == 1)
+                    if (i == 0)
                         config.MinionEnvironments.Add(source.CategoryKey());
                     else
                         config.MinionEnvironments.Remove(source.CategoryKey());

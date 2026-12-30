@@ -30,6 +30,7 @@
     <Compile Include="..\InstantPose\Game\WorldSources.cs" Link="Plugin\WorldSources.cs" />
     <Compile Include="..\InstantPose\Game\Props.cs" Link="Plugin\Props.cs" />
     <Compile Include="..\InstantPose\Game\MinionProps.cs" Link="Plugin\MinionProps.cs" />
+    <Compile Include="..\InstantPose\Game\MinionIndex.cs" Link="Plugin\MinionIndex.cs" />
     <Compile Include="..\InstantPose\Game\MinionMod.cs" Link="Plugin\MinionMod.cs" />
     <Compile Include="..\InstantPose\Game\PropCatalog.cs" Link="Plugin\PropCatalog.cs" />
     <Compile Include="..\InstantPose\Game\GearCatalog.cs" Link="Plugin\GearCatalog.cs" />
