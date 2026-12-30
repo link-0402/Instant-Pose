@@ -19,6 +19,12 @@ internal static class ChangelogCatalog
 {
     public static IReadOnlyList<ChangelogRelease> Releases { get; } =
     [
+        Release("1.0.3",
+            Highlight("Use minion mods as independent props in scenes and GPose Together. Browse and categorize them in the Props tab."),
+            Highlight("Single-frame photos can include active ReShade effects. Update the Instant Pose add-on in /ipose setup and restart the game."),
+            Entry("World controls are grouped into tabs. Studio sets and custom props are in the Props tab."),
+            Entry("Face expressions are grouped under Custom and Vanilla."),
+            Entry("Fixed minion props losing their materials or disappearing in Void.")),
         Release("1.0.1",
             Highlight("Place a light on an actor: click or drag on their body to set a key, highlight or rim light."),
             Highlight("High-quality stills can include your ReShade effects. Update the Instant Pose add-on in /ipose setup and restart the game."),
