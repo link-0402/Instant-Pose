@@ -36,6 +36,7 @@ internal static class VoidScenarios
         Scenarios.Run(GrassSunkAndSunkAgain);
         Scenarios.Run(GrassRestoreAndDrop);
         Scenarios.Run(CharactersHiddenEveryTick);
+        Scenarios.Run(KeepSceneProps);
         Scenarios.Run(CharactersTrackedAndReplaced);
         Scenarios.Run(CharactersRestoreSameOnly);
         Scenarios.Run(CharactersZoneChangeForgets);
@@ -136,6 +137,7 @@ internal static class VoidScenarios
         public nint Drawn;
         public bool Visible = true;
         public bool Tracked;
+        public bool Prop;
         public byte Weapons;
         public nint Ornament;
         public bool OrnamentVisible = true;
@@ -147,7 +149,8 @@ internal static class VoidScenarios
         public readonly SortedDictionary<int, Person> People = [];
 
         public IReadOnlyList<VoidCharacter> ReadCharacters() =>
-            [.. People.Select(pair => new VoidCharacter(pair.Key, pair.Value.Address, pair.Value.Drawn, pair.Value.Drawn != 0 && pair.Value.Visible, pair.Value.Tracked))];
+            [.. People.Select(pair => new VoidCharacter(pair.Key, pair.Value.Address, pair.Value.Drawn, pair.Value.Drawn != 0 && pair.Value.Visible,
+                pair.Value.Tracked, pair.Value.Prop))];
 
         private (int Index, Person Person) At(nint address)
         {
@@ -662,6 +665,32 @@ internal static class VoidScenarios
         f.Game.Log.Clear();
         f.Void.Tick(0.01);
         Assertions.Check(f.Game.Log.Count == 0, "after the off: nothing more written");
+    }
+
+    static void KeepSceneProps()
+    {
+        var f = new Fixture();
+        var room = f.Add(215, Posed);
+        room.Prop = true;
+        var minion = f.Add(40, Minion);
+        f.Void.Enable();
+        Assertions.Check(room.Visible && f.On(215).Length == 0 && !minion.Visible && f.Void.CharactersHidden == 1,
+            "Void keeps a placed minion prop visible while hiding ordinary minions");
+        var copy = f.Add(216, StandIn);
+        copy.Prop = true;
+        room.Drawn += 1;
+        f.Void.Tick(0.01);
+        Assertions.Check(room.Visible && copy.Visible && f.On(215).Length + f.On(216).Length == 0,
+            "Void leaves new copies and redrawn props untouched");
+        var npc = f.Add(215, Npc);
+        f.Void.Tick(0.01);
+        Assertions.Check(!npc.Visible, "a normal character reusing a prop slot hides again");
+        var replacement = f.Add(215, Npc, visible: false);
+        replacement.Prop = true;
+        f.Game.Log.Clear();
+        f.Void.Restore("test");
+        Assertions.Check(!replacement.Visible && f.On(215).Length == 0 && f.On(216).Length == 0 && minion.Visible,
+            "Void restore never writes a previous occupant's visibility to a prop at the same address");
     }
 
     static void CharactersTrackedAndReplaced()

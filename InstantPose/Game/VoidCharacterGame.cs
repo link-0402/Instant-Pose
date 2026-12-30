@@ -23,7 +23,8 @@ internal sealed unsafe class VoidCharacterGame(IObjectTable objects, ActorTracke
                 continue;
             var drawn = gameObject->DrawObject;
             var tracked = tracker.Find(index) is { } actor && actor.Address == (nint)gameObject;
-            list.Add(new VoidCharacter(index, (nint)gameObject, (nint)drawn, drawn != null && drawn->IsVisible, tracked));
+            var prop = tracker.IsProp?.Invoke(index, (nint)gameObject) == true;
+            list.Add(new VoidCharacter(index, (nint)gameObject, (nint)drawn, drawn != null && drawn->IsVisible, tracked, prop));
         }
         return list;
     }

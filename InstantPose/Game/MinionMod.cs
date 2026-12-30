@@ -92,18 +92,73 @@ internal sealed class MinionMod
     {
         var choices = Groups.Select(group => group.Default).ToArray();
         var prefix = Prefix(monster, body);
-        if (Supplies(common, prefix) || Groups.SelectMany(group => group.Selected(group.Default)).Any(option => Supplies(option.Paths, prefix)))
-            return choices;
-        for (var i = 0; i < Groups.Count; i++)
+        if (!Supplies(common, prefix) && !Groups.SelectMany(group => group.Selected(group.Default)).Any(option => Supplies(option.Paths, prefix)))
         {
+            for (var i = 0; i < Groups.Count; i++)
+            {
+                var group = Groups[i];
+                var index = Array.FindIndex(group.Entries, option => Supplies(option.Paths, prefix));
+                if (index < 0)
+                    continue;
+                choices[i] = group.Multi ? choices[i] | (1u << index) : (uint)index;
+                break;
+            }
+        }
+        return WithAppearance(monster, body, choices);
+    }
+
+    /// <summary>
+    /// Some packs put the mesh and its materials in separate groups, both off by default. Search from the winning
+    /// mesh's next group so alternating model/colour pairs for the same minion stay together. Never edit a scene's array.
+    /// </summary>
+    public uint[] WithAppearance(ushort monster, ushort body, uint[] choices)
+    {
+        if (choices.Length != Groups.Count)
+            throw new InvalidDataException("This mod has a different number of option groups.");
+        var prefix = Prefix(monster, body);
+        var model = $"{prefix}model/m{monster:D4}b{body:D4}.mdl";
+        var owner = -1;
+        var material = false;
+        var texture = false;
+        void Observe(Dictionary<string, string> paths)
+        {
+            foreach (var path in paths.Keys)
+                if (path.StartsWith(prefix, StringComparison.Ordinal))
+                {
+                    material |= path.EndsWith(".mtrl", StringComparison.Ordinal);
+                    texture |= path.EndsWith(".tex", StringComparison.Ordinal);
+                }
+        }
+
+        Observe(common);
+        for (var i = 0; i < Groups.Count; i++)
+            foreach (var option in Groups[i].Selected(choices[i]))
+            {
+                Observe(option.Paths);
+                if (option.Paths.ContainsKey(model) && (owner < 0 || Groups[i].Priority >= Groups[owner].Priority))
+                    owner = i;
+            }
+        if (owner < 0 && !common.ContainsKey(model))
+            return choices;
+
+        var result = choices;
+        for (var step = 1; step <= Groups.Count && (!material || !texture); step++)
+        {
+            var i = (owner + step) % Groups.Count;
             var group = Groups[i];
-            var index = Array.FindIndex(group.Entries, option => Supplies(option.Paths, prefix));
+            if (group.Selected(choices[i]).Any(option => option.Paths.Count > 0))
+                continue;
+            var index = Array.FindIndex(group.Entries, option => !option.Paths.Keys.Any(path => Target.IsMatch(path)) &&
+                option.Paths.Keys.Any(path => path.StartsWith(prefix, StringComparison.Ordinal) &&
+                    (!material && path.EndsWith(".mtrl", StringComparison.Ordinal) || !texture && path.EndsWith(".tex", StringComparison.Ordinal))));
             if (index < 0)
                 continue;
-            choices[i] = group.Multi ? choices[i] | (1u << index) : (uint)index;
-            break;
+            if (result == choices)
+                result = [.. choices];
+            result[i] = group.Multi ? result[i] | (1u << index) : (uint)index;
+            Observe(group.Entries[index].Paths);
         }
-        return choices;
+        return result;
     }
 
     /// <summary>First mapping wins. Higher priority groups first, later groups first on ties, default data last.</summary>

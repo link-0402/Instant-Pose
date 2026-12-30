@@ -236,7 +236,7 @@ internal sealed class MinionPanel(Configuration config, Action save, Action clos
         if (loaded?.Mod is not { } mod)
             return;
         Ui.HintWrapped($"{mod.Author} · {loaded.Name}");
-        var selections = choice.Options;
+        var selections = prop.Reloading || prop.Hidden ? choice.Options : loaded.AppliedOptions ?? choice.Options;
         if (selections.Length != mod.Groups.Count || mod.Groups.Where((group, i) => !group.Accepts(selections[i])).Any())
         {
             if (ImGui.Button("Restore default options"))

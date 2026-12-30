@@ -2,9 +2,9 @@ namespace InstantPose.Game;
 
 /// <summary>
 /// A character in the object table as read now: its index and address, its draw object (0 mid-redraw) and whether that is drawn visible, and
-/// whether the actor list tracks it at that index and address.
+/// whether the actor list tracks it or it draws a private scene prop at that index and address.
 /// </summary>
-internal readonly record struct VoidCharacter(int Index, nint Address, nint Drawn, bool Visible, bool Tracked);
+internal readonly record struct VoidCharacter(int Index, nint Address, nint Drawn, bool Visible, bool Tracked, bool Prop);
 
 /// <summary>The object table's characters as the void needs them (<c>VoidCharacterGame</c>). Framework thread only.</summary>
 internal interface IVoidCharacterGame
@@ -30,7 +30,7 @@ internal interface IVoidCharacterGame
 }
 
 /// <summary>
-/// The void's characters: every character drawn visible that the actor list doesn't track (players, NPCs, minions, mounts, at any index) is
+/// The void's characters: every visible character outside the scene (players, NPCs, minions, mounts, at any index) is
 /// hidden every framework tick while the void is on, as the actor list hides one (<see cref="ActorActions"/>: the body by its draw object's
 /// visible flag, the weapon slots by their hide bits, set again every tick, and the ornament). Kept per object index: the character, the draw
 /// object hidden, the character's own weapon slots from the first hide and the ornament hidden. A tracked actor, and one not drawn when first
@@ -58,6 +58,9 @@ internal sealed class VoidCharacters(IVoidCharacterGame game)
         var listed = new HashSet<int>(characters.Count);
         foreach (var character in characters)
         {
+            // Private prop actors are absent from the roster. Forget any old occupant without writing to the prop.
+            if (character.Prop)
+                continue;
             listed.Add(character.Index);
             var kept = hidden.TryGetValue(character.Index, out var was) && was.Character == character.Address;
             // Another character at the index: what was kept for the old one goes unwritten.
@@ -101,7 +104,7 @@ internal sealed class VoidCharacters(IVoidCharacterGame game)
         hidden.Clear();
         var shown = 0;
         foreach (var character in game.ReadCharacters())
-            if (kept.TryGetValue(character.Index, out var was) && was.Character == character.Address)
+            if (!character.Prop && kept.TryGetValue(character.Index, out var was) && was.Character == character.Address)
             {
                 game.Show(character.Address, character.Drawn == was.Drawn ? character.Drawn : 0, was.Weapons, was.Ornament);
                 shown++;

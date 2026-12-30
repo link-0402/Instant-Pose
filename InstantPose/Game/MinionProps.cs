@@ -27,7 +27,7 @@ internal sealed record MinionChoice(MinionSource Source, uint[] Options)
 
 /// <summary>Local only. ModelId is from Companion.Model. No file path or model id is accepted from a scene.</summary>
 internal sealed record MinionLoad(int ModelId, IReadOnlyDictionary<string, string> Paths, string? Problem = null, MinionMod? Mod = null,
-    ushort Monster = 0, ushort Body = 0, string? Name = null);
+    ushort Monster = 0, ushort Body = 0, string? Name = null, uint[]? AppliedOptions = null);
 
 internal interface IMinionGame
 {

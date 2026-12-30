@@ -493,8 +493,8 @@ internal sealed class WorldPanel(ITextureProvider textures, IDataManager data, A
                 }
             }
         }
-        Ui.Tooltip(held ?? "Hide the buildings, ground, water, grass and other characters around your character.\nCharacters outside the actor list hide too: add one to the scene to keep it.");
-        Ui.HintWrapped("The sky and fog stay. Characters outside the actor list hide too. Add them to the scene to keep them visible.");
+        Ui.Tooltip(held ?? "Hide buildings, ground, water, grass and characters outside your scene.");
+        Ui.HintWrapped("The sky, fog and placed props stay visible. Add other characters to the actor list to keep them visible too.");
     }
 
     /// <summary>

@@ -162,8 +162,10 @@ internal sealed class MinionCatalog(IDalamudPluginInterface pi, IDataManager dat
             throw new InvalidDataException($"Install the matching {source.Name} by {source.Author} ({source.Version}) in Penumbra, then refresh.");
         try
         {
-            return new MinionLoad(target.ModelId, found.Resolve(target.Monster, target.Body, choice.Options, stop), null, found,
-                target.Monster, target.Body, target.Name);
+            // Older caches, saves and lobby members can supply the model alone.
+            var options = found.WithAppearance(target.Monster, target.Body, choice.Options);
+            return new MinionLoad(target.ModelId, found.Resolve(target.Monster, target.Body, options, stop), null, found,
+                target.Monster, target.Body, target.Name, options);
         }
         catch (Exception error)
         {

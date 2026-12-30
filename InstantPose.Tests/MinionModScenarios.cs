@@ -8,6 +8,7 @@ internal static class MinionModScenarios
     public static void Run()
     {
         Scenarios.Run(SeparatePieces);
+        Scenarios.Run(RoomAppearance);
         Scenarios.Run(FileWinners);
         Scenarios.Run(EffectAndRefusals);
     }
@@ -58,6 +59,44 @@ internal static class MinionModScenarios
         Assertions.Reject(() => mod.Resolve(8058, 1, [1, 2, 0]), "minion mod: invalid single selection refused");
         Assertions.Check(mod.Schema.Length == 64 && mod.Schema == folder.Read(json.Replace("screen.mdl", "local.mdl"))!.Schema &&
             mod.Schema != folder.Read(json.Replace("Bright", "Dark"))!.Schema, "minion mod: schema depends on option layout, independent of file names");
+    }
+
+    private static void RoomAppearance()
+    {
+        using var folder = new Folder();
+        const string json = """
+            {"FileVersion":4,"Name":"Bedroom","Groups":[
+              {"Type":"Single","Name":"Room A","Options":[{"Name":"Off"},{"Name":"Made","Files":{
+                "chara/monster/m8058/obj/body/b0001/model/m8058b0001.mdl":"a.mdl"}}]},
+              {"Type":"Single","Name":"Room A colour","Options":[{"Name":"Off"},{"Name":"Light","Files":{
+                "chara/monster/m8058/obj/body/b0001/material/v0001/a.mtrl":"a.mtrl",
+                "chara/monster/m8058/obj/body/b0001/texture/a.tex":"light.tex"}},{"Name":"Dark","Files":{
+                "chara/monster/m8058/obj/body/b0001/material/v0001/a.mtrl":"a.mtrl",
+                "chara/monster/m8058/obj/body/b0001/texture/a.tex":"dark.tex"}}]},
+              {"Type":"Single","Name":"Room B","Options":[{"Name":"Off"},{"Name":"Messy","Files":{
+                "chara/monster/m8058/obj/body/b0001/model/m8058b0001.mdl":"b.mdl"}}]},
+              {"Type":"Single","Name":"Other body","Options":[{"Name":"Off"},{"Name":"On","Files":{
+                "chara/monster/m8058/obj/body/b0002/texture/b.tex":"other.tex"}}]},
+              {"Type":"Multi","Name":"Room B colour","Options":[{"Name":"Empty"},{"Name":"Light","Files":{
+                "chara/monster/m8058/obj/body/b0001/material/v0001/b.mtrl":"b.mtrl",
+                "chara/monster/m8058/obj/body/b0001/texture/b.tex":"b.tex"}}]}]}
+            """;
+        var mod = folder.Read(json, "a.mdl", "a.mtrl", "light.tex", "dark.tex", "b.mdl", "b.mtrl", "b.tex")!;
+        var defaults = mod.Defaults(8058, 1);
+        var files = mod.Resolve(8058, 1, defaults);
+        Assertions.Check(defaults.SequenceEqual([1u, 1u, 0u, 0u, 0u]) && files.Count == 3 && files.Values.Contains(folder.FileAt("light.tex")),
+            "room default picks the first matching colour with the model, materials and textures");
+        uint[] old = [1, 0, 0, 0, 0];
+        Assertions.Check(mod.WithAppearance(8058, 1, old).SequenceEqual(defaults) && old[1] == 0,
+            "a cached model-only choice recovers without mutating scene or relay data");
+        var second = mod.WithAppearance(8058, 1, [0, 0, 1, 0, 0]);
+        Assertions.Check(second.SequenceEqual([0u, 0u, 1u, 0u, 2u]) && mod.Resolve(8058, 1, second).Values.Contains(folder.FileAt("b.mtrl")),
+            "the second model takes its own next group, skipping another body and an empty Multi option");
+        uint[] dark = [1, 2, 0, 0, 0];
+        Assertions.Check(mod.WithAppearance(8058, 1, dark) == dark && mod.Resolve(8058, 1, dark).Values.Contains(folder.FileAt("dark.tex")),
+            "the selected dark scheme stays selected");
+        uint[] off = [0, 0, 0, 0, 0];
+        Assertions.Check(mod.WithAppearance(8058, 1, off) == off, "appearance recovery does not enable a disabled model");
     }
 
     private static void FileWinners()
