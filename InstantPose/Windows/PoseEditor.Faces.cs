@@ -51,7 +51,7 @@ internal sealed partial class PoseEditor
     {
         if (face is { AdultsOnly: true } && !FaceAdult)
         {
-            LastGesture = $"{face.Name}: only adult bodies can wear Slappy's expressions.";
+            LastGesture = $"{face.DisplayName} is a custom expression for adult bodies only.";
             return false;
         }
         var worn = FaceWorn;

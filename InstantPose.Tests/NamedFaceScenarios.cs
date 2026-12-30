@@ -243,12 +243,16 @@ internal static class NamedFaceScenarios
             Assertions.Check(Catalog.Faces.Any(face => face.Name == name), $"{name} is listed");
         Assertions.Check(NamedFaces.Matches(Face("Puppy eyes"), " EYES ") && !NamedFaces.Matches(Face("Smile"), "eyes") && NamedFaces.Matches(Face("Smile"), ""),
             "the search is by name, trimmed, case ignored");
+        Assertions.Check(Catalog.Faces.All(face => !NamedFaces.Matches(face, "Slappy")) &&
+            Catalog.Faces.Count(face => face.DisplayName == "Smirk") == 2, "Custom and Vanilla share plain display names and search");
+        var own = Face("Smirk") with { Id = "own-1", Name = "Mine (Slappy)" };
+        Assertions.Check(own.DisplayName == own.Name, "a saved expression keeps its chosen name");
         Assertions.Check(Catalog.Faces.All(face => Catalog.Find(face.Id) == face), "each is found by its id");
     }
 
     static void StyleParts()
     {
-        foreach (var face in Catalog.Faces.Where(face => NamedFaces.Matches(face, "Slappy")))
+        foreach (var face in Catalog.Faces.Where(face => face.Accent != null))
         {
             var start = Whole(face.Name);
             var end = start.Adjust(FaceAdjustment.Blend, 1);

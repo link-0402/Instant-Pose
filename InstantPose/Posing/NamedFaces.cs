@@ -16,6 +16,10 @@ internal sealed record NamedFace(string Id, string Name, ImmutableSortedDictiona
     /// <summary>Slappy's styles (the ones with an accent) are offered and put on adult bodies only, as the rest of Slappy (<c>SlappyPairs.Adult</c>).</summary>
     public bool AdultsOnly => Accent != null;
 
+    // Keep distinct stored names for pairs like Custom and Vanilla Smirk, including in older scenes.
+    private const string StyleSuffix = " (Slappy)";
+    public string DisplayName => Accent != null && Name.EndsWith(StyleSuffix, StringComparison.Ordinal) ? Name[..^StyleSuffix.Length] : Name;
+
     public static bool Same(NamedFace? a, NamedFace? b) =>
         ReferenceEquals(a, b) || a != null && b != null && a.Id == b.Id && a.Name == b.Name && a.Bones.SequenceEqual(b.Bones) &&
         (a.Accent == b.Accent || a.Accent != null && b.Accent != null && a.Accent.SequenceEqual(b.Accent));
@@ -80,7 +84,7 @@ internal static class NamedFaces
         : body.Partial(face) is { Description: not null } partial && OffsetConverter.Fits(partial) ? null : "The face isn't loaded yet.";
 
     /// <summary>Whether the expression's name holds <paramref name="search"/> (trimmed, case ignored); an empty search holds all.</summary>
-    public static bool Matches(NamedFace face, string search) => face.Name.Contains(search.Trim(), StringComparison.OrdinalIgnoreCase);
+    public static bool Matches(NamedFace face, string search) => face.DisplayName.Contains(search.Trim(), StringComparison.OrdinalIgnoreCase);
 }
 
 /// <summary>

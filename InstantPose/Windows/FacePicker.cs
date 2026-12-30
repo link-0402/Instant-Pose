@@ -117,7 +117,7 @@ internal sealed class FacePicker(Action closeOnEscape)
         ImGui.PushID(mouth ? "face-mouth" : "face-eyes");
         Ui.Label(label);
         // One of yours goes by its name now, renamed since or not.
-        var name = face == null ? "None" : editor.Session.SavedFaces.Faces.FirstOrDefault(own => own.Id == face.Id)?.Name ?? face.Name;
+        var name = face == null ? "None" : editor.Session.SavedFaces.Faces.FirstOrDefault(own => own.Id == face.Id)?.Name ?? face.DisplayName;
         if (UiHelpers.MenuButton($"{name}##pick", editor.CanChange))
         {
             problem = null;
@@ -163,8 +163,8 @@ internal sealed class FacePicker(Action closeOnEscape)
                 Ui.Hint("No expressions match.");
             Rows(editor, "Yours", yours, worn, mouth, true);
             Rows(editor, "Favourites", favourites, worn, mouth, false);
-            Rows(editor, "Slappy", all.Where(face => face.Accent != null).ToArray(), worn, mouth, false);
-            Rows(editor, "Other expressions", all.Where(face => face.Accent == null).ToArray(), worn, mouth, false);
+            Rows(editor, "Custom", all.Where(face => face.Accent != null).ToArray(), worn, mouth, false);
+            Rows(editor, "Vanilla", all.Where(face => face.Accent == null).ToArray(), worn, mouth, false);
         }
         ImGui.EndChild();
         // Escape in a popup over the list closes that one alone.
@@ -183,7 +183,7 @@ internal sealed class FacePicker(Action closeOnEscape)
         {
             ImGui.PushID(face.Id);
             var actions = (yours ? 2 : 1) * (ImGui.GetFrameHeight() + ImGui.GetStyle().ItemSpacing.X);
-            if (ImGui.Selectable($"{face.Name}##wear", worn?.Id == face.Id, ImGuiSelectableFlags.None,
+            if (ImGui.Selectable($"{face.DisplayName}##wear", worn?.Id == face.Id, ImGuiSelectableFlags.None,
                     new Vector2(MathF.Max(80 * Theme.Current.Metrics.Scale, ImGui.GetContentRegionAvail().X - actions), 0)))
                 editor.FacePick(face, mouth);
             ImGui.SameLine();

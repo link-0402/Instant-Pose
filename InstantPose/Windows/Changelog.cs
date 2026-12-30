@@ -22,7 +22,7 @@ internal static class ChangelogCatalog
         Release("1.0.1",
             Highlight("Place a light on an actor: click or drag on their body to set a key, highlight or rim light."),
             Highlight("High-quality stills can include your ReShade effects. Update the Instant Pose add-on in /ipose setup and restart the game."),
-            Highlight("Eight new Slappy expressions with an accent slider and sliders for parts of the face. They're for adult bodies only."),
+            Highlight("Eight new expressions under Custom with an accent slider and sliders for parts of the face. They're for adult bodies only."),
             Highlight("Imported poses fit the actor's body proportions."),
             Entry("Z switches the bone gizmo between Move and Rotate. There's a switch in the Posing window too."),
             Entry("With IK on, dragging a forearm swings the elbow and the hand stays where it is."),
