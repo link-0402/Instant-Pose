@@ -170,8 +170,11 @@ public sealed class Configuration : IPluginConfiguration
     /// <summary>The props placed last, newest first, as packed model ids, at most <see cref="Game.PropCatalog.MaxRecents"/> (Brio's recently spawned).</summary>
     public List<ulong> PropRecents { get; set; } = [];
 
-    /// <summary>Minion replacements filed under Environment in this library. Others appear under Props.</summary>
+    /// <summary>Minion replacements the user filed under Environment.</summary>
     public HashSet<string> MinionEnvironments { get; set; } = [];
+
+    /// <summary>Minion replacements the user filed under Props. Discovery alone leaves both sets empty.</summary>
+    public HashSet<string> MinionProps { get; set; } = [];
 
     /// <summary>A new free camera's speed, metres a second (Brio's <c>DefaultFreeCameraMovementSpeed</c>, here in Instant Edit's units and default).</summary>
     public float FreeCameraSpeed { get; set; } = Game.FreeCameraMotion.DefaultSpeed;

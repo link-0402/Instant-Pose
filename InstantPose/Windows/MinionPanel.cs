@@ -10,11 +10,12 @@ namespace InstantPose.Windows;
 /// <summary>Custom props in the Props catalogue and the selected prop's mod options.</summary>
 internal sealed class MinionPanel(Configuration config, Action save, Action closeOnEscape)
 {
-    private static readonly string[] Categories = ["Environment", "Props"];
+    private static readonly string[] Categories = ["Environment", "Props", "All only"];
     private static readonly string[] AllTab = ["All"];
+    private MinionLibrary Library => new(config.MinionEnvironments, config.MinionProps);
     private readonly MinionCategoryBatch batch = new();
     private readonly List<MinionEntry> matches = [];
-    private int filter = 1;
+    private int filter = (int)MinionCategory.Props;
     private bool all;
     private string search = string.Empty;
     private MinionEntry? picked;
@@ -24,8 +25,10 @@ internal sealed class MinionPanel(Configuration config, Action save, Action clos
         var catalog = session.Minions;
         var refusal = catalog.Refusal;
         var scale = Theme.Current.Metrics.Scale;
+        if (picked != null && Category(picked.Choice.Source) == MinionCategory.AllOnly)
+            picked = null;
         ImGui.SetNextItemWidth(-1);
-        ImGui.SetNextWindowSizeConstraints(new Vector2(520 * scale, 0), new Vector2(680 * scale, 520 * scale));
+        ImGui.SetNextWindowSizeConstraints(new Vector2(590 * scale, 0), new Vector2(680 * scale, 520 * scale));
         if (ImGui.BeginCombo("##minion-mod", picked?.Label ?? "Choose a minion mod", ImGuiComboFlags.HeightLarge))
         {
             closeOnEscape();
@@ -35,10 +38,10 @@ internal sealed class MinionPanel(Configuration config, Action save, Action clos
                 batch.Clear();
                 search = string.Empty;
                 if (picked != null)
-                    filter = Category(picked.Choice.Source);
+                    filter = (int)Category(picked.Choice.Source);
             }
             var tab = all ? -1 : filter;
-            if (Ui.TabStrip("minion-filter", Categories, ref tab))
+            if (Ui.TabStrip("minion-filter", Categories.AsSpan(0, 2), ref tab))
             {
                 filter = tab;
                 all = false;
@@ -84,17 +87,16 @@ internal sealed class MinionPanel(Configuration config, Action save, Action clos
                 foreach (var entry in entries)
                 {
                     var source = entry.Choice.Source;
-                    var category = Category(source);
-                    if (filter != category || !entry.Matches(search))
+                    if (Category(source) != (MinionCategory)filter || !entry.Matches(search))
                         continue;
                     ImGui.PushID(matched++);
                     if (ImGui.Selectable(entry.Label, source == picked?.Choice.Source))
                         picked = entry;
-                    Ui.Tooltip($"{source.Name} · {source.Version}\n{source.Author}\n{Categories[category]} · Replaces {entry.Name}");
+                    Ui.Tooltip($"{source.Name} · {source.Version}\n{source.Author}\n{Categories[filter]} · Replaces {entry.Name}");
                     ImGui.PopID();
                 }
                 if (matched == 0)
-                    Ui.HintWrapped(filter == 0 ? "No matching environments. Open All to categorize minion mods." : "No matches.");
+                    Ui.HintWrapped(search.Length > 0 ? "No matches." : $"Open All and save entries to {Categories[filter]} to see them here.");
             }
             ImGui.EndCombo();
         }
@@ -113,7 +115,7 @@ internal sealed class MinionPanel(Configuration config, Action save, Action clos
         return session.Props.PlaceMinion(picked.Choice, picked.Label, new ActorTransform(origin.Position, ScenePlacement.Turn(origin.Yaw), Vector3.One));
     }
 
-    private int Category(MinionSource source) => config.MinionEnvironments.Contains(source.CategoryKey()) ? 0 : 1;
+    private MinionCategory Category(MinionSource source) => Library.Category(source.CategoryKey());
 
     private void DrawBatch(IReadOnlyList<MinionEntry> entries)
     {
@@ -124,40 +126,40 @@ internal sealed class MinionPanel(Configuration config, Action save, Action clos
 
         ImGui.SameLine();
         if (Ui.IconTextButton(FontAwesomeIcon.CheckSquare, "Select matches", "Keep previous selections and add every match.", enabled: matches.Count > 0))
-            batch.SelectMatches(matches, config.MinionEnvironments);
+            batch.SelectMatches(matches, Library);
         ImGui.SameLine();
         if (Ui.IconTextButton(FontAwesomeIcon.Times, "Clear", "Uncheck all entries and discard pending changes.", enabled: batch.Count > 0))
             batch.Clear();
 
-        Ui.HintWrapped("Changing a category checks that row. Selections carry across searches.");
+        Ui.HintWrapped("Check new entries to add them to Props, or pick a category per row. Choose “All only” to remove a saved entry from both tabs.");
         if (matches.Count == 0)
             Ui.Hint("No matches.");
         else if (ImGui.BeginTable("minion-batch", 2, ImGuiTableFlags.RowBg | ImGuiTableFlags.ScrollY | ImGuiTableFlags.SizingFixedFit,
                      new Vector2(0, 9 * ImGui.GetFrameHeightWithSpacing())))
         {
             ImGui.TableSetupColumn("Minion mod", ImGuiTableColumnFlags.WidthStretch);
-            ImGui.TableSetupColumn("Category", ImGuiTableColumnFlags.WidthFixed, UiHelpers.ButtonWidth(Categories[0]) + UiHelpers.ButtonWidth(Categories[1]));
+            ImGui.TableSetupColumn("Category", ImGuiTableColumnFlags.WidthFixed, Categories.Sum(UiHelpers.ButtonWidth));
             foreach (var i in UiHelpers.RowsInView(matches.Count))
             {
                 var entry = matches[i];
                 var source = entry.Choice.Source;
                 var key = source.CategoryKey();
-                var selected = batch.TryGet(key, out var environment);
-                var category = selected ? (environment ? 0 : 1) : Category(source);
+                var selected = batch.TryGet(key, out var pending);
+                var category = (int)(selected ? pending : Library.Category(key));
                 ImGui.PushID(i);
                 ImGui.TableNextRow();
                 ImGui.TableNextColumn();
                 if (Ui.Checkbox(entry.Label, ref selected))
                 {
                     if (selected)
-                        batch.Set(key, category == 0);
+                        batch.Select(key, Library);
                     else
                         batch.Remove(key);
                 }
                 Ui.Tooltip($"{source.Name} · {source.Version}\n{source.Author} · Replaces {entry.Name}");
                 ImGui.TableNextColumn();
                 if (Ui.TabStrip("category", Categories, ref category))
-                    batch.Set(key, category == 0);
+                    batch.Set(key, (MinionCategory)category);
                 ImGui.PopID();
             }
             ImGui.EndTable();
@@ -170,12 +172,12 @@ internal sealed class MinionPanel(Configuration config, Action save, Action clos
             {
                 ImGui.SameLine();
                 if (ImGui.Button(Categories[i]))
-                    batch.SetAll(i == 0);
+                    batch.SetAll((MinionCategory)i);
                 Ui.Tooltip($"Set every checked entry, including hidden matches, to {Categories[i]}.");
             }
         if (Ui.PrimaryButton("Save categories", FontAwesomeIcon.Check, enabled: batch.Count > 0))
         {
-            batch.Apply(config.MinionEnvironments, save);
+            batch.Apply(Library, save);
             ImGui.CloseCurrentPopup();
         }
         Ui.Tooltip("Save the checked categories in your library. The scene stays unchanged.");
@@ -191,17 +193,16 @@ internal sealed class MinionPanel(Configuration config, Action save, Action clos
     {
         Ui.Label("Category");
         ImGui.SetNextItemWidth(-1);
-        var current = Category(source);
+        var current = (int)Category(source);
         if (ImGui.BeginCombo("##minion-category", Categories[current]))
         {
             closeOnEscape();
             for (var i = 0; i < Categories.Length; i++)
                 if (ImGui.Selectable(Categories[i], current == i) && current != i)
                 {
-                    if (i == 0)
-                        config.MinionEnvironments.Add(source.CategoryKey());
-                    else
-                        config.MinionEnvironments.Remove(source.CategoryKey());
+                    Library.Set(source.CategoryKey(), (MinionCategory)i);
+                    if (i == (int)MinionCategory.AllOnly && picked?.Choice.Source.CategoryKey() == source.CategoryKey())
+                        picked = null;
                     save();
                 }
             ImGui.EndCombo();

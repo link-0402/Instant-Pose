@@ -168,10 +168,22 @@ internal static class MinionPropScenarios
         var copy = System.Text.Json.JsonSerializer.Deserialize<HashSet<string>>(System.Text.Json.JsonSerializer.Serialize(environments))!;
         Assertions.Check(copy.Contains((source with { Version = "2", Schema = new string('B', 64) }).CategoryKey()),
             "a locally filed environment stays filed through a mod update");
-        Assertions.Check(!copy.Contains((source with { Companion = 101 }).CategoryKey()) &&
-            !copy.Contains((source with { Author = "Other" }).CategoryKey()) && !copy.Contains((source with { Name = "Tablet" }).CategoryKey()),
-            "accessories in the same mod and other mods can stay under Props");
-        Assertions.Check(copy.Remove(source.CategoryKey()) && copy.Count == 0, "returning the room to Props clears its local category override");
+        var saved = new MinionLibrary(copy, []);
+        var key = source.CategoryKey();
+        Assertions.Check(saved.Category(key) == MinionCategory.Environment &&
+            saved.Category((source with { Companion = 101 }).CategoryKey()) == MinionCategory.AllOnly &&
+            saved.Category((source with { Author = "Other" }).CategoryKey()) == MinionCategory.AllOnly &&
+            saved.Category((source with { Name = "Tablet" }).CategoryKey()) == MinionCategory.AllOnly,
+            "legacy environments survive without filing the rest of the scan under Props");
+        saved.Set(key, MinionCategory.Props);
+        Assertions.Check(saved.Category(key) == MinionCategory.Props && copy.Count == 0, "moving to Props clears Environment");
+        var restored = System.Text.Json.JsonSerializer.Deserialize<MinionLibrary>(System.Text.Json.JsonSerializer.Serialize(saved));
+        Assertions.Check(restored.Category((source with { Version = "2" }).CategoryKey()) == MinionCategory.Props,
+            "an explicit Props choice survives restart and mod updates");
+        restored.Set(key, MinionCategory.Environment);
+        Assertions.Check(restored.Category(key) == MinionCategory.Environment && restored.Props.Count == 0, "moving to Environment clears Props");
+        restored.Set(key, MinionCategory.AllOnly);
+        Assertions.Check(restored.Category(key) == MinionCategory.AllOnly, "All only removes an environment from both category tabs");
     }
 
     private static void BatchCategories()
@@ -183,29 +195,33 @@ internal static class MinionPropScenarios
         var roomKey = room.Choice.Source.CategoryKey();
         var tabletKey = tablet.Choice.Source.CategoryKey();
         var skyKey = sky.Choice.Source.CategoryKey();
-        var saved = new HashSet<string> { tabletKey };
+        var saved = new MinionLibrary([tabletKey], []);
         var saves = 0;
         var batch = new MinionCategoryBatch();
         batch.SelectMatches(entries.Where(entry => entry.Matches("apartment")), saved);
-        Assertions.Check(batch.Count == 2 && batch.TryGet(roomKey, out var a) && !a && batch.TryGet(tabletKey, out var b) && b,
-            "select matches starts each piece in its own saved category and skips unrelated mods");
-        batch.SetAll(true);
-        batch.Set(tabletKey, false);
+        Assertions.Check(batch.Count == 2 && batch.TryGet(roomKey, out var a) && a == MinionCategory.Props &&
+            batch.TryGet(tabletKey, out var b) && b == MinionCategory.Environment && saved.Category(roomKey) == MinionCategory.AllOnly,
+            "checking an unfiled piece proposes Props without adding it before confirmation");
+        batch.SetAll(MinionCategory.Environment);
+        batch.Set(tabletKey, MinionCategory.Props);
         batch.SelectMatches(entries.Where(entry => entry.Matches("CURSOR")), saved);
         batch.SelectMatches(entries.Where(entry => entry.Matches("sky artist")), saved);
-        Assertions.Check(batch.Count == 3 && batch.TryGet(roomKey, out var r) && r && batch.TryGet(tabletKey, out var t) && !t &&
-            batch.TryGet(skyKey, out var s) && !s && saved.SetEquals([tabletKey]),
+        Assertions.Check(batch.Count == 3 && batch.TryGet(roomKey, out var r) && r == MinionCategory.Environment &&
+            batch.TryGet(tabletKey, out var t) && t == MinionCategory.Props && batch.TryGet(skyKey, out var s) && s == MinionCategory.Props &&
+            saved.Environments.SetEquals([tabletKey]) && saved.Props.Count == 0,
             "changing search and reselecting matches preserves pending per-row choices without saving");
-        batch.SetAll(true);
-        batch.Set(tabletKey, false);
         batch.Remove(skyKey);
         batch.Apply(saved, () => saves++);
-        Assertions.Check(saves == 1 && batch.Count == 0 && saved.SetEquals([roomKey]),
+        Assertions.Check(saves == 1 && batch.Count == 0 && saved.Environments.SetEquals([roomKey]) && saved.Props.SetEquals([tabletKey]),
             "one save applies mixed categories and leaves unchecked entries alone");
-        batch.Set(skyKey, true);
+        batch.Set(skyKey, MinionCategory.Environment);
         batch.Clear();
         batch.Apply(saved, () => saves++);
-        Assertions.Check(saves == 1 && saved.SetEquals([roomKey]), "cancelling the batch leaves the library untouched");
+        Assertions.Check(saves == 1 && saved.Category(skyKey) == MinionCategory.AllOnly, "cancelling the batch leaves the library untouched");
+        batch.Set(tabletKey, MinionCategory.AllOnly);
+        batch.Apply(saved, () => saves++);
+        Assertions.Check(saves == 2 && saved.Props.Count == 0 && saved.Environments.SetEquals([roomKey]),
+            "All only removes just the selected prop from the library");
     }
 
     private static void SavedLibrary()
@@ -221,7 +237,7 @@ internal static class MinionPropScenarios
                 Assertions.Check(Ready(index) && index.Saved!.Count == 0 && !folder.EnumerateFiles().Any(),
                     "first category open has no mod discovery and writes nothing");
                 index.Publish([entry], CancellationToken.None);
-                Assertions.Check(index.Saved!.Single() == entry, "a completed All search updates both pickers");
+                Assertions.Check(index.Saved!.Single() == entry, "a completed All search updates the discovery index");
                 try { index.Publish([], new CancellationToken(true)); }
                 catch (OperationCanceledException) { }
                 Assertions.Check(index.Saved!.Single() == entry, "an interrupted scan preserves the previous list");
@@ -231,6 +247,14 @@ internal static class MinionPropScenarios
             {
                 Assertions.Check(Ready(restarted) && restarted.Saved!.Single() == entry && messages.Count == 0,
                     "after restart the saved label, source and options are available without Penumbra");
+                var library = new MinionLibrary([], []);
+                var key = restarted.Saved!.Single().Choice.Source.CategoryKey();
+                Assertions.Check(library.Category(key) == MinionCategory.AllOnly, "a populated discovery cache leaves both categories empty after restart");
+                var batch = new MinionCategoryBatch();
+                batch.Select(key, library);
+                var saves = 0;
+                batch.Apply(library, () => saves++);
+                Assertions.Check(library.Category(key) == MinionCategory.Props && saves == 1, "confirming just Props records a real addition");
                 var json = File.ReadAllText(file);
                 Assertions.Check(!json.Contains("Path") && !json.Contains("Label") && !json.Contains("Category"),
                     "the list stores no file paths, derived labels or category overrides");

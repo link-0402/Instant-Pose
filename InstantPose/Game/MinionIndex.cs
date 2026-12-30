@@ -13,37 +13,56 @@ internal sealed record MinionEntry(MinionChoice Choice, string Name)
         Choice.Source.Author.Contains(search, StringComparison.OrdinalIgnoreCase);
 }
 
+internal enum MinionCategory { Environment, Props, AllOnly }
+
+/// <summary>Only explicit choices belong in the picker. The discovery index contains no membership information.</summary>
+internal readonly record struct MinionLibrary(HashSet<string> Environments, HashSet<string> Props)
+{
+    public MinionCategory Category(string key) => Environments.Contains(key) ? MinionCategory.Environment
+        : Props.Contains(key) ? MinionCategory.Props : MinionCategory.AllOnly;
+
+    public bool Set(string key, MinionCategory category)
+    {
+        var changed = category == MinionCategory.Environment ? Environments.Add(key) : Environments.Remove(key);
+        changed |= category == MinionCategory.Props ? Props.Add(key) : Props.Remove(key);
+        return changed;
+    }
+}
+
 /// <summary>Checked replacements and their proposed categories, independent of the current search and the scene.</summary>
 internal sealed class MinionCategoryBatch
 {
-    private readonly Dictionary<string, bool> selected = [];
+    private readonly Dictionary<string, MinionCategory> selected = [];
 
     public int Count => selected.Count;
-    public bool TryGet(string key, out bool environment) => selected.TryGetValue(key, out environment);
-    public void Set(string key, bool environment) => selected[key] = environment;
+    public bool TryGet(string key, out MinionCategory category) => selected.TryGetValue(key, out category);
+    public void Set(string key, MinionCategory category) => selected[key] = category;
     public void Remove(string key) => selected.Remove(key);
     public void Clear() => selected.Clear();
 
-    public void SelectMatches(IEnumerable<MinionEntry> matches, HashSet<string> environments)
+    public void Select(string key, MinionLibrary library)
+    {
+        var current = library.Category(key);
+        selected.TryAdd(key, current == MinionCategory.AllOnly ? MinionCategory.Props : current);
+    }
+
+    public void SelectMatches(IEnumerable<MinionEntry> matches, MinionLibrary library)
     {
         foreach (var entry in matches)
-        {
-            var key = entry.Choice.Source.CategoryKey();
-            selected.TryAdd(key, environments.Contains(key));
-        }
+            Select(entry.Choice.Source.CategoryKey(), library);
     }
 
-    public void SetAll(bool environment)
+    public void SetAll(MinionCategory category)
     {
         foreach (var key in selected.Keys)
-            selected[key] = environment;
+            selected[key] = category;
     }
 
-    public void Apply(HashSet<string> environments, Action save)
+    public void Apply(MinionLibrary library, Action save)
     {
         var changed = false;
-        foreach (var (key, environment) in selected)
-            changed |= environment ? environments.Add(key) : environments.Remove(key);
+        foreach (var (key, category) in selected)
+            changed |= library.Set(key, category);
         if (changed)
             save();
         Clear();
